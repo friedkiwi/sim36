@@ -1,6 +1,7 @@
 #include "Gui/Model/ConfigDraft.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 
 #include <fmt/format.h>
@@ -126,13 +127,6 @@ const StationConfig* station(const EmulatorConfig& c, const std::string& id)
 // The number in "line3" or "twx1-3".
 int objectNumber(const std::string& object) { return object.empty() ? -1 : object.back() - '0'; }
 
-std::string tokenFrom(const CommLineConfig& l)
-{
-    if (l.snusnuTokenSource.rfind("env:", 0) == 0) return "env";
-    if (l.snusnuTokenSource.rfind("file:", 0) == 0) return "file";
-    return l.snusnuToken ? "typed" : "none";
-}
-
 std::string typedToken(const CommLineConfig& l) { return l.snusnuToken ? l.snusnuToken->reveal() : std::string(); }
 
 // The media in the drives are not part of the draft.
@@ -149,7 +143,7 @@ bool sameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     if (monitor::ConfigurationRenderer::renderCommands(a) != monitor::ConfigurationRenderer::renderCommands(b)) return false;
     return std::equal(a.commLines.begin(), a.commLines.end(), b.commLines.begin(), b.commLines.end(),
                       [](const CommLineConfig& x, const CommLineConfig& y) {
-                          return tokenFrom(x) == tokenFrom(y) && typedToken(x) == typedToken(y);
+                          return x.snusnuTokenSource == y.snusnuTokenSource && typedToken(x) == typedToken(y);
                       });
 }
 
@@ -257,14 +251,10 @@ std::string ConfigDraft::lineValue(const std::string& object, const std::string&
 {
     const CommLineConfig* l = draft_.findCommLine(objectNumber(object));
     if (field == "installed") return onOff(l != nullptr);
-    if (l == nullptr) return field == "snusnu-link" ? "off" : field == "token-from" ? "none" : "";
+    if (l == nullptr) return field == "snusnu-link" ? "off" : "";
     if (field == "snusnu-link") return onOff(l->snusnu);
-    if (field == "token-from") return tokenFrom(*l);
-    if (field == "snusnu-token") {
-        const std::string from = tokenFrom(*l);
-        if (from == "typed") return typedToken(*l);
-        return from == "none" ? std::string() : l->snusnuTokenSource.substr(from.size() + 1);
-    }
+    if (field == "snusnu-token") return typedToken(*l);
+    if (field == "token-source") return l->snusnuTokenSource;
     const LineText* t = find(kLineTexts, field);
     return t != nullptr ? l->*t->member : std::string();
 }
@@ -287,7 +277,22 @@ std::vector<std::string> ConfigDraft::firmwareItems() const
     return items;
 }
 
+// A value that is set but not offered stays, as one more choice.
 std::vector<ConfigDraft::Choice> ConfigDraft::choices(const Field& f) const
+{
+    std::vector<Choice> all = offered(f);
+    const std::string now = value(f);
+    if (all.empty() || now.empty() || f == Field::machine("storage")) return all;
+    const auto at = std::find_if(all.begin(), all.end(), [&](const Choice& c) {
+        return std::equal(c.value.begin(), c.value.end(), now.begin(), now.end(),
+                          [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+    });
+    if (at == all.end()) all.push_back({now, {}});
+    else at->value = now;
+    return all;
+}
+
+std::vector<ConfigDraft::Choice> ConfigDraft::offered(const Field& f) const
 {
     if (f.page == "stations") {
         const StationConfig* s = station(draft_, f.object);
@@ -305,14 +310,13 @@ std::vector<ConfigDraft::Choice> ConfigDraft::choices(const Field& f) const
         } else if (f.field == "access") {
             for (StationAccess a : {StationAccess::Default, StationAccess::Gui, StationAccess::Multiplex, StationAccess::Listener})
                 if (settings::stationAccessRefusal(*s, a).empty())
-                    out.push_back({stationAccessName(a),
-                                   a == StationAccess::Default && !s->isPrinter() ? routeName(draft_.defaultRoute(true)) : ""});
+                    out.push_back({stationAccessName(a), {}});
         }
         return out;
     }
     if (f.page != "machine") return {};
     if (f.field == "model") {
-        std::vector<Choice> out = {{"auto", draft_.modelExplicit() ? std::string() : draft_.model}};
+        std::vector<Choice> out = {{"auto", {}}};
         for (Choice& m : choices_::models()) out.push_back(std::move(m));
         return out;
     }
@@ -350,7 +354,7 @@ bool ConfigDraft::applies(const Field& f) const
         if (f.field == "installed") return true;
         if (l == nullptr) return false;
         if (f.field == "snusnu-link") return true;
-        return l->snusnu && (f.field != "snusnu-token" || tokenFrom(*l) != "none");
+        return l->snusnu;
     }
     if (f.object == "firmware" || f.field == "csp-attachments" || f.field == "ipl-option")
         return draft_.cspKind() == CspKind::Microcode;
@@ -516,13 +520,11 @@ void ConfigDraft::setLine(const std::string& object, const std::string& field, c
     if (l == nullptr) return;
     if (field == "snusnu-link") {
         l->snusnu = value == "on";
-    } else if (field == "token-from") {
-        l->snusnuToken = value == "typed" ? std::make_shared<const Secret>() : nullptr;
-        l->snusnuTokenSource = value == "env" || value == "file" ? value + ":" : std::string();
     } else if (field == "snusnu-token") {
-        const std::string from = tokenFrom(*l);
-        if (from == "typed") l->snusnuToken = std::make_shared<const Secret>(value);
-        else if (from != "none") l->snusnuTokenSource = from + ":" + value;
+        l->snusnuToken = value.empty() ? nullptr : std::make_shared<const Secret>(value);
+        // Without a typed token the session's variable or file counts again.
+        const CommLineConfig* before = base_.findCommLine(number);
+        l->snusnuTokenSource = value.empty() && before != nullptr ? before->snusnuTokenSource : std::string();
     } else if (const LineText* t = find(kLineTexts, field)) {
         l->*t->member = value;
     }

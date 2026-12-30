@@ -69,6 +69,7 @@ private:
     int form_ = Machine;
     std::string station_ = "0.0";
     std::string line_ = "line1";
+    std::wstring tokenCue_;
     bool showing_ = false;
     bool loaded_ = false;        // the draft is of the open session
     bool constructed_ = false;

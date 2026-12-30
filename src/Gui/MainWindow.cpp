@@ -668,8 +668,10 @@ void MainWindow::setInstalling(bool on)
 {
     installing_ = on;
     for (auto& page : pages_) page->setLocked(on);
-    // Once the session runs the console is the first tab.
-    if (on) showPage(0);
+    if (!on) return;
+    // No console before the session runs.
+    if (TerminalPage* console = consolePage()) selectPage(*console);
+    else showPage(0);
 }
 
 void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Result& result,
@@ -690,7 +692,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     const auto list = [&details](UINT id, const std::vector<std::string>& names) {
         if (names.empty()) return;
         details += L"\r\n" + text(id) + L"\r\n";
-        for (const std::string& n : names) details += L"    " + widen(n) + L"\r\n";
+        // Without the part numbers and reasons, which the transcript has.
+        for (const std::string& n : names) details += L"    " + widen(n.substr(0, n.find(" ("))) + L"\r\n";
     };
     if (!result.ok()) {
         line(IDS_END_STEP, result.failure.step);

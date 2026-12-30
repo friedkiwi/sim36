@@ -21,6 +21,11 @@ std::vector<const install::ReleaseDefinition*> offered()
     return out;
 }
 
+std::wstring releaseName(const install::ReleaseDefinition& d)
+{
+    return text(IDS_WIZARD_RELEASE, widen(d.id.substr(1)));   // "r5.1"
+}
+
 std::wstring documents()
 {
     std::wstring folder;
@@ -112,7 +117,7 @@ void NewMachineWizard::start(HWND dialog)
     const bool running = shell_.controller().status().running;
     ShowWindow(item(StepKind, IDC_WIZARD_RUNNING), running ? SW_SHOW : SW_HIDE);
     HWND list = item(StepRelease, IDC_WIZARD_RELEASES);
-    for (const install::ReleaseDefinition* d : offered()) ListBox_AddString(list, widen(d->title).c_str());
+    for (const install::ReleaseDefinition* d : offered()) ListBox_AddString(list, releaseName(*d).c_str());
     ListBox_SetCurSel(list, 0);
     show(StepKind);
 }
@@ -195,7 +200,7 @@ void NewMachineWizard::next()
         const int chosen = ListBox_GetCurSel(item(StepRelease, IDC_WIZARD_RELEASES));
         const install::ReleaseDefinition& d = *releases.at(static_cast<std::size_t>(chosen));
         choice_.install.release = d.id;
-        choice_.title = widen(d.title);
+        choice_.title = releaseName(d);
         suggestDisk();
         show(StepDisk);
         break;

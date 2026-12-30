@@ -1,11 +1,14 @@
 #include "Gui/ConfigPage.h"
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <optional>
 
 #include "Configuration/SettingRules.h"
 #include "Firmware/FirmwareDownload.h"
+#include "Gui/LineSettings.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Storage/BlankMedia.h"
 
@@ -61,15 +64,7 @@ const std::vector<FieldBinding>& bindings(int form)
          {IDC_CFG_TWX1_0 + 6, K::Edit, "twx1-6", "listen"},
          {IDC_CFG_TWX1_0 + 7, K::Edit, "twx1-7", "listen"}},
         {{IDC_CFG_LINE_SNUSNU, K::Switch, nullptr, "snusnu-link"},
-         {IDC_CFG_LINE_URL, K::Edit, nullptr, "snusnu"},
-         {IDC_CFG_LINE_TOKEN_NONE, K::Option, nullptr, "token-from", "none"},
-         {IDC_CFG_LINE_TOKEN_ENV, K::Option, nullptr, "token-from", "env"},
-         {IDC_CFG_LINE_TOKEN_FILE, K::Option, nullptr, "token-from", "file"},
-         {IDC_CFG_LINE_TOKEN_TYPED, K::Option, nullptr, "token-from", "typed"},
-         {IDC_CFG_LINE_TOKEN, K::Edit, nullptr, "snusnu-token"},
-         {IDC_CFG_LINE_CA, K::Edit, nullptr, "snusnu-ca-file"},
-         {IDC_CFG_LINE_CP, K::Edit, nullptr, "snusnu-cp"},
-         {IDC_CFG_LINE_PARTNER, K::Edit, nullptr, "snusnu-partner"}},
+         {IDC_CFG_LINE_TOKEN, K::Edit, nullptr, "snusnu-token"}},
         {{IDC_CFG_WORK_AREA, K::Edit, "machine", "task-work-area-sectors"},
          {IDC_CFG_ROUTER_KEY, K::Edit, "machine", "signon-router-key"},
          {IDC_CFG_USE_ROUTER, K::Switch, "machine", "signon-use-router"},
@@ -233,7 +228,7 @@ void ConfigPage::create()
     const int width = r.right - GetSystemMetrics(SM_CXVSCROLL);
     const int shares[] = {20, 27, 23, 30};
     for (int i = 0; i < 4; ++i)
-        addColumn(stations, i, text(static_cast<UINT>(IDS_COLUMN_STATION + i)), width * shares[i] / 100);
+        addColumn(stations, i, text(static_cast<UINT>(IDS_CONFIG_COLUMN_STATION + i)), width * shares[i] / 100);
     HWND lines = forms_[Lines]->control(IDC_CFG_LINES);
     ListView_SetExtendedListViewStyle(lines, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     GetClientRect(lines, &r);
@@ -246,8 +241,7 @@ void ConfigPage::create()
     Edit_SetCueBannerText(forms_[Network]->control(IDC_CFG_MULTIPLEX_LISTEN), endpoint.c_str());
     for (int id = IDC_CFG_TWX1_0; id <= IDC_CFG_TWX1_7; ++id)
         Edit_SetCueBannerText(forms_[Network]->control(id), endpoint.c_str());
-    Edit_SetCueBannerText(forms_[Lines]->control(IDC_CFG_LINE_URL),
-                          widen(configuration::CommLineConfig::kDefaultSnusnuUrl).c_str());
+    SetWindowTextW(forms_[Lines]->control(IDC_CFG_LINE_JOIN), text(IDS_SNUSNU_JOIN).c_str());
 
     showing_ = false;
     selectForm(form_);
@@ -457,8 +451,10 @@ void ConfigPage::showStations()
     int selected = -1;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const ConfigDraft::StationRow& s = rows[static_cast<std::size_t>(i)];
-        const std::string* cells[] = {&s.id, &s.role, &s.device, &s.reach};
-        for (int c = 0; c < 4; ++c) setCell(list, i, c, widen(*cells[c]));
+        setCell(list, i, 0, widen(s.id));
+        setCell(list, i, 1, labelText("role", s.role));
+        setCell(list, i, 2, labelText("device-code", s.device));
+        setCell(list, i, 3, labelText(s.role == "printer" ? "output" : "access", s.reach));
         if (s.id == station_) selected = i;
     }
     selectRow(list, selected);
@@ -480,21 +476,31 @@ void ConfigPage::showLines()
         setCell(list, i, 1, text(!installed ? IDS_LINE_NOT_INSTALLED : linked ? IDS_LINE_SNUSNU : IDS_LINE_NOT_CONNECTED));
         if (object == line_) selectRow(list, i);
     }
-    const std::string from = draft_.value({"communications", line_, "token-from"});
-    HWND token = form.control(IDC_CFG_LINE_TOKEN);
-    const wchar_t mask = from == "typed" ? L'*' : L'\0';
-    if (Edit_GetPasswordChar(token) != mask) {
-        Edit_SetPasswordChar(token, mask);
-        InvalidateRect(token, nullptr, TRUE);
-    }
-    ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), from == "typed" ? SW_SHOWNA : SW_HIDE);
+    // Where the token comes from until one is typed.
+    const std::string source = draft_.value({"communications", line_, "token-source"});
+    const std::size_t colon = source.find(':');
+    const std::wstring cue = source.empty() ? std::wstring()
+                                            : text(source.rfind("env:", 0) == 0 ? IDS_TOKEN_VARIABLE : IDS_TOKEN_FILE,
+                                                   widen(source.substr(colon + 1)));
+    if (cue != tokenCue_) Edit_SetCueBannerText(form.control(IDC_CFG_LINE_TOKEN), cue.c_str());
+    tokenCue_ = cue;
+    const bool typed = !draft_.value({"communications", line_, "snusnu-token"}).empty();
+    ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), typed ? SW_SHOWNA : SW_HIDE);
+    // A problem in the dialog behind the button.
+    std::wstring problem;
+    for (const ConfigDraft::Problem& p : draft_.problems())
+        if (problem.empty() && p.field.page == "communications" && p.field.object == line_ &&
+            std::find(std::begin(kLineSettings), std::end(kLineSettings), p.field.field) != std::end(kLineSettings))
+            problem = widen(ConfigDraft::shortMessage(p));
+    if (windowText(form.control(IDC_CFG_LINE_PROBLEM)) != problem)
+        SetWindowTextW(form.control(IDC_CFG_LINE_PROBLEM), problem.c_str());
+    form.enable(IDC_CFG_LINE_ADVANCED, draft_.applies({"communications", line_, kLineSettings[0]}));
     const bool here = draft_.value({"communications", line_, "installed"}) == "on";
     bool room = false;
     for (int i = 1; i <= kLines; ++i)
         room = room || draft_.value({"communications", "line" + std::to_string(i), "installed"}) != "on";
     form.enable(IDC_CFG_LINE_ADD, !readOnly() && room);
     form.enable(IDC_CFG_LINE_REMOVE, !readOnly() && here);
-    form.enable(IDC_CFG_LINE_CA_BROWSE, !readOnly() && draft_.applies(form.field(IDC_CFG_LINE_CA)));
 }
 
 void ConfigPage::showDrives()
@@ -517,6 +523,10 @@ void ConfigPage::showDrives()
 
 void ConfigPage::listChanged(const NMHDR& n)
 {
+    if (n.idFrom == IDC_CFG_LINE_JOIN && (n.code == NM_CLICK || n.code == NM_RETURN)) {
+        ShellExecuteW(shell_.window(), L"open", reinterpret_cast<const NMLINK&>(n).item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        return;
+    }
     if (showing_ || n.code != LVN_ITEMCHANGED) return;
     const auto& change = reinterpret_cast<const NMLISTVIEW&>(n);
     if ((change.uNewState & LVIS_SELECTED) == 0 || (change.uOldState & LVIS_SELECTED) != 0) return;
@@ -690,7 +700,18 @@ void ConfigPage::clicked(int id, int notification)
         }
         break;
     }
-    case IDC_CFG_LINE_CA_BROWSE: browse(IDC_CFG_LINE_CA, IDS_FILTER_ANY); break;
+    case IDC_CFG_LINE_ADVANCED: {
+        const int session = session_;
+        const std::string line = line_;
+        ConfigDraft draft = draft_;
+        if (!editLineSettings(shell_.window(), draft, line, readOnly()) || session != session_ || readOnly()) break;
+        for (const char* field : kLineSettings) {
+            const configuration::ConfigField f{"communications", line, field};
+            if (draft_.value(f) != draft.value(f)) draft_.set(f, draft.value(f));
+        }
+        show(true);
+        break;
+    }
     case IDC_CFG_STATION_ADD: {
         const std::string added = draft_.addStation();
         if (!added.empty()) station_ = added;
