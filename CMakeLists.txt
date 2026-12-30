@@ -345,6 +345,7 @@ if(WIN32)
         src/Gui/GuiIo.cpp
         src/Gui/MainWindow.cpp
         src/Gui/MonitorPage.cpp
+        src/Gui/PanelPage.cpp
         src/Gui/Win32.cpp
         src/Gui/main.cpp
         src/Gui/sim36w.rc

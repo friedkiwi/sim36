@@ -53,6 +53,17 @@ public:
 
 class AutoInstallTarget;
 
+// The operator panel as it stands.
+struct PanelState {
+    bool card = false;       // the panel's own program runs it
+    int function = 0;        // 1 to E, 0 when the display shows none
+    std::string key;         // normal, service or manual
+    std::string display;
+    // With the card: console, program, processor, output display; without
+    // it: program check, system in use, console check, power off.
+    std::array<bool, 4> lights{};
+};
+
 // What a program shows about the session, readable from any thread.
 struct SessionStatus {
     bool constructed = false;
@@ -93,6 +104,10 @@ public:
     // the clients on the multiplexer's menu.  From the thread that runs the
     // commands.
     std::vector<host::TerminalSessionInfo> terminalSessions();
+
+    // Nothing without a machine or on a CSP without a panel.  From the thread
+    // that runs the commands.
+    std::optional<PanelState> panelState();
 
     void activateConfiguredServices();
 

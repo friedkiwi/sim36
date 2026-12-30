@@ -1421,6 +1421,30 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
 
 }  // namespace
 
+std::optional<PanelState> MonitorCli::panelState()
+{
+    using Key = processors::microcode::OperatorPanel::Key;
+    MicrocodeControlProcessor* mc = microcodeCsp();
+    if (mc == nullptr) return std::nullopt;
+    const processors::microcode::OperatorPanel& panel = mc->operatorPanel();
+    PanelState state;
+    if (const processors::microcode::PanelCard* card = mc->panelCard()) {
+        state.card = true;
+        state.function = std::max(0, card->function());
+        state.key = card->serviceSwitch() ? "service" : "normal";
+        state.display = card->display();
+        state.lights = {card->consoleLight(), card->programLight(), card->processorLight(), card->outputDisplayLight()};
+    } else {
+        const processors::microcode::PanelServiceProcessor& lights = mc->panel();
+        state.function = panel.function();
+        state.key = panel.key() == Key::Normal ? "normal" : panel.key() == Key::Service ? "service" : "manual";
+        state.display = panel.entry().empty() ? panel.display() : panel.entry();
+        state.lights = {lights.programCheckLight(), lights.systemInUseLight(), lights.consoleCheckLight(),
+                        lights.powerOffRequested()};
+    }
+    return state;
+}
+
 void MonitorCli::panelCommand(const std::vector<std::string>& a)
 {
     MicrocodeControlProcessor* mc = microcodeCsp();

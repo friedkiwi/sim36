@@ -67,6 +67,10 @@ public:
     // session teardown, where leaving it running would race the destructor.
     void stopExecutionForTeardown();
 
+    // The operator panel; nothing on a CSP without one.  On the thread that
+    // owns the machine.
+    std::optional<struct PanelState> panelState();
+
     // A hex dump in the monitor's format: address, 16 bytes, EBCDIC text.
     static std::string hexDump(const uint8_t* b, int len, int baseAddr);
 

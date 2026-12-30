@@ -1209,6 +1209,13 @@ std::vector<host::TerminalSessionInfo> SimulatorSession::terminalSessions()
     return list;
 }
 
+std::optional<PanelState> SimulatorSession::panelState()
+{
+    std::optional<PanelState> state;
+    if (monitor_) monitor_->runOnGuestThread([&] { state = monitor_->panelState(); });
+    return state;
+}
+
 void SimulatorSession::showConfigurableStations()
 {
     if (definition_.multiplexerNeeded(guiTerminals_))

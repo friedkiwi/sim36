@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "Gui/MonitorPage.h"
+#include "Gui/PanelPage.h"
 #include "Monitor/ConfigurationRenderer.h"
 
 #ifndef SIM36_VERSION
@@ -266,6 +267,7 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
 void MainWindow::createPages()
 {
     addPage(std::make_unique<MonitorPage>(*this, window_));
+    addPage(std::make_unique<PanelPage>(*this, window_));
 }
 
 void MainWindow::addPage(std::unique_ptr<Page> page)
