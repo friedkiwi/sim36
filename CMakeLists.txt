@@ -116,8 +116,11 @@ target_link_libraries(sim36_snusnu_wire PUBLIC protobuf::libprotobuf)
 # terminal and no user interface; it prints and asks through host::OperatorIo.
 # ---------------------------------------------------------------------------
 add_library(sim36core STATIC
+    src/Configuration/ConfigCheck.cpp
+    src/Configuration/ConfigChoices.cpp
     src/Configuration/EmulatorConfig.cpp
     src/Configuration/IplSourceTable.cpp
+    src/Configuration/SettingRules.cpp
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
@@ -186,6 +189,8 @@ add_library(sim36core STATIC
     src/Monitor/MediaInspection.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp
+    src/Monitor/CommandFileReview.cpp
+    src/Monitor/ConfigurationDraft.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
     src/Monitor/DebugCommands.cpp
@@ -377,6 +382,8 @@ add_executable(sim36_tests
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
     tests/SaveConfigTests.cpp
+    tests/SettingMessageTests.cpp
+    tests/ConfigDraftTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp

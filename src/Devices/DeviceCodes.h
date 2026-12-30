@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace sim36::devices {
 
@@ -31,6 +32,18 @@ public:
     // The codes, in table order, for an error message that has to tell an
     // operator what is allowed.
     static std::string knownCodes(bool printers);
+
+    struct Named {
+        const char* code;
+        const char* description;   // empty when not known
+    };
+    // The same codes with the devices they stand for.
+    static std::vector<Named> list(bool printers);
+
+    // The one code a printer of the machine definition has: there is one
+    // virtual printer implementation, and its role implies this identity.
+    static constexpr const char* kPrinterRoleCode = "PB";
+    static bool isPrinterRoleCode(const std::string& code);   // any case
 };
 
 }  // namespace sim36::devices

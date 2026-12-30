@@ -133,6 +133,7 @@ The jobs SSP has printed, not SSP's own spool queue.
   configured paper.
 - Actions: print, save as PDF, text or raw data, mark read, delete, clear all,
   end job. Nothing is deleted automatically.
+- Not on the microcode CSP: its printers do not use the output setting yet.
 - Machines created in the GUI print to the tray. Existing files keep their
   output.
 
@@ -146,6 +147,20 @@ Pages: Machine, Storage, Stations, Network, Communications, Advanced.
 - With a machine constructed, Apply is "Reset and Apply" and asks first.
 - Show Commands lists the draft as `save config` writes it.
 - A typed router credential is marked as not saved.
+- Apply leaves the diskette and tape drives alone; they have their own
+  commands. A listener that cannot open does not undo it: the draft is applied
+  and the field gets a warning, as at the prompt.
+
+Built in the core:
+
+| Part | Where |
+| --- | --- |
+| Tables and rules, shared with the `set` commands | `Configuration/SettingRules` |
+| Check, each problem with its field | `Configuration/ConfigCheck` |
+| Choices | `Configuration/ConfigChoices` |
+| Check and apply on a session | `SimulatorSession::checkConfiguration`, `applyConfiguration` |
+| Show Commands | `ConfigurationRenderer::renderCommands` |
+| What replacing a file would lose | `Monitor/CommandFileReview` |
 
 **Firmware** appears with `csp-type microcode`, a row per file of the model:
 path, Browse, Download, and `Found`, `Missing` or `Invalid file`. The optional
@@ -160,7 +175,7 @@ install wizard asks for the release, then the disk, then shows what will be
 downloaded, erased or reset. That page is the only confirmation.
 
 The installation runs on the Console tab under a progress bar, with the
-keyboard locked and only Cancel and Panic active. It ends with a summary, or
+keyboard locked and only Cancel active. It ends with a summary, or
 with the failed step, the reason and a hint. A cancelled installation leaves
 an incomplete disk and keeps its downloads.
 

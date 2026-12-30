@@ -54,12 +54,14 @@ struct StationConfig {
 
     std::string id() const { return std::to_string(port) + "." + std::to_string(address); }
     bool isPrinter() const;
-    // Does this printer output go to printerOutputPath?
-    static bool isPathOutput(const std::string& output)
-    {
-        return output == "file" || output == "txtout" || output == "pdfout" || output == "tray";
-    }
     bool isConsole() const { return port == 0 && address == 0; }
+
+    // Change the role as `set station <id> role` does: a printer is a PB, a
+    // display that was a printer a 3180, and a display has no output.
+    void changeRole(const std::string& newRole);
+    // Change a printer's output as `set station <id> output` does: only a
+    // file output keeps a path, and only tn5250 keeps the listener.
+    void changeOutput(const std::string& output, const std::string& path);
 
     // The three roles a slot can have, a closed set.  The role decides the
     // device class in the six-byte configuration record and which kind of
@@ -135,6 +137,8 @@ struct CommLineConfig {
     std::string snusnuPartner;
 
     static bool isProtocol(const std::string& value);
+    // Whether the text is "env:..." or "file:...", and so no credential.
+    static bool isTokenReference(const std::string& value);
     // The lines of a machine nobody has configured lines for.
     static std::vector<CommLineConfig> defaults();
 
@@ -253,13 +257,13 @@ public:
     // `none`, an empty channel.  The native CSP has no channel and ignores
     // it.
     std::string cspAttachments = "default";
-    // Whether the text is one of the three (any case); normalises it
+    // Whether CspAttachmentTable has the text (any case); normalises it
     // into `out`.
     static bool parseCspAttachments(const std::string& text, std::string& out);
     // Whether the channel carries the model's standard attachments.
-    bool standardCspAttachments() const { return cspAttachments != "none"; }
+    bool standardCspAttachments() const;
     // Whether the communications line card is on it too.
-    bool cspLineCard() const { return cspAttachments == "slca-e"; }
+    bool cspLineCard() const;
     // The main storage installed, in K; 0 presents the model's largest size.
     // A chosen size must be one the model was sold with
     // (ModelTable::storageSizesKb); `set machine model` drops a size the new
@@ -321,6 +325,14 @@ public:
     // model without a host keeps the fields; nothing writes them to guest
     // storage on such a machine.
     void applyModelHostDefaults();
+    // Choose the model as `set machine model` does, with its host defaults.
+    // The storage size is left alone: see dropStorageTheModelLacks.
+    void chooseModel(const std::string& name);
+    // `set machine model auto`: the next IPL detects the model.
+    void chooseModelAutomatically();
+    // Go back to the model's largest storage when it was not sold with the
+    // chosen size.  Returns the size dropped, or 0.
+    int dropStorageTheModelLacks();
 
     CommLineConfig* findCommLine(int line);
     const CommLineConfig* findCommLine(int line) const;
@@ -332,6 +344,10 @@ public:
     bool removeCommLine(int line);
 
     const StationConfig* console() const;
+    // Whether the station has a TCP listener of its own: a TN5250 printer,
+    // or a display routed to its listener; never the console, nor a
+    // station on a TWX1 bus.
+    bool stationListens(const StationConfig& s, bool guiTerminals = false) const;
     StationConfig* findStation(int port, int address);
     const StationConfig* findStation(int port, int address) const;
 
@@ -346,8 +362,12 @@ public:
     static EmulatorConfig load(const std::string& path);
 
     // Validate a complete machine definition before any host resources are
-    // opened.  Throws ConfigError.
+    // opened.  Throws ConfigError with the first problem checkDefinition
+    // (ConfigCheck.h) finds.
     void validate(const std::string& path);
+    // Bring accepted values into the form the commands store them in: the
+    // IPL type, a printer's device code, names in upper case.
+    void normalize();
 };
 
 }  // namespace sim36::configuration

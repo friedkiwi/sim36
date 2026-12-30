@@ -19,6 +19,7 @@
 
 #include <fmt/format.h>
 
+#include "Configuration/SettingRules.h"
 #include "Firmware/FirmwareDownload.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Host/HostFile.h"
@@ -46,14 +47,9 @@ std::string currentFolder()
 
 const firmware::RosImage& rosFor(const std::string& model)
 {
-    const firmware::RosImage* r = firmware::findFirmwareItem(model);
-    if (r == nullptr) {
-        std::string names;
-        for (const firmware::RosImage& i : firmware::rosImages()) names += (names.empty() ? "" : ", ") + i.item;
-        throw MonitorError(fmt::format("no firmware file is known for '{}'; the known ones are {}", model,
-                                       names));
-    }
-    return *r;
+    const std::string refusal = configuration::settings::firmwareItemRefusal(model);
+    if (!refusal.empty()) throw MonitorError(refusal);
+    return *firmware::findFirmwareItem(model);
 }
 
 void say(const std::string& line) { host::print("{}\n", line); }
@@ -73,11 +69,8 @@ void SimulatorSession::setFirmware(const Args& a)
     if (a.size() != 4) throw MonitorError("set firmware <model> <path>|default  (5362-panel also takes none)");
     const firmware::RosImage& r = rosFor(a[2]);
     if (eq(a[3], "none")) {
-        // Only an optional file can be left out: the panel program (the
-        // panel's functions are then modelled).  A ROS cannot.
-        if (r.role != firmware::FirmwareRole::PanelProgram)
-            throw MonitorError(fmt::format("the {} is required; 'none' is only for an optional file",
-                                           firmware::firmwareNoun(r)));
+        const std::string refusal = configuration::settings::firmwarePathRefusal(r.item, "none");
+        if (!refusal.empty()) throw MonitorError(refusal);
         definition_.firmwarePaths[r.item] = "none";
         host::print("firmware {}: not used\n", r.item);
         return;

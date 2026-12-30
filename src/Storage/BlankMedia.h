@@ -45,6 +45,8 @@ public:
     // the rule and the nearest usable sizes.
     static long long parseDiskBytes(const std::string& text);
     static std::string describeDisk(long long bytes);
+    // The sizes offered for a new disk, as parseDiskBytes takes them.
+    static const std::vector<std::string>& diskSizes();
 
     // ---- diskette
     struct DisketteFormat {
@@ -60,7 +62,12 @@ public:
         // The token `save config`-style output and messages use: 1, 8 or 5.25.
         std::string typeName() const;
         std::string describe() const;
+        // Whether a data track can have sectors of this size.
+        bool takesSectorBytes(int bytes) const { return diskette1 ? bytes == 128 : bytes != 128; }
     };
+    // Every format parseDisketteType can return, the default of each type first.
+    static std::vector<DisketteFormat> disketteFormats();
+    static const std::vector<int>& disketteSectorSizes();
 
     // `type` is 8, 5.25, 2D (= 8) or 1; `sectorBytes` is empty for the
     // default (1024 for 8/5.25/2D, 128 for 1) or 128/256/512/1024.  Throws

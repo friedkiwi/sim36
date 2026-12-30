@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <stdexcept>
 
 #include <fmt/format.h>
 
+#include "Configuration/SettingRules.h"
 #include "Monitor/CommandRegistry.h"
 
 namespace sim36::monitor {
@@ -18,6 +20,8 @@ namespace {
 
 const char* onOff(bool v) { return v ? "on" : "off"; }
 std::string displayPath(const std::string& v) { return v.empty() ? "(none)" : v; }
+
+bool pathOutput(const std::string& output) { return configuration::settings::outputTakesPath(output); }
 
 std::string fixedDiskMode(const EmulatorConfig& c)
 {
@@ -82,7 +86,7 @@ std::string ConfigurationRenderer::renderHuman(const EmulatorConfig& c, bool lat
                                               s.id(), s.role, s.deviceCode);
         if (s.isPrinter()) {
             description += " output=";
-            description += StationConfig::isPathOutput(s.printerOutput)
+            description += pathOutput(s.printerOutput)
                 ? s.printerOutput + " " + s.printerOutputPath : s.printerOutput;
             if (s.printerOutput == "pdfout" || s.printerOutput == "tray") description += " paper=" + s.printerPaper;
         }
@@ -188,30 +192,15 @@ void renderStationChanges(StationConfig from, const StationConfig& to, bool crea
     const std::string id = to.id();
     auto setRole = [&](const std::string& role) {
         out.push_back(fmt::format("set station {} role {}", id, ConfigurationRenderer::quoteArgument(role)));
-        const bool wasPrinter = from.isPrinter();
-        from.role = role;
-        if (from.isPrinter()) {
-            from.deviceCode = "PB";
-            from.deviceCodeGiven = false;
-            from.access = configuration::StationAccess::Default;
-        } else {
-            if (wasPrinter) {
-                from.deviceCode = "11";
-                from.deviceCodeGiven = false;
-            }
-            from.printerOutput = "tn5250";
-            from.printerOutputPath.clear();
-        }
+        from.changeRole(role);
     };
     auto setOutput = [&](const std::string& output, const std::string& path) {
-        if (StationConfig::isPathOutput(output))
+        if (pathOutput(output))
             out.push_back(fmt::format("set station {} output {} {}", id, output,
                                       ConfigurationRenderer::quoteArgument(absolutePath(path))));
         else
             out.push_back(fmt::format("set station {} output {}", id, output));
-        from.printerOutput = output;
-        from.printerOutputPath = StationConfig::isPathOutput(output) ? path : std::string();
-        if (output != "tn5250") from.listenPort = 0;
+        from.changeOutput(output, path);
     };
 
     // Paper is a printer setting, but a printer turned display keeps it.
@@ -249,6 +238,16 @@ void renderStationChanges(StationConfig from, const StationConfig& to, bool crea
         out.push_back(fmt::format("set station {} role {}", id, ConfigurationRenderer::quoteArgument(to.role)));
 }
 
+std::string unsavedStorageComment(int kb)
+{
+    return fmt::format("# main storage {}K is not a size any model takes; it is not saved", kb);
+}
+
+std::string unsavedCredentialComment(const std::string& line)
+{
+    return fmt::format("# {}: the router credential was typed at the prompt and is not saved", line);
+}
+
 // An empty station set is the default one: the IPL applies it.
 std::vector<std::string> renderStations(const EmulatorConfig& c)
 {
@@ -283,11 +282,11 @@ std::vector<std::string> renderStations(const EmulatorConfig& c)
 // and storage is checked against it), the multiplex endpoint before the
 // multiplex switch, `set line1 none` before the line definitions, and the
 // stations after the machine.
-std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
+std::vector<std::string> ConfigurationRenderer::renderCommands(const EmulatorConfig& c)
 {
     const EmulatorConfig fresh;
-    std::string w;
-    auto line = [&](const std::string& s) { w += s; w += '\n'; };
+    std::vector<std::string> w;
+    auto line = [&](const std::string& s) { w.push_back(s); };
 
     // Only a model the operator chose is configuration; a detected one is
     // detected again from whatever media the next IPL finds, so the replay
@@ -316,7 +315,7 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
                 if (carrier.empty() && !m.hostedM36 && configuration::ModelTable::isStorageSize(m.name, c.mainStorageKb))
                     carrier = m.name;
             if (carrier.empty() || configuration::ModelTable::get(carrier).hostedM36) {
-                line(fmt::format("# main storage {}K is not a size any model takes; it is not saved", c.mainStorageKb));
+                line(unsavedStorageComment(c.mainStorageKb));
             } else {
                 line(fmt::format("set machine model {}", quoteArgument(carrier)));
                 line(fmt::format("set machine storage {}K", c.mainStorageKb));
@@ -406,15 +405,17 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
     // snusnu link was switched off keeps its settings, so they are written
     // and the link is then switched off again.
     for (const configuration::CommLineConfig& l : c.commLines) {
+        // Anything else in the source's place is a credential.
+        const bool reference = configuration::CommLineConfig::isTokenReference(l.snusnuTokenSource);
         const bool settings = !l.snusnuUrl.empty() || !l.snusnuTokenSource.empty() || !l.snusnuCaFile.empty() ||
                               !l.snusnuLocalCp.empty() || !l.snusnuPartner.empty();
         if (!l.snusnu && !settings) continue;
         line(fmt::format("set {} snusnu {}", l.id(), l.snusnuUrl.empty() ? std::string("on")
                                                                         : quoteArgument(l.snusnuUrl)));
-        if (!l.snusnuTokenSource.empty())
+        if (reference)
             line(fmt::format("set {} snusnu-token {}", l.id(), quoteArgument(l.snusnuTokenSource)));
-        else if (l.snusnuToken && !l.snusnuToken->empty())
-            line(fmt::format("# {}: the router credential was typed at the prompt and is not saved", l.id()));
+        else if (l.hasToken())
+            line(unsavedCredentialComment(l.id()));
         if (!l.snusnuCaFile.empty())
             line(fmt::format("set {} snusnu-ca-file {}", l.id(), quoteArgument(absolutePath(l.snusnuCaFile))));
         if (!l.snusnuLocalCp.empty()) line(fmt::format("set {} snusnu-cp {}", l.id(), l.snusnuLocalCp));
@@ -424,6 +425,24 @@ std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
 
     if (w.empty()) line(std::string(kAllDefaultsComment));
     return w;
+}
+
+std::string ConfigurationRenderer::renderReplay(const EmulatorConfig& c)
+{
+    std::string text;
+    for (const std::string& command : renderCommands(c)) text += command + '\n';
+    return text;
+}
+
+bool ConfigurationRenderer::isOwnComment(const std::string& line)
+{
+    if (line == kAllDefaultsComment) return true;
+    for (int n = configuration::CommLineConfig::kFirstLine; n <= configuration::CommLineConfig::kLastLine; ++n)
+        if (line == unsavedCredentialComment("line" + std::to_string(n))) return true;
+    // The one number in the storage comment, put back into it.
+    const std::size_t digit = line.find_first_of("0123456789");
+    return digit != std::string::npos &&
+           line == unsavedStorageComment(std::atoi(line.c_str() + digit));
 }
 
 std::string ConfigurationRenderer::quoteArgument(const std::string& value)

@@ -38,6 +38,16 @@ public:
 
     static std::vector<std::string> names();
 
+    // The sources `set machine ipl-source` takes; the INI file also takes
+    // the other names and a raw byte.
+    struct Choice {
+        const char* name;
+        const char* description;
+    };
+    static std::vector<Choice> choices();
+    // The normalised IPL types.
+    static const std::vector<Choice>& types();
+
     // Canonicalises attend/attended and unattend/unattended; false for
     // anything else, so an unknown string never silently selects unattended.
     static bool tryNormalizeType(const std::string& value, std::string& normalized);

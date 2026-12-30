@@ -14,9 +14,9 @@
 
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
+#include "Configuration/SettingRules.h"
 #include "Host/HostFile.h"
 #include "Host/OperatorIo.h"
-#include "Host/PrinterPdf.h"
 #include "Host/SnusnuLink.h"
 #include "Host/HostClock.h"
 #include "Machine/ModelDetection.h"
@@ -39,6 +39,7 @@ using configuration::EmulatorConfig;
 using configuration::StationConfig;
 using configuration::StationRoute;
 using configuration::TapeConfig;
+namespace settings = configuration::settings;
 
 namespace {
 
@@ -110,12 +111,8 @@ bool parseMode(const std::string& value)
 
 void parseStationId(const std::string& id, int& port, int& address)
 {
-    auto fail = []() {
-        // Both halves are three bits.  The port bound is not cosmetic: the
-        // controller packs it as ((port & 7) << 4), so port 8 used to alias
-        // silently onto port 0 rather than being refused.
-        throw MonitorError("station needs port.address, with port 0-7 and address 0-6");
-    };
+    // -1 is out of range, so it gives the words of the rule.
+    auto fail = []() { throw MonitorError(settings::stationIdRefusal(-1, -1)); };
     std::size_t dot = id.find('.');
     if (dot == std::string::npos || id.find('.', dot + 1) != std::string::npos) fail();
     auto tryParse = [](const std::string& s, int& out) {
@@ -130,29 +127,21 @@ void parseStationId(const std::string& id, int& port, int& address)
         return true;
     };
     if (!tryParse(id.substr(0, dot), port) || !tryParse(id.substr(dot + 1), address) ||
-        port < 0 || port > 7 || address < 0 || address > 6)
+        !settings::isStationId(port, address))
         fail();
 }
 
 void setListen(StationConfig& s, const std::string& value)
 {
-    if (eq(value, "off")) { s.listenPort = 0; return; }
-    std::size_t colon = value.rfind(':');
-    int port = 0;
-    bool ok = colon != std::string::npos && colon >= 1;
-    if (ok) {
-        std::string p = value.substr(colon + 1);
-        ok = !p.empty();
-        for (char c : p) if (!std::isdigit(static_cast<unsigned char>(c))) ok = false;
-        if (ok) {
-            long long n = std::strtoll(p.c_str(), nullptr, 10);
-            ok = n >= 0 && n <= 65535;
-            port = static_cast<int>(n);
-        }
-    }
-    if (!ok) throw MonitorError("listen needs host:port or off");
-    s.listenHost = value.substr(0, colon);
-    s.listenPort = port;
+    if (eq(value, "off")) s.listenPort = 0;
+    else if (!settings::parseEndpoint(value, 0, s.listenHost, s.listenPort))
+        throw MonitorError(settings::stationListenRefusal({}, 0));
+}
+
+// Throw a rule's refusal, if there is one.
+void refuse(const std::string& refusal, const std::string& prefix = {})
+{
+    if (!refusal.empty()) throw MonitorError(prefix + refusal);
 }
 
 std::string fullPath(const std::string& path)
@@ -668,46 +657,39 @@ void SimulatorSession::setMachine(const Args& a)
     if (key == "model") {
         if (eq(a[3], "auto")) {
             // Back to detection: the next IPL chooses from the media.
-            definition_.model = "advanced36";
-            definition_.modelOrigin = configuration::ModelOrigin::Default;
-            definition_.modelEvidence.clear();
+            definition_.chooseModelAutomatically();
             return;
         }
         if (!configuration::ModelTable::isKnown(a[3])) {
-            std::string names;
-            for (const std::string& m : configuration::ModelTable::known()) names += (names.empty() ? "" : ", ") + m;
-            throw MonitorError("unknown model '" + a[3] + "'; known models are " + names + ", or auto");
+            throw MonitorError("unknown model '" + a[3] + "'; known models are " +
+                               settings::joinChoices(configuration::ModelTable::known(), ", ") + ", or auto");
         }
-        definition_.model = configuration::ModelTable::canonicalName(a[3]);
-        definition_.modelOrigin = configuration::ModelOrigin::Explicit;
-        definition_.modelEvidence.clear();
-        // The model's host description; later host-* settings override it.
-        definition_.applyModelHostDefaults();
-        dropStorageTheModelLacks();
+        definition_.chooseModel(a[3]);
+        // A chosen storage size is kept only when the new model was sold with it.
+        if (const int dropped = definition_.dropStorageTheModelLacks())
+            host::print("main storage {}K is not a {} size; using its largest, {}K\n", dropped, definition_.model,
+                       definition_.maxMainStorageKb());
     } else if (key == "storage") {
         setStorage(a[3]);
     } else if (key == "csp-type") {
-        if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
+        refuse(settings::cspTypeRefusal(a[3]));
         definition_.cspType = a[3];
     } else if (key == "csp-attachments") {
-        if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
-            throw MonitorError("csp-attachments must be default, slca-e or none, not '" + a[3] + "'");
+        refuse(settings::cspAttachmentsRefusal(a[3]));
+        EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments);
     } else if (key == "task-work-area" || key == "task-work-area-sectors") definition_.taskWorkAreaSectors = parseInt(a[3]);
     else if (key == "host-model") definition_.hostModel = a[3];
     else if (key == "host-processor-model") definition_.hostProcessorModel = a[3];
     else if (key == "host-processor-feature") definition_.hostProcessorFeature = parseHex(a[3]);
     else if (key == "ipl-type") {
-        std::string type;
-        if (!configuration::IplSourceTable::tryNormalizeType(a[3], type))
-            throw MonitorError("IPL type must be attend/attended or unattend/unattended");
-        definition_.iplType = type;
+        refuse(settings::iplTypeRefusal(a[3]));
+        configuration::IplSourceTable::tryNormalizeType(a[3], definition_.iplType);
     } else if (key == "ipl-source") {
-        if (!eq(a[3], "disk") && !eq(a[3], "diskette") && !eq(a[3], "tape"))
-            throw MonitorError("IPL source must be 'disk', 'diskette', or 'tape'");
+        refuse(settings::iplSourceRefusal(a[3]));
         definition_.iplSourceName = normal(a[3]);
     } else if (key == "ipl-option") {
         const int option = parseHex(a[3]);
-        if (option < 0 || option > 0xFFFF) throw MonitorError("IPL option is four hex digits, 0000 to FFFF");
+        refuse(settings::iplOptionRefusal(option));
         definition_.iplOption = option;
     } else if (key == "load-source") {
         throw MonitorError("'set machine load-source' has been removed; use 'set machine ipl-source disk|diskette|tape'");
@@ -726,7 +708,6 @@ void SimulatorSession::setMachine(const Args& a)
 // sold with; `default` presents the model's largest.
 void SimulatorSession::setStorage(const std::string& value)
 {
-    const std::string model = definition_.model;
     if (eq(value, "default")) {
         definition_.mainStorageKb = 0;
         host::print("main storage {}K, the model's largest; applies at next IPL\n", definition_.installedStorageKb());
@@ -740,22 +721,9 @@ void SimulatorSession::setStorage(const std::string& value)
     } catch (const MonitorError&) {
         throw MonitorError("main storage is a size in K, such as 1024K, or 'default'");
     }
-    if (!configuration::ModelTable::isStorageSize(model, kb))
-        throw MonitorError(fmt::format("model {} does not take {}K of main storage; it takes {}", model, kb,
-                                       configuration::ModelTable::storageSizesText(model)));
+    refuse(settings::storageRefusal(definition_.model, kb));
     definition_.mainStorageKb = kb;
     host::print("main storage {}K; applies at next IPL\n", kb);
-}
-
-// A model change keeps a chosen size only when the new model was sold with it.
-void SimulatorSession::dropStorageTheModelLacks()
-{
-    if (definition_.mainStorageKb == 0 ||
-        configuration::ModelTable::isStorageSize(definition_.model, definition_.mainStorageKb))
-        return;
-    host::print("main storage {}K is not a {} size; using its largest, {}K\n", definition_.mainStorageKb,
-               definition_.model, definition_.maxMainStorageKb());
-    definition_.mainStorageKb = 0;
 }
 
 void SimulatorSession::setDevice(const Args& a)
@@ -816,31 +784,15 @@ void SimulatorSession::setStation(const Args& a)
     StationConfig& s = findOrCreateStation(a[2]);
     const std::string key = normal(a[3]);
     if (key == "role") {
-        bool known = false;
-        for (const std::string& r : StationConfig::roles()) if (equalsIgnoreCase(r, a[4])) known = true;
-        if (!known) throw MonitorError("station role is console, display, or printer");
-        const bool wasPrinter = s.isPrinter();
-        s.role = a[4];
-        if (s.isPrinter()) {
-            s.deviceCode = "PB";
-            s.deviceCodeGiven = false;
-            s.access = configuration::StationAccess::Default;
-        } else {
-            if (wasPrinter) {
-                s.deviceCode = "11";
-                s.deviceCodeGiven = false;
-            }
-            s.printerOutput = "tn5250";
-            s.printerOutputPath.clear();
-        }
+        refuse(settings::stationRoleRefusal(a[4]));
+        s.changeRole(a[4]);
     } else if (key == "device-code") { s.deviceCode = a[4]; s.deviceCodeGiven = true; }
     else if (key == "access") {
-        if (s.isPrinter()) throw MonitorError("station " + s.id() + " is a printer; access is for displays");
+        if (s.isPrinter()) refuse(settings::stationAccessRefusal(s, configuration::StationAccess::Gui));
         configuration::StationAccess access;
         if (!configuration::parseStationAccess(a[4], access))
             throw MonitorError("station access is gui, multiplex, listener, or default");
-        if (s.isConsole() && access == configuration::StationAccess::Listener)
-            throw MonitorError("station " + s.id() + " is the console and has no listener; use gui, multiplex or default");
+        refuse(settings::stationAccessRefusal(s, access));
         s.access = access;
         guiFallbackDue_ = true;
     }
@@ -855,26 +807,20 @@ void SimulatorSession::setStation(const Args& a)
         const std::string mode = normal(a[4]);
         if (mode == "pdfout") {
             std::string searched;
-            if (host::findPrinterFont(searched).empty())
+            if (settings::pdfFontMissing(searched))
                 throw MonitorError("pdfout needs fonts/IBMPlexMono-Regular.ttf, not found (looked in " + searched + ")");
         }
-        if (StationConfig::isPathOutput(mode)) {
-            need(a, 6, "set station <port.address> output <file|txtout|pdfout|tray> <path>");
-            s.printerOutputPath = resolvePath(a[5]);
-        } else if (mode == "console" || mode == "tn5250") {
-            s.printerOutputPath.clear();
-        } else {
-            throw MonitorError("printer output is tn5250, console, file <path>, or txtout|pdfout|tray <folder>");
-        }
-        s.printerOutput = mode;
-        if (mode != "tn5250") s.listenPort = 0;
+        const settings::PrinterOutput* output = settings::findPrinterOutput(mode);
+        if (output == nullptr) throw MonitorError("printer output is " + settings::printerOutputForms());
+        if (output->takesPath())
+            need(a, 6, "set station <port.address> output <" + settings::pathOutputUsage() + "> <path>");
+        s.changeOutput(mode, output->takesPath() ? resolvePath(a[5]) : std::string());
     }
     else if (key == "paper") {
         if (!s.isPrinter()) throw MonitorError("station " + s.id() + " is not a printer");
         const std::string paper = normal(a[4]);
-        if (paper != "green" && paper != "blue" && paper != "gray" &&
-            paper != "orange" && paper != "white")
-            throw MonitorError("printer paper is green, blue, gray, orange, or white");
+        if (!settings::isPrinterPaper(paper))
+            throw MonitorError("printer paper is " + settings::joinChoices(settings::printerPapers()));
         s.printerPaper = paper;
     }
     else if (key == "signon-at-ipl") s.signOnAtIpl = parseBool(a[4]);
@@ -907,8 +853,7 @@ void SimulatorSession::setLine(const Args& a)
                 host::print("{} was not defined\n", id);
             return;
         }
-        if (!configuration::CommLineConfig::isProtocol(a[2]))
-            throw MonitorError("line protocol must be 'sdlc', or 'none' to remove the line");
+        refuse(settings::lineProtocolRefusal(a[2]));
         configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
         line.protocol = normal(a[2]);
         host::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
@@ -932,8 +877,7 @@ void SimulatorSession::setLine(const Args& a)
     // any other snusnu-* setting attaches it too, with that default URL.
     const bool defaultUrl = key == "snusnu" && (eq(value, "on") || eq(value, "default"));
     if (key == "snusnu" && !defaultUrl) {
-        const std::string why = host::validateSnusnuUrl(value);
-        if (!why.empty()) throw MonitorError(id + ": " + why);
+        refuse(host::validateSnusnuUrl(value), id + ": ");
     }
     if (key != "snusnu" && key != "snusnu-token" && key != "snusnu-ca-file" && key != "snusnu-cp" &&
         key != "snusnu-partner")
@@ -948,14 +892,14 @@ void SimulatorSession::setLine(const Args& a)
             line.snusnuToken.reset();
         } else if (value.rfind("env:", 0) == 0) {
             const std::string name = value.substr(4);
-            if (name.empty()) throw MonitorError(id + ": snusnu-token env: needs a variable name");
+            refuse(settings::tokenSourceRefusal(value), id + ": ");
             line.snusnuTokenSource = value;
             line.snusnuToken.reset();
             if (std::getenv(name.c_str()) == nullptr)
                 host::print("{}: warning: environment variable {} is not set now; it is read when the line is enabled\n",
                            id, name);
         } else if (value.rfind("file:", 0) == 0) {
-            if (value.size() == 5) throw MonitorError(id + ": snusnu-token file: needs a path");
+            refuse(settings::tokenSourceRefusal(value), id + ": ");
             line.snusnuTokenSource = "file:" + fullPath(resolvePath(value.substr(5)));
             line.snusnuToken.reset();
             if (!std::filesystem::is_regular_file(line.snusnuTokenSource.substr(5)))
@@ -974,43 +918,16 @@ void SimulatorSession::setLine(const Args& a)
             line.snusnuCaFile.clear();
         } else {
             const std::string path = fullPath(resolvePath(value));
-            if (!std::filesystem::is_regular_file(path)) throw MonitorError(id + ": CA file " + path + " not found");
+            refuse(settings::caFileRefusal(path), id + ": ");
             line.snusnuCaFile = path;
         }
     } else if (key == "snusnu-cp" || key == "snusnu-partner") {
         std::string& field = key == "snusnu-cp" ? line.snusnuLocalCp : line.snusnuPartner;
-        if (eq(value, "none")) {
-            field.clear();
-        } else {
-            host::SnaName name;
-            std::string upper;
-            for (char c : value) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-            if (host::SnaName::parse(value, name))
-                field = name.qualified();
-            else if (key == "snusnu-cp" && host::SnaName::validPart(upper))
-                field = upper;   // joins the NETID the concentrator assigns to the token
-            else
-                throw MonitorError(id + ": " + key +
-                                   (key == "snusnu-cp" ? " needs NETID.NAME or NAME" : " needs NETID.NAME") +
-                                   ", each part 1-8 characters A-Z 0-9 @ # $");
-        }
+        if (eq(value, "none")) field.clear();
+        else refuse(settings::snaNameRefusal(key, value, field), id + ": ");
     } else {
         throw MonitorError(usage);
     }
-}
-
-// "host:port", the port 1-65535.  False, and nothing stored, otherwise.
-static bool parseHostPort(const std::string& text, std::string& host, int& port)
-{
-    const std::size_t colon = text.rfind(':');
-    if (colon == std::string::npos || colon == 0) return false;
-    const std::string digits = text.substr(colon + 1);
-    if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) return false;
-    const long long n = std::strtoll(digits.c_str(), nullptr, 10);
-    if (n < 1 || n > 65535) return false;
-    host = text.substr(0, colon);
-    port = static_cast<int>(n);
-    return true;
 }
 
 void SimulatorSession::setTwx1(const Args& a)
@@ -1023,7 +940,8 @@ void SimulatorSession::setTwx1(const Args& a)
     configuration::Twx1Config next;
     if (eq(a[4], "listen")) {
         need(a, 6, usage);
-        if (!parseHostPort(a[5], next.host, next.port)) throw MonitorError("twx1: listen needs host:port");
+        if (!settings::parseEndpoint(a[5], 1, next.host, next.port))
+            throw MonitorError(settings::twx1ListenRefusal({}, 0));
     } else if (!eq(a[4], "off")) {
         throw MonitorError(usage);
     }
@@ -1034,13 +952,18 @@ void SimulatorSession::setTwx1(const Args& a)
     reconcileAccess();
 }
 
-void SimulatorSession::reconcileTwx1()
+void SimulatorSession::closeMovedTwx1()
 {
-    // What moves or goes is closed first, so an endpoint can change buses.
     for (std::size_t bus = 0; bus < twx1_.size(); bus++) {
         const configuration::Twx1Config& want = definition_.twx1[bus];
         if (twx1_[bus] && (!want.enabled() || twx1_[bus]->endpoint() != want.endpoint())) twx1_[bus].reset();
     }
+}
+
+void SimulatorSession::reconcileTwx1()
+{
+    // What moves or goes is closed first, so an endpoint can change buses.
+    closeMovedTwx1();
     for (std::size_t bus = 0; bus < twx1_.size(); bus++) {
         const configuration::Twx1Config& want = definition_.twx1[bus];
         if (!want.enabled() || twx1_[bus]) continue;
@@ -1048,8 +971,7 @@ void SimulatorSession::reconcileTwx1()
         try {
             fresh->listen();
         } catch (const std::runtime_error& e) {
-            if (bindFailureIsFatal()) throw MonitorError(e.what());
-            host::print("warning: {}\n", e.what());
+            listenerFailed(configuration::ConfigField::twx1(static_cast<int>(bus)), e.what());
             continue;
         }
         twx1_[bus] = std::move(fresh);
@@ -1064,7 +986,7 @@ void SimulatorSession::setMultiplex(const Args& a)
     need(a, 4, prefix + " on|off | " + prefix + " listen <host>:<port>");
     if (eq(a[3], "listen")) {
         need(a, 5, prefix + " listen <host>:<port>");
-        if (!parseHostPort(a[4], definition_.multiplexHost, definition_.multiplexPort))
+        if (!settings::parseEndpoint(a[4], 1, definition_.multiplexHost, definition_.multiplexPort))
             throw MonitorError(prefix + " listen needs host:port");
         // Moving the listener while it is up is a rebind, not a toggle.
         if (multiplexer_) {
@@ -1230,7 +1152,7 @@ void SimulatorSession::showConfigurableStations()
         bool attached = multiplexed && multiplexer_ ? !multiplexer_->isFree(s.id())
                                                     : backend != nullptr && backend->attached();
         std::string endpoint = s.isPrinter() && s.printerOutput == "console" ? "console output"
-            : s.isPrinter() && StationConfig::isPathOutput(s.printerOutput)
+            : s.isPrinter() && settings::outputTakesPath(s.printerOutput)
                 ? s.printerOutput + " " + s.printerOutputPath
             : route == StationRoute::Gui ? "GUI terminal"
             : multiplexed
@@ -1258,7 +1180,7 @@ void SimulatorSession::getTerminalConfiguration()
     for (const StationConfig& s : definition_.stations) {
         std::string transport = s.isConsole() ? "operator"
             : s.isPrinter() && s.printerOutput == "console" ? "output console"
-            : s.isPrinter() && StationConfig::isPathOutput(s.printerOutput)
+            : s.isPrinter() && settings::outputTakesPath(s.printerOutput)
                 ? "output " + s.printerOutput + " " + s.printerOutputPath
             : s.listenPort == 0 ? "listen off"
             : "listen " + s.listenHost + ":" + std::to_string(s.listenPort) +
@@ -1296,7 +1218,7 @@ void SimulatorSession::showTerminals()
         std::string endpoint = gui ? "GUI terminal"
             : console ? "operator console"
             : s.isPrinter() && s.printerOutput == "console" ? "console output"
-            : s.isPrinter() && StationConfig::isPathOutput(s.printerOutput)
+            : s.isPrinter() && settings::outputTakesPath(s.printerOutput)
                 ? s.printerOutput + " " + s.printerOutputPath
             : multiplexed ? definition_.multiplexHost + ":" + std::to_string(definition_.multiplexPort)
             : backend == nullptr || !backend->listening() ? "off" : backend->endpoint();
@@ -1320,6 +1242,24 @@ void SimulatorSession::showTerminals()
     }
 }
 
+bool SimulatorSession::backendFits(const StationConfig& s, host::StationBackend* backend) const
+{
+    if (backend == nullptr) return false;
+    const bool printer = s.isPrinter();
+    if (backend->kind() != (printer ? host::StationKind::Printer : host::StationKind::Display) ||
+        backend->endpoint() != s.listenHost + ":" + std::to_string(s.listenPort))
+        return false;
+    if (printer) {
+        const auto* p = dynamic_cast<const host::PrinterBackend*>(backend);
+        if (p == nullptr || p->output() != s.printerOutput || p->outputPath() != s.printerOutputPath ||
+            p->paper() != s.printerPaper)
+            return false;
+    } else if (s.isConsole()) {
+        return static_cast<host::WorkstationBackend*>(backend)->isConsoleAttachment();
+    }
+    return backend->listening() == definition_.stationListens(s, guiTerminals_);
+}
+
 void SimulatorSession::reconcileListeners()
 {
     if (machineConstructed()) return;
@@ -1331,28 +1271,11 @@ void SimulatorSession::reconcileListeners()
         // 0.0 made a printer is refused at IPL; until then it gets a printer
         // backend, which has no console attachment.
         bool console = s.isConsole() && !printer;
-        bool shouldListen = !console && (!printer || s.printerOutput == "tn5250") && s.listenPort != 0 &&
-                            routeOf(s) == StationRoute::Listener;
-        std::string endpoint = s.listenHost + ":" + std::to_string(s.listenPort);
+        bool shouldListen = definition_.stationListens(s, guiTerminals_);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
-        auto* printerBackend = printer ? dynamic_cast<host::PrinterBackend*>(backend) : nullptr;
-        bool compatible = backend != nullptr &&
-            backend->kind() == (printer ? host::StationKind::Printer : host::StationKind::Display) &&
-            backend->endpoint() == endpoint &&
-            (!printer || (printerBackend != nullptr && printerBackend->output() == s.printerOutput &&
-                           printerBackend->outputPath() == s.printerOutputPath &&
-                           printerBackend->paper() == s.printerPaper)) &&
-            (console ? static_cast<host::WorkstationBackend*>(backend)->isConsoleAttachment()
-                     : backend->listening() == shouldListen);
-        if (compatible) continue;
-        if (backend != nullptr) {
-            const auto* oldPrinter = dynamic_cast<const host::PrinterBackend*>(backend);
-            if (backend->attached() && (oldPrinter == nullptr || oldPrinter->networkOutput()))
-                host::print("warning: station {} has a connected client; listener "
-                           "reconfiguration will disconnect it\n", s.id());
-            stationBackends_.erase(it);
-        }
+        if (backendFits(s, backend)) continue;
+        if (backend != nullptr) closeStationBackend(s.id(), true);
         std::unique_ptr<host::StationBackend> fresh;
         if (printer)
             fresh = std::make_unique<host::PrinterBackend>(s.listenHost, s.listenPort, "printer " + s.id(),
@@ -1369,7 +1292,9 @@ void SimulatorSession::reconcileListeners()
                 // Interactively the operator sees the warning and can move
                 // the listener; a script would run on without the station
                 // it configured, so there it is an error.
-                if (bindFailureIsFatal() && bindFailure.empty()) bindFailure = e.what();
+                if (applyWarnings_ != nullptr)
+                    listenerFailed(configuration::ConfigField::station(s, "listen"), e.what());
+                else if (bindFailureIsFatal() && bindFailure.empty()) bindFailure = e.what();
                 else host::print("warning: {}\n", e.what());
             }
         }
@@ -1378,12 +1303,21 @@ void SimulatorSession::reconcileListeners()
     std::vector<std::string> gone;
     for (const auto& kv : stationBackends_)
         if (wanted.find(kv.first) == wanted.end()) gone.push_back(kv.first);
-    for (const std::string& id : gone) {
-        if (stationBackends_[id]->attached())
-            host::print("warning: removed station {} has a connected client; it will be disconnected\n", id);
-        stationBackends_.erase(id);
-    }
+    for (const std::string& id : gone) closeStationBackend(id, false);
     if (!bindFailure.empty()) throw MonitorError(bindFailure);
+}
+
+void SimulatorSession::closeStationBackend(const std::string& id, bool defined)
+{
+    const auto it = stationBackends_.find(id);
+    if (it == stationBackends_.end()) return;
+    const auto* printer = dynamic_cast<const host::PrinterBackend*>(it->second.get());
+    if (!defined && it->second->attached())
+        host::print("warning: removed station {} has a connected client; it will be disconnected\n", id);
+    else if (defined && it->second->attached() && (printer == nullptr || printer->networkOutput()))
+        host::print("warning: station {} has a connected client; listener "
+                   "reconfiguration will disconnect it\n", id);
+    stationBackends_.erase(it);
 }
 
 void SimulatorSession::disposeStationBackends()
@@ -1550,8 +1484,7 @@ void SimulatorSession::startMultiplexer()
     try {
         mux->listen();
     } catch (const std::runtime_error& e) {
-        if (bindFailureIsFatal()) throw MonitorError(e.what());
-        host::print("warning: {}\n", e.what());
+        listenerFailed(configuration::ConfigField::multiplex(), e.what());
         return;
     }
     multiplexer_ = std::move(mux);
