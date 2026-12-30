@@ -10,11 +10,13 @@
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/VirtualPrinter.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Host/StationBackend.h"
 #include "Host/TerminalTypes.h"
 #include "Machine/Machine.h"
 #include "Machine/TwinaxDisplayHost.h"
+#include "Machine/TwinaxPrinterHost.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
 #include "Host/Telnet5250Session.h"
@@ -1164,3 +1166,52 @@ TEST_CASE("snapshot: a microcode display's client may stay attached, its waiting
 }
 
 #endif
+
+TEST_CASE("twinax printer: a TN5250 client that leaves in mid-job leaves the printer not ready, and the next one gets the rest")
+{
+    using Station = processors::microcode::TwinaxPrinterStation;
+    monitor::Tracer trace;
+    host::PrinterBackend backend("127.0.0.1", 0, "printer 0.1", &trace, [] {});
+    configuration::StationConfig cfg;
+    cfg.address = 1;
+    cfg.role = "printer";
+    cfg.deviceCode = "PB";
+    devices::VirtualPrinter printer(cfg, backend, trace);
+    machine::TwinaxPrinterHost host(printer, 0x20);
+    Station& station = host.station();
+    const auto join = [&](const Pair& p) {
+        auto session = std::make_shared<host::Telnet5250Session>(
+            p.server, "test peer", "test session", host::StationKind::Printer, &trace, [](const WorkstationRecord&) {},
+            [] {}, [](const std::string&, host::StationKind) {});
+        session->start();
+        negotiate(p, "IBM-3812-1");
+        REQUIRE(waitFor([&] { return session->ready(); }));
+        REQUIRE(backend.adoptSession(session));
+    };
+    const auto block = [&](uint8_t character) {
+        station.receive({Station::kWriteData});
+        station.receive({0x01, character, 0x15});
+    };
+    // Frame 1, 20: not available.
+    const auto away = [&] { return (station.receive({0x10}).at(0).data & 0x20) != 0; };
+    station.receive({0x13, 0x00});
+    CHECK(away());
+    {
+        Pair p;
+        join(p);
+        CHECK_FALSE(away());
+        block(0xC1);
+        CHECK(station.bytesPrinted() == 2);
+        ::close(p.client);
+        p.client = -1;
+        CHECK(waitFor(away));
+    }
+    block(0xC2);
+    CHECK(station.bytesPrinted() == 2);
+    Pair second;
+    join(second);
+    CHECK(host.ready());
+    station.lineTime(10'000'000'000ULL);
+    CHECK(station.bytesPrinted() == 4);
+    CHECK_FALSE(away());
+}

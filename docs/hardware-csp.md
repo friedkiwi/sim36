@@ -2091,6 +2091,11 @@ on and none is lost; with 00 data goes on, but a page end and a job end wait
 for 10; 04, 08 and 80 stop the job until SSP's operator acts. The station
 therefore never raises those three for an output that only has to wait.
 
+Without a client (tn5250) the first block of a job waits in the station,
+frame 1 has 20 on and frame 2 is 00. SSP keeps the job, and it goes on by
+itself when a client connects, also when the client left in mid-job
+(VERIFIED live with SSP 5.1). A snapshot carries the blocks that wait.
+
 A tn5250 output without a client is a printer that is switched on and not
 ready: bit 20 of the first frame is on. It takes two blocks, reports its
 buffers full, and prints them when a client connects. An output that

@@ -35,7 +35,8 @@ public:
     const devices::VirtualPrinter& printer() const { return printer_; }
 
     // Station::Output.
-    bool ready() override { return printer_.ready(); }
+    // The backend stays ready after its client has left.
+    bool ready() override { return printer_.attached() && printer_.ready(); }
     bool print(const std::vector<uint8_t>& block) override;
     void cleared() override;
 
