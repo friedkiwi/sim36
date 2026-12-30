@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace sim36::host {
+namespace sim36::cli {
 
 class Console {
 public:
@@ -52,4 +52,4 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace sim36::host
+}  // namespace sim36::cli

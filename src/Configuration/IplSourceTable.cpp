@@ -12,17 +12,21 @@ namespace sim36::configuration {
 
 namespace {
 
-struct Source { const char* name; int value; };
+struct Source {
+    const char* name;
+    int value;
+    const char* description;   // null: only for the INI file
+};
 
 const std::vector<Source>& sources()
 {
     static const std::vector<Source> table = {
-        {"disk", 0x00},       // no reload; the source bits are never read
-        {"diskette", 0x00},
-        {"tape", 0x08},
+        {"disk", 0x00, "the fixed disk"},       // no reload; the source bits are never read
+        {"diskette", 0x00, "the diskette drive"},
+        {"tape", 0x08, "the tape drive"},
         // The other two tape arms, named by their bit rather than by a guess.
-        {"tape-04", 0x04},
-        {"tape-10", 0x10},
+        {"tape-04", 0x04, nullptr},
+        {"tape-10", 0x10, nullptr},
     };
     return table;
 }
@@ -56,6 +60,23 @@ std::vector<std::string> IplSourceTable::names()
     return n;
 }
 
+std::vector<IplSourceTable::Choice> IplSourceTable::choices()
+{
+    std::vector<Choice> c;
+    for (const Source& s : sources())
+        if (s.description != nullptr) c.push_back({s.name, s.description});
+    return c;
+}
+
+const std::vector<IplSourceTable::Choice>& IplSourceTable::types()
+{
+    static const std::vector<Choice> table = {
+        {"unattend", "unattended"},
+        {"attend", "attended"},
+    };
+    return table;
+}
+
 bool IplSourceTable::tryNormalizeType(const std::string& value, std::string& normalized)
 {
     const std::string s = trim(value);
@@ -68,6 +89,15 @@ bool IplSourceTable::tryNormalizeType(const std::string& value, std::string& nor
         return true;
     }
     normalized.clear();
+    return false;
+}
+
+bool IplSourceTable::isKnown(const std::string& source)
+{
+    const std::string s = trim(source.empty() ? "disk" : source);
+    if (startsWith0x(s)) return true;
+    for (const Source& known : sources())
+        if (monitor::equalsIgnoreCase(s, known.name)) return true;
     return false;
 }
 

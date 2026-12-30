@@ -6,6 +6,7 @@
 
 #include <fmt/format.h>
 
+#include "Firmware/FirmwareDownload.h"
 #include "Host/HostFile.h"
 #include "Install/Sha256.h"
 
@@ -128,11 +129,13 @@ std::string FirmwareLocator::place(const RosImage& image, const std::vector<uint
     const Progress& say = progress ? progress : Progress(quiet);
     if (static_cast<long long>(intact.size()) != image.fileBytes)
         throw FirmwareError(fmt::format("{}: {} holds {} bytes, expected {}", source, image.fileName, intact.size(),
-                                        image.fileBytes));
+                                        image.fileBytes),
+                            image.fileName + " has the wrong size; nothing was written");
     const std::string sha = shaOf(intact);
     if (sha != image.fileSha256)
         throw FirmwareError(fmt::format("{}: {} has SHA-256 {}, expected {}; nothing was written", source,
-                                        image.fileName, sha, image.fileSha256));
+                                        image.fileName, sha, image.fileSha256),
+                            image.fileName + " is not the bitsavers copy; nothing was written");
     const fs::path target = fs::u8path(folder_) / fs::u8path(image.fileName);
     std::error_code ec;
     if (fs::exists(target, ec)) {
@@ -168,9 +171,9 @@ std::string FirmwareLocator::fetch(const RosImage& image, install::MediaCache& c
 {
     std::string download;
     try {
-        download = cache.file(image.download);
+        download = cache.file(image.download, firmwareLabel(image));
     } catch (const install::MediaError& e) {
-        throw FirmwareError(e.what());
+        throw FirmwareError(e.what(), e.failure());
     }
     const std::string source =
         image.zipMember.empty() ? download : download + ":" + image.zipMember + ":" + image.disketteFile;

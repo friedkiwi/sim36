@@ -10,24 +10,24 @@
 #include <string>
 #include <vector>
 
-#include "Host/Console.h"
+#include "Cli/Console.h"
 #include "Monitor/CommandRegistry.h"
 
 using namespace sim36;
 
 namespace {
 
-host::Console::Completer registryCompleter()
+cli::Console::Completer registryCompleter()
 {
     return [](const std::vector<std::string>& preceding) {
         monitor::CommandRegistry::Completion c = monitor::CommandRegistry::complete(preceding);
-        return host::Console::Completion{c.words, c.paths};
+        return cli::Console::Completion{c.words, c.paths};
     };
 }
 
 std::vector<std::string> complete(const std::string& input)
 {
-    return host::Console::candidates(input, registryCompleter());
+    return cli::Console::candidates(input, registryCompleter());
 }
 
 bool has(const std::vector<std::string>& v, const std::string& s)
@@ -67,10 +67,10 @@ TEST_CASE("argument positions complete their keywords")
     CHECK(complete("set machine ipl-") == std::vector<std::string>{"ipl-type", "ipl-source", "ipl-option"});
     CHECK(complete("set machine load-").empty());
     CHECK(complete("set station 1.0 ") ==
-          std::vector<std::string>{"role", "device-code", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+          std::vector<std::string>{"role", "device-code", "access", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
     CHECK(complete("set station 1.0 role ") == std::vector<std::string>{"console", "display", "printer"});
     CHECK(complete("set station 1.0 output ") ==
-          std::vector<std::string>{"console", "file", "pdfout", "tn5250", "txtout"});
+          std::vector<std::string>{"console", "file", "pdfout", "tn5250", "tray", "txtout"});
     CHECK(complete("set station 1.0 paper ") ==
           std::vector<std::string>{"blue", "gray", "green", "orange", "white"});
     CHECK(complete("set machine listener-auto-signon o") == std::vector<std::string>{"on", "off"});

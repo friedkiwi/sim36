@@ -79,6 +79,10 @@ public:
     // 2K-page multiple from 128K to 8192K.
     static const std::vector<int>& storageSizesKb(const std::string& model);
     static bool storageSizesKnown(const std::string& model);
+    // What a model with unknown sizes accepts: any multiple of the step.
+    static constexpr int kUnknownStorageMinKb = 128;
+    static constexpr int kUnknownStorageMaxKb = 8192;
+    static constexpr int kUnknownStorageStepKb = 2;
     static bool isStorageSize(const std::string& model, int kb);
     // "128K, 256K or 512K", for messages.
     static std::string storageSizesText(const std::string& model);
@@ -101,9 +105,25 @@ public:
     static std::vector<std::string> known();
     static CspKind kindOf(const std::string& type);
     static std::string variantOf(const std::string& type);
+    static std::string describe(const std::string& type);
     static bool supportsModel(const std::string& type, const std::string& model);
     // The model a machine with this CSP has when nothing chose one.
     static std::string defaultModel(const std::string& type);
+};
+
+// What is on the microcode CSP's channel (`set machine csp-attachments`).
+struct CspAttachments {
+    const char* name;
+    const char* description;
+    bool standard;   // the model's standard attachments
+    bool lineCard;   // the communications line card
+};
+
+class CspAttachmentTable {
+public:
+    static const std::vector<CspAttachments>& all();
+    static const CspAttachments* find(const std::string& name);   // any case
+    static std::vector<std::string> known();
 };
 
 }  // namespace sim36::configuration

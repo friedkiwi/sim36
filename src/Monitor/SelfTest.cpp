@@ -4,6 +4,7 @@
 // one, the program status byte.  Nothing here is inferred.
 #include <fmt/format.h>
 
+#include "Host/OperatorIo.h"
 #include "Monitor/MonitorCli.h"
 
 namespace sim36::monitor {
@@ -30,7 +31,7 @@ struct Score { int pass = 0, fail = 0; };
 
 void report(const std::string& what, bool ok, Score& s)
 {
-    fmt::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
+    host::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
     if (ok) ++s.pass; else ++s.fail;
 }
 
@@ -39,18 +40,18 @@ void reportBytes(const std::string& what, MachineState& m, int addr, std::initia
     const bool ok = same(m, addr, want);
     report(what, ok, s);
     if (ok) return;
-    fmt::print("     got  ");
-    for (std::size_t i = 0; i < want.size(); ++i) fmt::print("{:02x} ", m.readByte(addr + static_cast<int>(i)));
-    fmt::print("\n     want ");
-    for (int b : want) fmt::print("{:02x} ", b);
-    fmt::print("\n");
+    host::print("     got  ");
+    for (std::size_t i = 0; i < want.size(); ++i) host::print("{:02x} ", m.readByte(addr + static_cast<int>(i)));
+    host::print("\n     want ");
+    for (int b : want) host::print("{:02x} ", b);
+    host::print("\n");
 }
 
 void reportPsr(const std::string& what, MachineState& m, uint8_t want, Score& s)
 {
     const bool ok = m.msp.psr() == want;
     report(what, ok, s);
-    if (!ok) fmt::print("     got  {:02x}  want {:02x}\n", m.msp.psr(), want);
+    if (!ok) host::print("     got  {:02x}  want {:02x}\n", m.msp.psr(), want);
 }
 
 }  // namespace
@@ -62,7 +63,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     auto runAt = [&](int addr) {
         m.msp.iar = static_cast<uint16_t>(addr);
         msp.start();
-        if (!msp.step()) fmt::print("     processor stopped: {}\n", msp.stopReason());
+        if (!msp.step()) host::print("     processor stopped: {}\n", msp.stopReason());
     };
 
     // Edit, SA21-9436 3-25.  Instruction 0A 0A 00BF 0007.  Operand 1 is 11
@@ -385,7 +386,7 @@ SelfTestResult runSelfTest(machine::MachineState& m, processors::MainStorageProc
     report("SVC 14 array transfer is six bytes",
            axfer.length == 6 && axfer.raw.size() == 6 && axfer.raw[3] == 0x12 && axfer.raw[4] == 0x34 && axfer.raw[5] == 0x02, sc);
 
-    fmt::print("{} passed, {} failed\n", sc.pass, sc.fail);
+    host::print("{} passed, {} failed\n", sc.pass, sc.fail);
     SelfTestResult result;
     result.passed = sc.pass;
     result.failed = sc.fail;

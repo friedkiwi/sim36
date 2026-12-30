@@ -577,6 +577,7 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
 void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, const configuration::EmulatorConfig& live)
 {
     restored.stationMultiplex = live.stationMultiplex;
+    restored.terminalGui = live.terminalGui;
     // Where this host keeps the IPL ROS files and the autoinstall media.
     restored.firmwarePaths = live.firmwarePaths;
     restored.autoinstallCache = live.autoinstallCache;
@@ -588,6 +589,7 @@ void MachineSnapshot::keepHostBindings(configuration::EmulatorConfig& restored, 
             if (l.id() == s.id()) {
                 s.listenHost = l.listenHost;
                 s.listenPort = l.listenPort;
+                if (!s.isPrinter()) s.access = l.access;
                 break;
             }
 }

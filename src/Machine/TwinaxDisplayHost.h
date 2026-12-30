@@ -176,6 +176,8 @@ private:
     std::array<uint8_t, Station::kWideCells> shown_{};
     uint64_t shownGeneration_ = 0;
     bool painted_ = false;
+    // The station was silent at the last look, and has not been polled since.
+    bool wasSilent_ = false;
     // The backend's count of sessions at the last client painted for.
     long long clientSeen_ = 0;
     // An AID key came in and nothing has been painted since.

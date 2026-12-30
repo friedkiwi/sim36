@@ -112,11 +112,15 @@ target_include_directories(sim36_snusnu_wire SYSTEM PUBLIC "${SIM36_SNUSNU_GENER
 target_link_libraries(sim36_snusnu_wire PUBLIC protobuf::libprotobuf)
 
 # ---------------------------------------------------------------------------
-# The emulator proper: everything except main().  The tests link it too.
+# The emulator proper: everything except the program around it.  It has no
+# terminal and no user interface; it prints and asks through host::OperatorIo.
 # ---------------------------------------------------------------------------
 add_library(sim36core STATIC
+    src/Configuration/ConfigCheck.cpp
+    src/Configuration/ConfigChoices.cpp
     src/Configuration/EmulatorConfig.cpp
     src/Configuration/IplSourceTable.cpp
+    src/Configuration/SettingRules.cpp
     src/Configuration/ModelTable.cpp
     src/Devices/DeviceCodes.cpp
     src/Devices/CommLines.cpp
@@ -142,28 +146,36 @@ add_library(sim36core STATIC
     src/Devices/WorkStationIob.cpp
     src/Devices/UnitBlock.cpp
     src/Devices/VirtualFixedDisk.cpp
+    src/Firmware/FirmwareDownload.cpp
     src/Firmware/FirmwareExtract.cpp
     src/Firmware/FirmwareLocator.cpp
     src/Firmware/FirmwareTable.cpp
-    src/Host/Console.cpp
     src/Host/ConsoleDisplay.cpp
     src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
     src/Host/HttpDownload.cpp
+    src/Host/HostTerminal.cpp
+    src/Host/LocalTerminalSession.cpp
+    src/Host/LocalTerminals.cpp
+    src/Host/OperatorIo.cpp
+    src/Host/PrinterPages.cpp
     src/Host/PrinterPdf.cpp
+    src/Host/PrintTray.cpp
     src/Host/SnusnuLink.cpp
     src/Host/SnusnuProtocol.cpp
     src/Host/Sockets.cpp
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
+    src/Host/TerminalSession.cpp
     src/Host/TerminalTypes.cpp
     src/Host/Twx1Listener.cpp
     src/Host/Twx1Protocol.cpp
     src/Install/ImageDisk.cpp
     src/Install/InstallEngine.cpp
     src/Install/MediaCache.cpp
+    src/Install/MediaFetcher.cpp
     src/Install/Releases.cpp
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
@@ -177,6 +189,8 @@ add_library(sim36core STATIC
     src/Monitor/MediaInspection.cpp
     src/Monitor/MediaCommands.cpp
     src/Monitor/PanicDump.cpp
+    src/Monitor/CommandFileReview.cpp
+    src/Monitor/ConfigurationDraft.cpp
     src/Monitor/ConfigurationRenderer.cpp
     src/Monitor/MonitorCli.cpp
     src/Monitor/DebugCommands.cpp
@@ -184,6 +198,7 @@ add_library(sim36core STATIC
     src/Monitor/WorkStationCommands.cpp
     src/Monitor/MonitorCliLive.cpp
     src/Monitor/SelfTest.cpp
+    src/Monitor/SessionController.cpp
     src/Monitor/SimulatorSession.cpp
     src/Monitor/SnapshotInspection.cpp
     src/Monitor/CspReport.cpp
@@ -275,7 +290,7 @@ target_include_directories(sim36core PUBLIC src)
 target_link_libraries(sim36core
     PUBLIC  sim36_policy fmt::fmt nlohmann_json::nlohmann_json unofficial::libharu::hpdf
             MINIZIP::minizip-ng ZLIB::ZLIB Threads::Threads
-    PRIVATE replxx::replxx Boost::multiprecision CURL::libcurl sim36_snusnu_wire)
+    PRIVATE Boost::multiprecision CURL::libcurl sim36_snusnu_wire)
 # The snusnu link reports this version in X-Snusnu-Software-Version, and
 # the autoinstall downloads identify themselves as SIM36/<version>.
 target_compile_definitions(sim36core PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
@@ -314,8 +329,18 @@ if(SIM36_COVERAGE AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     endif()
 endif()
 
-add_executable(sim36 src/main.cpp)
-target_link_libraries(sim36 PRIVATE sim36core cxxopts::cxxopts)
+# ---------------------------------------------------------------------------
+# The command line: the prompt and its line editor.  A library, so the tests
+# link it too.
+# ---------------------------------------------------------------------------
+add_library(sim36cli STATIC
+    src/Cli/Console.cpp
+    src/Cli/Prompt.cpp
+)
+target_link_libraries(sim36cli PUBLIC sim36core PRIVATE replxx::replxx)
+
+add_executable(sim36 src/Cli/main.cpp)
+target_link_libraries(sim36 PRIVATE sim36cli cxxopts::cxxopts)
 target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
@@ -331,6 +356,9 @@ add_executable(sim36_tests
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
     tests/SaveConfigTests.cpp
+    tests/SettingMessageTests.cpp
+    tests/ConfigDraftTests.cpp
+    tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp
     tests/CommLineTests.cpp
@@ -377,11 +405,14 @@ add_executable(sim36_tests
     tests/TracerTests.cpp
     tests/CspRosTests.cpp
     tests/PrinterTests.cpp
+    tests/ProgressTests.cpp
     tests/PrinterJobTests.cpp
+    tests/PrintTrayTests.cpp
     tests/CommLinesTests.cpp
     tests/CommLinesMlcaTests.cpp
     tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
+    tests/StationAccessTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp
@@ -390,7 +421,7 @@ add_executable(sim36_tests
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36core sim36_snusnu_wire doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36cli sim36_snusnu_wire doctest::doctest)
 
 # Test tooling for the snusnu link: drives a link against a live concentrator
 # (test/snusnu-qa.sh runs it against a local QA concentrator).

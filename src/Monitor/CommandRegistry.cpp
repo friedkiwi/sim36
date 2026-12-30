@@ -5,13 +5,18 @@
 #include <cstdio>
 #include <initializer_list>
 #include <string>
+#include <utility>
 
 #include <fmt/format.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Configuration/IplSourceTable.h"
+#include "Configuration/SettingRules.h"
 #include "Firmware/FirmwareTable.h"
+#include "Host/OperatorIo.h"
 #include "Install/ReleaseDefinition.h"
 #include "Monitor/CommandLine.h"
+#include "Storage/BlankMedia.h"
 
 namespace sim36::monitor {
 
@@ -65,7 +70,9 @@ const std::vector<Command>& table()
         {"export", L::Machine, "session", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
-        {"reset", L::Any, "session", "reset [--yes]", "release the constructed machine", {}},
+        {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
+        {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
+         "release the constructed machine, or switch a display off and on", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
 
@@ -393,6 +400,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     auto words = [&out](std::initializer_list<const char*> ws) {
         for (const char* w : ws) out.words.push_back(w);
     };
+    // The rows of a table, in alphabetical order.
+    auto sorted = [&out](std::vector<std::string> names) {
+        std::sort(names.begin(), names.end());
+        out.words.insert(out.words.end(), names.begin(), names.end());
+    };
     if (preceding.empty()) {
         // `eject` and `exit` are offered; the one-letter aliases are not.
         for (const Command& c : table()) {
@@ -477,23 +489,27 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
                     at(2, "signon-statement") || at(2, "signon-request") || at(2, "ws-interactive"))) {
             words({"on", "off"});
         } else if (at(1, "machine") && pos == 3 && at(2, "model")) {
-            words({"advanced36", "9402-236", "9402-436", "5360", "5360-s3", "5362", "5363", "5364", "auto"});
+            out.words = configuration::ModelTable::known();
+            words({"auto"});
         } else if (at(1, "machine") && pos == 3 && at(2, "storage")) {
             words({"default"});
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-attachments")) {
-            words({"default", "none", "slca-e"});
+            sorted(configuration::CspAttachmentTable::known());
         } else if (at(1, "machine") && pos == 3 && at(2, "csp-type")) {
             for (const std::string& t : configuration::CspTypeTable::known()) out.words.push_back(t);
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-type")) {
-            words({"attend", "unattend"});
+            for (const auto& t : configuration::IplSourceTable::types()) out.words.push_back(t.name);
+            sorted(std::exchange(out.words, {}));
         } else if (at(1, "machine") && pos == 3 && at(2, "ipl-source")) {
-            words({"disk", "diskette", "tape"});
+            for (const auto& s : configuration::IplSourceTable::choices()) out.words.push_back(s.name);
         } else if (at(1, "station") && pos == 2) {
             words({"default"});
         } else if (at(1, "station") && pos == 3) {
-            words({"role", "device-code", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+            words({"role", "device-code", "access", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+        } else if (at(1, "station") && pos == 4 && at(3, "access")) {
+            words({"gui", "multiplex", "listener", "default"});
         } else if (at(1, "station") && pos == 4 && at(3, "role")) {
-            words({"console", "display", "printer"});
+            sorted(configuration::StationConfig::roles());
         } else if (at(1, "station") && pos == 4 && at(3, "render")) {
             words({"passthrough", "wtd", "write-only-message"});
         } else if (at(1, "station") && pos == 4 && at(3, "invite-read")) {
@@ -501,11 +517,11 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (at(1, "station") && pos == 4 && at(3, "signon-at-ipl")) {
             words({"on", "off"});
         } else if (at(1, "station") && pos == 4 && at(3, "output")) {
-            words({"console", "file", "pdfout", "tn5250", "txtout"});
+            sorted(configuration::settings::printerOutputNames());
         } else if (at(1, "station") && pos == 4 && at(3, "paper")) {
-            words({"blue", "gray", "green", "orange", "white"});
+            sorted(configuration::settings::printerPapers());
         } else if (at(1, "station") && pos == 5 && at(3, "output") &&
-                   (at(4, "file") || at(4, "pdfout") || at(4, "txtout"))) {
+                   configuration::settings::outputTakesPath(toLower(preceding[4]))) {
             out.paths = true;
         } else if (pos == 2 && preceding.size() > 1 && commLineNumber(preceding[1]) != 0) {
             words({"sdlc", "none", "snusnu", "snusnu-token", "snusnu-ca-file", "snusnu-cp", "snusnu-partner"});
@@ -530,7 +546,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"default"});
             out.paths = true;
         } else if (at(1, "terminal") && pos == 2) {
-            words({"multiplex", "twx1"});
+            words({"gui", "multiplex", "twx1"});
+        } else if (at(1, "terminal") && at(2, "gui") && pos == 3) {
+            words({"on", "off", "default"});
         } else if (at(1, "terminal") && at(2, "twx1") && pos == 3) {
             words({"0", "1", "2", "3", "4", "5", "6", "7"});
         } else if (at(1, "terminal") && at(2, "twx1") && pos == 4) {
@@ -579,7 +597,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "create") {
         if (pos == 1) words({"disk0", "diskette0", "tape0"});
         else if (pos == 2) out.paths = true;
-        else if (pos == 3 && at(1, "disk0")) words({"20M", "30M", "60M", "200M"});
+        else if (pos == 3 && at(1, "disk0")) out.words = storage::BlankMedia::diskSizes();
         else if (pos == 3 && at(1, "diskette0")) words({"8", "5.25", "2D", "1"});
         else if (pos == 4 && at(1, "diskette0") && !at(3, "--yes")) words({"256", "512", "1024", "--yes"});
         else if (pos == 4 || pos == 5) words({"--yes"});
@@ -589,7 +607,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
-    } else if (verb == "remove" && pos == 1) {
+    } else if ((verb == "remove" || verb == "disconnect") && pos == 1) {
         words({"station"});
     } else if (verb == "autoinstall") {
         if (pos == 1) {
@@ -602,7 +620,7 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
             words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
         }
     } else if (verb == "reset" && pos == 1) {
-        words({"--yes"});
+        words({"--yes", "station"});
     } else if (verb == "ipl" && pos == 1) {
         words({"pause"});
     } else if (verb == "wait" && pos == 1) {
@@ -669,9 +687,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
 static void printHelpLine(const std::string& form, const std::string& about)
 {
     constexpr std::size_t kColumn = 42;
-    if (about.empty()) fmt::print("  {}\n", form);
-    else if (form.size() <= kColumn) fmt::print("  {:<42} {}\n", form, about);
-    else fmt::print("  {}\n  {:<42} {}\n", form, "", about);
+    if (about.empty()) host::print("  {}\n", form);
+    else if (form.size() <= kColumn) host::print("  {:<42} {}\n", form, about);
+    else host::print("  {}\n  {:<42} {}\n", form, "", about);
 }
 
 void CommandRegistry::printHelp()
@@ -685,7 +703,7 @@ void CommandRegistry::printHelp()
         if (!seen) groups.push_back(c.group);
     }
     for (const std::string& group : groups) {
-        fmt::print("{}:\n", group);
+        host::print("{}:\n", group);
         for (const Command& c : table()) {
             if (group != c.group) continue;
             std::string aliases;
@@ -707,18 +725,18 @@ void CommandRegistry::printHelp()
                 at = bar + 3;
             }
         }
-        fmt::print("\n");
+        host::print("\n");
     }
-    fmt::print("show:\n");
+    host::print("show:\n");
     for (const ShowTarget& t : targets())
         printHelpLine(fmt::format("show {}{}{}", t.name, t.arguments[0] == '\0' ? "" : " ", t.arguments), t.summary);
-    fmt::print("\n");
+    host::print("\n");
     printLexerRules();
 }
 
 void CommandRegistry::printLexerRules()
 {
-    fmt::print(
+    host::print(
         "command line:\n"
         "  # at the start of a line, or ; anywhere outside quotes, starts a comment.\n"
         "  'single' or \"double\" quotes group words with spaces; '' is an empty argument.\n"
@@ -743,7 +761,7 @@ bool CommandRegistry::carriesSecret(const std::vector<std::string>& a)
         !equalsIgnoreCase(a[2], "snusnu-token"))
         return false;
     const std::string& v = a[3];
-    return !(v.rfind("env:", 0) == 0 || v.rfind("file:", 0) == 0 || equalsIgnoreCase(v, "none"));
+    return !(configuration::CommLineConfig::isTokenReference(v) || equalsIgnoreCase(v, "none"));
 }
 
 bool CommandRegistry::carriesSecret(const std::string& line)
@@ -768,14 +786,34 @@ std::string CommandRegistry::redactCommandLine(const std::string& line)
     return a[0] + " " + a[1] + " " + a[2] + " ********";
 }
 
+bool CommandRegistry::isSetting(const std::vector<std::string>& a)
+{
+    if (a.size() < 2) return false;
+    const std::string verb = toLower(a[0]);
+    const std::string object = toLower(a[1]);
+    const bool drive = object == "disk0" || object == "diskette0" || object == "tape0";
+    if (verb == "attach" || verb == "detach") return drive;
+    if (verb == "remove") return object == "station";
+    if (verb != "set") return false;
+    // These reach the running machine, not its definition.
+    if (object == "tape0" && a.size() > 2 && equalsIgnoreCase(a[2], "wrap")) return false;
+    if (object == "station" && a.size() > 3 &&
+        (equalsIgnoreCase(a[3], "render") || equalsIgnoreCase(a[3], "invite-read")))
+        return false;
+    return drive || object == "machine" || object == "station" || object == "terminal" || object == "autoinstall" ||
+           object == "firmware" || commLineNumber(object) != 0;
+}
+
 bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
 {
     if (a.empty()) return true;
     const std::string verb = toLower(a[0]);
     const std::string object = a.size() > 1 ? toLower(a[1]) : "";
+    // It changes a station the guest thread is driving.
+    if (verb == "reset" && object == "station") return false;
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
         verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall" || verb == "fetch")
+        verb == "autoinstall" || verb == "fetch" || verb == "disconnect")
         return true;
     if (verb == "save") return object == "config" || object == "snapshot";
     // `extract snapshot` reads only the file, and may ask before replacing

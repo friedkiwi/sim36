@@ -1,8 +1,7 @@
-#include "Host/Console.h"
+#include "Cli/Console.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -11,49 +10,20 @@
 
 #include <replxx.hxx>
 
-#ifdef _WIN32
-#include <io.h>
-#define SIM36_ISATTY _isatty
-#define SIM36_FILENO _fileno
-#else
-#include <unistd.h>
-#define SIM36_ISATTY isatty
-#define SIM36_FILENO fileno
-#endif
+#include "Host/HostTerminal.h"
 
-namespace sim36::host {
+namespace sim36::cli {
 
 namespace {
 
 bool isSpace(char c) { return c == ' ' || c == '\t'; }
-
-std::filesystem::path environmentPath(const char* name)
-{
-    const char* value = std::getenv(name);
-    return value != nullptr && value[0] != '\0' ? std::filesystem::path(value) : std::filesystem::path();
-}
 
 // Follow each platform's per-user state convention.  History is deliberately
 // not stored beside the executable or in the current directory: both may be
 // read-only, and separate checkout directories should share operator history.
 std::filesystem::path historyPath()
 {
-#ifdef _WIN32
-    std::filesystem::path root = environmentPath("LOCALAPPDATA");
-    if (root.empty()) {
-        root = environmentPath("USERPROFILE");
-        if (!root.empty()) root /= "AppData/Local";
-    }
-#elif defined(__APPLE__)
-    std::filesystem::path root = environmentPath("HOME");
-    if (!root.empty()) root /= "Library/Application Support";
-#else
-    std::filesystem::path root = environmentPath("XDG_STATE_HOME");
-    if (root.empty()) {
-        root = environmentPath("HOME");
-        if (!root.empty()) root /= ".local/state";
-    }
-#endif
+    const std::filesystem::path root = host::HostTerminal::userStateDirectory();
     return root.empty() ? root : root / "sim36" / "history";
 }
 
@@ -134,7 +104,7 @@ Console::~Console()
 
 bool Console::isInteractive()
 {
-    return SIM36_ISATTY(SIM36_FILENO(stdin)) != 0;
+    return host::HostTerminal::inputIsTerminal();
 }
 
 void Console::setCompleter(Completer completer)
@@ -198,4 +168,4 @@ std::optional<std::string> Console::readLine(const std::string& prompt)
     return line;
 }
 
-}  // namespace sim36::host
+}  // namespace sim36::cli

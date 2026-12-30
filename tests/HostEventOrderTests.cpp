@@ -24,6 +24,7 @@
 #include "Devices/UnitBlock.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Devices/WorkStationIob.h"
+#include "Host/LocalTerminalSession.h"
 #include "Host/StationBackend.h"
 #include "Machine/Machine.h"
 #include "Monitor/MonitorCli.h"
@@ -269,6 +270,25 @@ TEST_CASE("host events: with ws_interactive, a presented display's held keystrok
     // second present.
     c.terminal->injectInput(enter());
     holdThenReport(c, cli, csp);
+}
+
+TEST_CASE("host events: a display switched on again waits until the guest has its unit block back")
+{
+    StationMachine f(true);
+    monitor::MonitorCli cli(*f.m);
+    auto* csp = dynamic_cast<processors::controlstorage::As36ControlStorageProcessor*>(&f.m->controlProcessor());
+    REQUIRE(csp != nullptr);
+    auto client = std::make_shared<host::LocalTerminalSession>("station 0.1", &f.trace);
+    REQUIRE(f.terminal->adoptSession(client));
+    f.terminal->takeAttentionPending();
+    REQUIRE(f.terminal->powerCycle());
+    // The unit block has no owner chain, as while SSP ends the old session.
+    REQUIRE(csp->resolveConfiguredTubByUnit(0x01) == 0);
+    monitor::HostEventTestAccess::pass(cli, *csp);
+    CHECK_FALSE(f.terminal->powerOffPending());
+    CHECK(f.terminal->attentionPending());
+    monitor::HostEventTestAccess::pass(cli, *csp);
+    CHECK(f.terminal->attentionPending());
 }
 
 TEST_CASE("host events: a rung doorbell stays pending until the driver loop consumes it")

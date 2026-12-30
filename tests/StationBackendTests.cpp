@@ -1051,6 +1051,76 @@ TEST_CASE("twinax display host: a client that attaches gets the whole screen, an
     }
 }
 
+TEST_CASE("twinax display host: reset station switches the display off and on, its client stays")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    constexpr uint64_t kTick = 10000000;   // 1 ms
+    monitor::Tracer trace;
+    WorkstationBackend backend("127.0.0.1", 0, "test station", &trace, [] {});
+    Station station(2);
+    machine::TwinaxDisplayHost host(station, backend);
+    CHECK_FALSE(backend.powerCycle());   // nobody there
+    const auto text = [&] { return station.screenCell(0x50); };
+    Pair p;
+    auto session = readySession(p, trace);
+    REQUIRE(backend.adoptSession(session));
+    station.receive({Station::kSetMode, 0x00});
+    station.receive({Station::kLoadAddressCounter, 0x00, 0x50});
+    station.receive({Station::kWriteDataLoadCursor, 0x03, 0xC1, 0xC2, 0xC3});
+    station.receive({Station::kPoll});
+    station.lineTime(kTick);
+    REQUIRE(text() == 0xC1);
+    const long long before = host.repaints();
+
+    CHECK(backend.powerCycle());
+    // Not before the guest's thread gets to it.
+    CHECK(text() == 0xC1);
+    station.lineTime(2 * kTick);
+    CHECK(text() == 0x00);
+    CHECK(station.present());
+    CHECK(backend.attached());
+    CHECK_FALSE(backend.powerCyclePending());
+    CHECK_FALSE(backend.powerOffPending());
+    // Off, and then testing itself: the client is blank and locked, and what
+    // it sends goes nowhere.
+    CHECK(station.silent());
+    CHECK_FALSE(backend.inputEnabled());
+    CHECK(host.repaints() == before);
+    const std::vector<uint8_t> enter = {0x01, 0x01, 0xF1};
+    p.write(clientRecord(WorkstationOpcode::PutGet, enter));
+
+    // Reset again meanwhile, it starts over.
+    uint64_t now = 2 * kTick;
+    const auto check = [&] { station.lineTime(now += Station::kLineCheckPeriod); };
+    for (int i = 0; i < 20; i++) check();
+    CHECK(backend.powerCycle());
+    for (int i = 0; i < Station::kPowerOnSilentChecks - 1; i++) check();
+    CHECK(station.silent());
+
+    // A client that comes in the off time gets the blank screen; what it
+    // types before the display answers goes nowhere too.
+    session->dispose();
+    session->waitForReader();
+    REQUIRE(waitFor([&] { return !backend.attached() && backend.powerOffPending(); }));
+    Pair q;
+    auto next = readySession(q, trace);
+    REQUIRE(backend.adoptSession(next));
+    station.lineTime(now += kTick);
+    CHECK(host.repaints() == before + 1);
+    q.write(clientRecord(WorkstationOpcode::PutGet, enter));
+    REQUIRE(waitFor([&] { return backend.pendingInput() == 1; }));
+    while (station.silent()) check();
+
+    // The first poll it answers shows its screen, unlocked, with no key.
+    REQUIRE(station.receive({Station::kAcknowledge}).size() == 1);
+    CHECK(host.repaints() == before + 2);
+    CHECK(backend.inputEnabled());
+    CHECK(backend.pendingInput() == 0);
+    CHECK(station.pendingKeys() == 0);
+    next->dispose();
+    next->waitForReader();
+}
+
 TEST_CASE("twinax display host: a client that follows another keeps its own input only")
 {
     using Station = processors::microcode::TwinaxDisplayStation;
@@ -1059,7 +1129,7 @@ TEST_CASE("twinax display host: a client that follows another keeps its own inpu
     // test chooses.
     struct Backend : WorkstationBackend {
         using WorkstationBackend::WorkstationBackend;
-        void gone(const std::shared_ptr<host::Telnet5250Session>& s) { onSessionGone(s); }
+        void gone(const std::shared_ptr<host::TerminalSession>& s) { onSessionGone(s); }
     };
     monitor::Tracer trace;
     Backend backend("127.0.0.1", 0, "test station", &trace, [] {});

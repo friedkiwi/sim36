@@ -21,6 +21,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,8 +29,9 @@
 #include "Host/ConsoleDisplay.h"
 #include "Host/GuardedTracer.h"
 #include "Host/HostFile.h"
+#include "Host/PrintTray.h"
 #include "Host/Sockets.h"
-#include "Host/Telnet5250Session.h"
+#include "Host/TerminalSession.h"
 #include "Monitor/Tracer.h"
 
 namespace sim36::host {
@@ -75,6 +77,11 @@ public:
     bool powerOffPending() const { return powerOffPending_; }
     // Guest thread only: read and clear the power-off latch.
     bool takePowerOffPending();
+    // Hang up on the attached client, as if it had hung up itself.  False
+    // when there is none.
+    bool disconnectClient();
+    // The attached client, for a list of sessions; nullopt when there is none.
+    std::optional<TerminalSessionInfo> clientInfo(const std::string& station) const;
     // Read-only view of the device-attention latch, safe for diagnostics
     // because it does not consume the edge.
     bool attentionPending() const { return attentionPending_; }
@@ -108,11 +115,11 @@ public:
     // multiplexer's handover.  The session arrives ALREADY in 5250 mode, so
     // the present edge an ordinary accept raises is raised here instead.
     // False when this endpoint already has a live client.
-    virtual bool adoptSession(std::shared_ptr<Telnet5250Session> session);
+    virtual bool adoptSession(std::shared_ptr<TerminalSession> session);
     // Hand the live session back to whoever gave it to us, WITHOUT closing
     // it (the other half of adoptSession, for `reset`).  nullptr when there
     // is no live session to give back.
-    virtual std::shared_ptr<Telnet5250Session> releaseSession();
+    virtual std::shared_ptr<TerminalSession> releaseSession();
     // Detach without destroying the endpoint: a slot persists across
     // disconnects, it is not created and destroyed.
     virtual void detach();
@@ -122,15 +129,17 @@ protected:
     // The session that owned this endpoint has gone away.  Only a session
     // that reached 5250 mode was ever present to the guest, so only that
     // one powers off.
-    virtual void onSessionGone(const std::shared_ptr<Telnet5250Session>& session);
+    virtual void onSessionGone(const std::shared_ptr<TerminalSession>& session);
     // Accept/session thread: record that this device raised an I/O
     // attention.  Touches no guest storage, just the latch.
     void raiseAttention();
+    // Latch "the display was switched off" for the guest thread.
+    void latchPowerOff();
     // Wake the machine's guest-thread event pump after host-side state
     // changes; never touches guest storage.
     void signalMachine();
     void resetAttention(bool pending);
-    std::shared_ptr<Telnet5250Session> session() const;
+    std::shared_ptr<TerminalSession> session() const;
     // Whether a network client, as opposed to an intrinsic device attachment
     // such as the operator console, currently owns this endpoint.
     bool sessionAttached() const;
@@ -153,7 +162,7 @@ private:
     void stopListener();
     void onKindMismatch(const std::string& terminalType, StationKind announced);
     void sessionReady();
-    void installSession(std::shared_ptr<Telnet5250Session> session);
+    void installSession(std::shared_ptr<TerminalSession> session);
 
     StationKind kind_;
     std::string host_;
@@ -165,7 +174,7 @@ private:
     std::thread accept_;
     std::atomic<bool> stopping_{false};
     mutable std::mutex sessionGate_;
-    std::shared_ptr<Telnet5250Session> session_;
+    std::shared_ptr<TerminalSession> session_;
     std::atomic<bool> attentionPending_{false};
     std::atomic<bool> powerOffPending_{false};
     std::atomic<long long> sessionsAccepted_{0}, sessionsRefused_{0}, sessionsRejected_{0};
@@ -228,8 +237,18 @@ public:
     void restoreConsoleCheckpoint(const ConsoleCheckpoint& state);
     // Host-side half of a display power-off: whatever the departed client
     // left parked can never be read by the guest, and the next client starts
-    // with input disabled until the guest invites it.
+    // with input disabled until the guest invites it.  After powerCycle the
+    // client is still there: its screen is cleared and it is present again.
     void clearForPowerOff();
+    // Switch the display off and on with its client connected.  The guest
+    // sees the power-off first; the present edge follows once it has
+    // consumed that (clearForPowerOff), so neither hides the other.  False
+    // with no client in 5250 mode, and for the console, which is never off.
+    bool powerCycle();
+    // Between powerCycle and the guest consuming its power-off.
+    bool powerCyclePending() const { return powerCycle_; }
+    // Send the console's image to its client again.  False with no client.
+    bool repaintConsole();
     // The session this display was serving has ended (the machine was reset,
     // re-IPLed or torn down): clear the screen, leave the keyboard locked,
     // discard queued input, and discard anything the client sends until the
@@ -259,8 +278,8 @@ public:
     static InboundClass classify(const WorkstationRecord& r);
     static const char* classificationName(InboundClass c);
 
-    bool adoptSession(std::shared_ptr<Telnet5250Session> session) override;
-    std::shared_ptr<Telnet5250Session> releaseSession() override;
+    bool adoptSession(std::shared_ptr<TerminalSession> session) override;
+    std::shared_ptr<TerminalSession> releaseSession() override;
     bool listening() const override { return isConsoleAttachment() || StationBackend::listening(); }
     bool attached() const override { return isConsoleAttachment() || StationBackend::attached(); }
     bool ready() const override { return isConsoleAttachment() || StationBackend::ready(); }
@@ -362,7 +381,7 @@ public:
     void injectInput(const WorkstationRecord& record);
 
 protected:
-    void onSessionGone(const std::shared_ptr<Telnet5250Session>& session) override;
+    void onSessionGone(const std::shared_ptr<TerminalSession>& session) override;
     void sessionAdopted() override;
     void onRecord(const WorkstationRecord& r) override { enqueue(r, true); }
 
@@ -376,13 +395,13 @@ private:
     // consoleGate_ held: send the console's image to a mirror client,
     // unlocked and followed by the outstanding read command when the guest
     // is reading.
-    void presentConsoleLocked(Telnet5250Session& session, const char* why);
+    void presentConsoleLocked(TerminalSession& session, const char* why);
     void appendDiagnosticLocked(const char* direction, const char* disposition, WorkstationOpcode opcode,
                                 WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
     bool send(WorkstationOpcode opcode, WorkstationRecordFlags flags, const uint8_t* data, int offset, int length);
     // After a record went to the client: count and report a 27x132 request
     // the client's terminal type cannot show.
-    void noteScreenSize(const std::shared_ptr<Telnet5250Session>& session, const uint8_t* data, int offset, int length);
+    void noteScreenSize(const std::shared_ptr<TerminalSession>& session, const uint8_t* data, int offset, int length);
 
     static constexpr int kDiagnosticHistoryLimit = 64;
     mutable std::mutex gate_;
@@ -401,6 +420,10 @@ private:
     // Set when a session ends or a machine lifetime begins; cleared by the
     // first output of the next one.  gate_ held.
     bool staleScreen_ = false;
+    // Set when a power cycle reaches the guest, cleared with staleScreen_: a
+    // Save Screen answer now is one the guest has given up on.  gate_ held.
+    bool cycledScreen_ = false;
+    std::atomic<bool> powerCycle_{false};
     std::atomic<bool> inputEnabled_{false};
     // An input record arrived after the guest's last record (awaitingInput).
     std::atomic<bool> answered_{false};
@@ -408,7 +431,7 @@ private:
     std::atomic<long long> wideToNarrow_{0};
     std::atomic<long long> consoleImages_{0};
     // The session already told about a 27x132 request.  gate_ held.
-    std::weak_ptr<Telnet5250Session> wideWarned_;
+    std::weak_ptr<TerminalSession> wideWarned_;
     // Console only, consoleGate_ held: the read command the last Put/Get
     // ended with.
     std::vector<uint8_t> lastReadCommand_;
@@ -453,6 +476,9 @@ public:
     // The ten-character object name: the device this session is.  Set from
     // the station's identity by the device model above.
     std::string objectName = "PRT       ";
+    // The station's port.address, for a tray job's description.  Set by the
+    // device model above.
+    std::string stationId;
 
     long long startupResponsesSent() const { return startupResponsesSent_; }
     long long printCompletesReceived() const { return printCompletesReceived_; }
@@ -505,11 +531,14 @@ public:
     static constexpr int kMaxPrintDataPerRecord = 0xFFFF - kPrintRecordHeaderBytes;
     // The chain of print records sendDataStream puts on the wire.
     static std::vector<std::vector<uint8_t>> printRecords(const uint8_t* data, int offset, int length);
+    // The machine that printed is going: an open txtout, pdfout or tray job
+    // is finished, so the next machine starts one of its own.
+    void endMachineJob();
     // Forget the open job without publishing it.
     void dropJob();
     // End the job: RFC 2877 section 10.3's null print record, "the last
     // print command the server sends to the client for a print job", or
-    // the txtout/pdfout job file.  A job that printed nothing is not a job:
+    // the txtout/pdfout job file or the finished tray job.  A job that printed nothing is not a job:
     // no file, no null record, no "[end of job]", and false is not returned
     // for it - there was nothing to fail.  The bytes such a job held (SCS
     // positioning, say) are dropped for a local output and, for a client,
@@ -520,8 +549,8 @@ public:
     std::string name() const { return label(); }
 
     // What a local (non-network) output holds between two Output Data
-    // records: the console lister's carriage, and the txtout/pdfout job not
-    // yet ended.  A file output appends each record as it arrives and holds
+    // records: the console lister's carriage, and the txtout/pdfout/tray job
+    // not yet ended.  A file output appends each record as it arrives and holds
     // nothing.  The checkpoint carries this so a restored machine continues
     // the job it was printing.
     struct HostState {
@@ -535,6 +564,10 @@ public:
     void restoreHostState(const HostState& state)
     {
         console_ = state.console;
+        // The tray job that was printing stops here; the restored one gets a
+        // folder of its own.
+        tray_.abandon();
+        trayFailed_ = false;
         jobBytes_ = state.job;
         streamPrinted_ = state.printed;
     }
@@ -564,11 +597,20 @@ private:
     // The client that has had this printer's startup response.
     bool greeted() const;
     mutable std::mutex greetedGate_;
-    std::weak_ptr<Telnet5250Session> greeted_;
+    std::weak_ptr<TerminalSession> greeted_;
+    // txtout, pdfout and tray gather a job here and publish it when it ends.
+    bool jobOutput() const { return output_ == "txtout" || output_ == "pdfout" || output_ == "tray"; }
     std::vector<uint8_t> jobBytes_;
-    // Publish the txtout/pdfout job.  `published` says whether a file was
+    // Publish the txtout/pdfout/tray job.  `published` says whether one was
     // made: a job whose text is empty makes none.
     bool finishDirectoryJob(bool& published);
+    // A tray job is on disk from its first printed character on, so that it
+    // can be seen while it prints and survives a crash.
+    PrintTrayWriter tray_;
+    bool trayFailed_ = false;   // written whole at its end instead
+    bool startTrayJob(std::string& error);
+    void continueTrayJob(const uint8_t* data, std::size_t length);
+    bool finishTrayJob(const std::string& text);
     // For console, file and TN5250 output, whose bytes are not kept: did a stream
     // since the last end of job render any text?  A stream is judged on its
     // own, so a control sequence split across two streams can only make
@@ -576,7 +618,8 @@ private:
     bool streamPrinted_ = false;
     // A job that could not be written is kept, raw, as job-N.failed beside
     // the output, and the buffer is emptied so the next job starts clean.
-    void preserveFailedJob(const std::string& reason, const std::string& preferredName);
+    // False when it could not be kept either.
+    bool preserveFailedJob(const std::string& reason, const std::string& preferredName);
     // Console output is a stream: guest Output Data records can end in the
     // middle of either a word or an SCS control sequence.
     ScsRenderState console_;

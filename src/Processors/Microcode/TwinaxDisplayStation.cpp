@@ -158,7 +158,10 @@ void TwinaxDisplayStation::powerOnState()
 
 void TwinaxDisplayStation::setPower(bool on)
 {
-    if (on && !powered_) powerOnState();
+    if (on && !powered_) {
+        powerOnState();
+        silentChecks_ = kPowerOnSilentChecks;
+    }
     powered_ = on;
     touch();
 }

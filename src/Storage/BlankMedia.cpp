@@ -146,6 +146,33 @@ std::string BlankMedia::describeDisk(long long bytes)
                        kSectorBytes, bytes / kBlockBytes);
 }
 
+const std::vector<std::string>& BlankMedia::diskSizes()
+{
+    static const std::vector<std::string> sizes = {"20M", "30M", "60M", "200M"};
+    return sizes;
+}
+
+const std::vector<int>& BlankMedia::disketteSectorSizes()
+{
+    static const std::vector<int> sizes = {128, 256, 512, 1024};
+    return sizes;
+}
+
+std::vector<BlankMedia::DisketteFormat> BlankMedia::disketteFormats()
+{
+    std::vector<DisketteFormat> formats;
+    for (const char* type : {"8", "5.25", "1"}) {
+        const DisketteFormat standard = parseDisketteType(type, "");
+        formats.push_back(standard);
+        for (int bytes : disketteSectorSizes()) {
+            if (bytes == standard.dataSectorBytes || !standard.takesSectorBytes(bytes)) continue;
+            formats.push_back(standard);
+            formats.back().dataSectorBytes = bytes;
+        }
+    }
+    return formats;
+}
+
 int BlankMedia::DisketteFormat::sectorsPerTrack() const
 {
     switch (dataSectorBytes) {
@@ -194,16 +221,14 @@ BlankMedia::DisketteFormat BlankMedia::parseDisketteType(const std::string& rawT
     const std::string bytes = trim(rawBytes);
     if (bytes.empty()) return f;
     int n = 0;
-    if (bytes == "128") n = 128;
-    else if (bytes == "256") n = 256;
-    else if (bytes == "512") n = 512;
-    else if (bytes == "1024") n = 1024;
-    else
+    for (int size : disketteSectorSizes())
+        if (bytes == std::to_string(size)) n = size;
+    if (n == 0)
         throw std::invalid_argument(fmt::format("diskette sector size '{}' is not 128, 256, 512 or 1024", rawBytes));
-    if (f.diskette1 && n != 128)
+    if (f.diskette1 && !f.takesSectorBytes(n))
         throw std::invalid_argument(fmt::format(
             "Diskette 1 (type 1) takes only 128-byte sectors; use type 8 for {}-byte sectors", n));
-    if (!f.diskette1 && n == 128)
+    if (!f.takesSectorBytes(n))
         throw std::invalid_argument(
             "128-byte data sectors are the one-sided Diskette 1 format; use type 1 for them");
     f.dataSectorBytes = n;

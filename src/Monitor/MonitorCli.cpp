@@ -8,6 +8,7 @@
 
 #include <fmt/format.h>
 
+#include "Host/OperatorIo.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/CspReport.h"
 #include "Monitor/MediaInspection.h"
@@ -163,13 +164,13 @@ void MonitorCli::loadCommand(const std::vector<std::string>& a)
 void MonitorCli::extractCommand(const std::vector<std::string>& a)
 {
     if (a.size() > 1 && equalsIgnoreCase(a[1], "lib")) {
-        fmt::print("{}", media::libraryExtractCommand(m_.diskBackend(), a));
+        host::print("{}", media::libraryExtractCommand(m_.diskBackend(), a));
         return;
     }
     if (a.size() < 2 || !equalsIgnoreCase(a[1], "diskette0")) throw MonitorError("extract snapshot|diskette0|lib|firmware ...");
     storage::DisketteBackend* medium = m_.media().diskette.medium();
-    if (medium == nullptr) fmt::print("the diskette drive is empty\n");
-    else fmt::print("{}", media::disketteExtractCommand(*medium, a));
+    if (medium == nullptr) host::print("the diskette drive is empty\n");
+    else host::print("{}", media::disketteExtractCommand(*medium, a));
 }
 
 void MonitorCli::postCommand(const std::vector<std::string>& a)
@@ -232,7 +233,7 @@ void MonitorCli::show(const std::vector<std::string>& a)
     const std::string what = a.size() > 1 ? toLower(a[1]) : "cpu";
     if (what == "workstation") {
         if (a.size() != 4 || !equalsIgnoreCase(a[3], "pipeline")) {
-            fmt::print("usage: show workstation <station-id|W1..W7> pipeline\n");
+            host::print("usage: show workstation <station-id|W1..W7> pipeline\n");
             return;
         }
         workstationPipeline(a[2]);
@@ -240,16 +241,16 @@ void MonitorCli::show(const std::vector<std::string>& a)
         showMspHistory(a);
     } else if (what == "cpu") {
         const machine::MspRegisters& r = m_.state.msp;
-        fmt::print("IAR {:04X}  ARR {:04X}  XR1 {:04X}  XR2 {:04X}  PSR {:02X}\n", r.iar, r.arr, r.xr1, r.xr2, r.psr());
-        fmt::print("PMR {:02X}  CMR {:02X}  translated={}\n", r.pmr(), r.cmr, boolText(r.translatedAddressing()));
+        host::print("IAR {:04X}  ARR {:04X}  XR1 {:04X}  XR2 {:04X}  PSR {:02X}\n", r.iar, r.arr, r.xr1, r.xr2, r.psr());
+        host::print("PMR {:02X}  CMR {:02X}  translated={}\n", r.pmr(), r.cmr, boolText(r.translatedAddressing()));
         // The prefixes are part of the addresses above, not decoration.
-        fmt::print("PACT iar {:02X}  dir {:02X}  xr1 {:02X}  xr2 {:02X}   WR4 {:04X} WR5 {:04X} WR6 {:04X} WR7 {:04X}\n",
+        host::print("PACT iar {:02X}  dir {:02X}  xr1 {:02X}  xr2 {:02X}   WR4 {:04X} WR5 {:04X} WR6 {:04X} WR7 {:04X}\n",
                    r.pactIar, r.pactDir, r.pactXr1, r.pactXr2, r.wr[4], r.wr[5], r.wr[6], r.wr[7]);
-        fmt::print("stopped={}  instructions={}  preemptable={}\n", boolText(m_.msp().stopped()),
+        host::print("stopped={}  instructions={}  preemptable={}\n", boolText(m_.msp().stopped()),
                    m_.msp().instructionsExecuted(), boolText(m_.msp().atPreemptionPoint()));
-        if (m_.msp().stopped() && !m_.msp().stopReason().empty()) fmt::print("reason: {}\n", m_.msp().stopReason());
+        if (m_.msp().stopped() && !m_.msp().stopReason().empty()) host::print("reason: {}\n", m_.msp().stopReason());
     } else if (what == "storage") {
-        fmt::print("main storage {} KB ({} bytes)\n", m_.state.installedMainStorageBytes() / 1024,
+        host::print("main storage {} KB ({} bytes)\n", m_.state.installedMainStorageBytes() / 1024,
                    m_.state.installedMainStorageBytes());
         showStorage();
     } else if (what == "atr") {
@@ -258,7 +259,7 @@ void MonitorCli::show(const std::vector<std::string>& a)
         // 1 at 80, the I/O ATRs 40-63 at A8 (a cycle steal with IOCL E bit 40
         // reaches them from A0), task group 0 at C0, I/O ATRs 0-31 at E0.
         if (a.size() > 2 && !equalsIgnoreCase(a[2], "all")) {
-            fmt::print("usage: show atr [all]\n");
+            host::print("usage: show atr [all]\n");
             return;
         }
         if (a.size() > 2) {
@@ -267,21 +268,21 @@ void MonitorCli::show(const std::vector<std::string>& a)
                 const int sys = 0x80 + i;
                 if (sys == 0xA0) {
                     // The PACT registers are not ATRs; they share the address space.
-                    fmt::print("A0 PACT  : dir {:02X} xr1 {:02X} xr2 {:02X} iar {:02X} reg {:02X} atr {:02X} csp {:02X}\n", r.pactDir,
+                    host::print("A0 PACT  : dir {:02X} xr1 {:02X} xr2 {:02X} iar {:02X} reg {:02X} atr {:02X} csp {:02X}\n", r.pactDir,
                                r.pactXr1, r.pactXr2, r.pactIar, r.pactReg, r.pactAtr, r.pactCsp);
                     continue;
                 }
                 const char* group = sys < 0xA0 ? "task 1" : sys < 0xC0 ? "I/O 1" : sys < 0xE0 ? "task 0" : "I/O 0";
                 std::string line = fmt::format("{:02X} {:<6}:", sys, group);
                 for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", m_.state.atr[i + j]);
-                fmt::print("{}\n", line);
+                host::print("{}\n", line);
             }
             return;
         }
         for (int i = 0; i < 32; i += 8) {
             std::string line = fmt::format("ATR {:>2}:", i);
             for (int j = 0; j < 8; ++j) line += fmt::format(" {:04X}", m_.state.atr[machine::MachineState::kAtrTaskGroup0 + i + j]);
-            fmt::print("{}\n", line);
+            host::print("{}\n", line);
         }
     } else if (what == "atrfiles") {
         showAtrFiles();
@@ -295,8 +296,8 @@ void MonitorCli::show(const std::vector<std::string>& a)
             return;
         }
         if (what != "csp") cspProcessor(what);   // refuses: no controller processor on the native CSP
-        fmt::print("model {}\n", m_.controlStorage().modelName());
-        fmt::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
+        host::print("model {}\n", m_.controlStorage().modelName());
+        host::print("transient area busy={} queue={}\n", boolText(m_.controlStorage().transients().busy()),
                    m_.controlStorage().transients().queueDepth());
     } else {
         const std::vector<std::string> b = objectWords(a);
@@ -338,7 +339,7 @@ void MonitorCli::show(const std::vector<std::string>& a)
 void MonitorCli::showStorage()
 {
     const DiskBackend& d = m_.diskBackend();
-    fmt::print("volume {}: {} sectors, {} blocks, {}\n", d.path(), d.sectorCount(), d.blockCount(),
+    host::print("volume {}: {} sectors, {} blocks, {}\n", d.path(), d.sectorCount(), d.blockCount(),
                d.readOnly() ? "read-only" : "writable");
 }
 
@@ -346,24 +347,24 @@ void MonitorCli::showVtoc(const std::vector<std::string>& a)
 {
     if (a.size() > 1 && equalsIgnoreCase(a[1], "diskette0")) {
         storage::DisketteBackend* medium = m_.media().diskette.medium();
-        if (medium == nullptr) fmt::print("the diskette drive is empty\n");
-        else fmt::print("{}", media::disketteVtoc(*medium));
+        if (medium == nullptr) host::print("the diskette drive is empty\n");
+        else host::print("{}", media::disketteVtoc(*medium));
         return;
     }
     if (a.size() > 1 && equalsIgnoreCase(a[1], "tape0")) {
         tapeVtoc();
         return;
     }
-    fmt::print("{}", media::vtocCommand(m_.diskBackend(), a));
+    host::print("{}", media::vtocCommand(m_.diskBackend(), a));
 }
 
 void MonitorCli::showLibrary(const std::vector<std::string>& a)
 {
     if (media::isLibraryCsForm(a)) {
-        fmt::print("{}", media::libraryCommand(m_.diskBackend(), m_.media().diskette.medium(), a));
+        host::print("{}", media::libraryCommand(m_.diskBackend(), m_.media().diskette.medium(), a));
         return;
     }
-    fmt::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
+    host::print("{}", media::libraryCommand(m_.diskBackend(), nullptr, a));
 }
 
 // `write disk0 sector <n> <byte-offset> <hex bytes>`: the disk-storage
@@ -390,7 +391,7 @@ void MonitorCli::writeSector(const std::vector<std::string>& a)
     for (std::size_t i = 0; i < bytes.size(); ++i) b[offset + static_cast<int>(i)] = bytes[i];
     if (!m_.diskBackend().writeSector(s, b))
         throw MonitorError(unreadableSector(s, m_.diskBackend().sectorCount()));
-    fmt::print("wrote {} bytes at sector {} offset {}\n", bytes.size(), s, offset);
+    host::print("wrote {} bytes at sector {} offset {}\n", bytes.size(), s, offset);
 }
 
 // `show disk0`: the volume; `show disk0 sector|map ...`: the image itself,
@@ -404,12 +405,12 @@ void MonitorCli::showDisk(const std::vector<std::string>& a)
     // On the microcode CSP the 21ED drives keep their own cylinders, and what
     // a read-only volume refuses, outside the volume: they are shown too.
     const processors::microcode::MicrocodeControlProcessor* cp = microcodeCsp();
-    fmt::print("{}", media::sectorCommand(m_.diskBackend(), a, cp != nullptr ? &cp->fixedDiskStores() : nullptr));
+    host::print("{}", media::sectorCommand(m_.diskBackend(), a, cp != nullptr ? &cp->fixedDiskStores() : nullptr));
 }
 
 void MonitorCli::dump(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("dump [cs] <addr|xr1|xr2> [len]\n"); return; }
+    if (a.size() < 2) { host::print("dump [cs] <addr|xr1|xr2> [len]\n"); return; }
     if (auto cp = controlStorageForm(a)) { dumpControlStorage(*cp, a); return; }
     int addr;
     if (equalsIgnoreCase(a[1], "xr1")) addr = m_.state.msp.xr1;
@@ -421,7 +422,7 @@ void MonitorCli::dump(const std::vector<std::string>& a)
                                        addr, len, m_.state.backingBytes()));
     std::vector<uint8_t> b(static_cast<std::size_t>(len));
     m_.state.read(addr, b.data(), len);
-    fmt::print("{}", hexDump(b.data(), len, addr));
+    host::print("{}", hexDump(b.data(), len, addr));
 }
 
 void MonitorCli::setRegister(const std::vector<std::string>& a)
@@ -430,14 +431,14 @@ void MonitorCli::setRegister(const std::vector<std::string>& a)
         setCspRegister(a);
         return;
     }
-    if (a.size() < 3) { fmt::print("set <reg> <hex>\n"); return; }
+    if (a.size() < 3) { host::print("set <reg> <hex>\n"); return; }
     machine::MspRegisters& r = m_.state.msp;
     const std::string reg = toLower(a[1]);
     // The PSR and the PACT prefixes are one byte; the rest are halfwords.
     const bool byteWide = reg == "psr" || reg == "pxr1" || reg == "pxr2" || reg == "pdir" || reg == "piar";
     const bool known = byteWide || reg == "iar" || reg == "xr1" || reg == "xr2" || reg == "arr" || reg == "wr4" ||
                        reg == "wr5" || reg == "wr6" || reg == "wr7";
-    if (!known) { fmt::print("unknown register\n"); return; }
+    if (!known) { host::print("unknown register\n"); return; }
     const uint16_t v = static_cast<uint16_t>(hexArgument(a[2], reg + " value", byteWide ? 0xFF : 0xFFFF));
     if (reg == "iar") r.iar = v;
     else if (reg == "xr1") r.xr1 = v;
@@ -450,7 +451,7 @@ void MonitorCli::setRegister(const std::vector<std::string>& a)
         const auto wanted = static_cast<uint8_t>(v);
         r.loadPsr(wanted);
         if (const char* rule = machine::MspRegisters::psrLoadRule(wanted)) {
-            fmt::print("{} = {:04X} ({:02X} loaded as {:02X}: {})\n", a[1], r.psr(), wanted, r.psr(), rule);
+            host::print("{} = {:04X} ({:02X} loaded as {:02X}: {})\n", a[1], r.psr(), wanted, r.psr(), rule);
             return;
         }
     }
@@ -461,12 +462,12 @@ void MonitorCli::setRegister(const std::vector<std::string>& a)
     else if (reg == "pdir") r.pactDir = static_cast<uint8_t>(v);
     else if (reg == "piar") r.pactIar = static_cast<uint8_t>(v);
     else r.wr[reg[2] - '0'] = v;
-    fmt::print("{} = {:04X}\n", a[1], v);
+    host::print("{} = {:04X}\n", a[1], v);
 }
 
 void MonitorCli::setTrace(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("trace is {}\n", traceFlagsToString(m_.trace.flags.load())); return; }
+    if (a.size() < 2) { host::print("trace is {}\n", traceFlagsToString(m_.trace.flags.load())); return; }
     if (equalsIgnoreCase(a[1], "workstation")) {
         workstationTrace(a);
         return;
@@ -483,10 +484,10 @@ void MonitorCli::setTrace(const std::vector<std::string>& a)
             while (!name.empty() && name[0] == '#') name.erase(name.begin());
             for (char& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             m_.msp().traceMemberFilter = name;
-            fmt::print("instruction trace restricted to member matching \"{}\"\n", name);
+            host::print("instruction trace restricted to member matching \"{}\"\n", name);
         } else {
             m_.msp().traceMemberFilter.clear();
-            fmt::print("instruction trace member filter cleared\n");
+            host::print("instruction trace member filter cleared\n");
         }
         return;
     }
@@ -504,7 +505,7 @@ void MonitorCli::setTrace(const std::vector<std::string>& a)
             throw MonitorError(e.what());
         }
     }
-    fmt::print("trace = {}\n", traceFlagsToString(m_.trace.flags.load()));
+    host::print("trace = {}\n", traceFlagsToString(m_.trace.flags.load()));
 }
 
 void MonitorCli::ipl(const std::vector<std::string>& a)
@@ -519,11 +520,11 @@ void MonitorCli::ipl(const std::vector<std::string>& a)
     if (!m_.vtocsRead()) m_.readVtocs();
     // No machine-security clause here: the emulator writes no sign-on mode
     // to the guest, so the only true statement is which volume was attached.
-    fmt::print("IPL started: {}, disk {}, console {}\n", m_.config.model,
+    host::print("IPL started: {}, disk {}, console {}\n", m_.config.model,
                std::filesystem::path(m_.config.volumePath).filename().string(),
                m_.config.twx1Bus(0) ? "twx1 " + m_.config.twx1[0].endpoint() : std::string("W1 (monitor)"));
     if (pause) {
-        fmt::print("IPL paused before instruction 1; use 'step N' or 'start'\n");
+        host::print("IPL paused before instruction 1; use 'step N' or 'start'\n");
         return;
     }
     startExecution(&m_.controlProcessor(), "IPL started");
@@ -540,25 +541,25 @@ void MonitorCli::boot()
     // The boot record is the first sector of #SYSWORK, immediately after
     // VOL1.  It names the phase 1 and phase 2 members and the library.
     const storage::VtocEntry* sysWork = m_.find("SYSWORK");
-    if (sysWork == nullptr) { fmt::print("no #SYSWORK in the system VTOC\n"); return; }
+    if (sysWork == nullptr) { host::print("no #SYSWORK in the system VTOC\n"); return; }
     uint8_t rec[DiskBackend::kSectorBytes];
     if (!m_.diskBackend().readSector(sysWork->extentSector, rec))
         throw MonitorError(unreadableSector(sysWork->extentSector, m_.diskBackend().sectorCount()));
-    fmt::print("boot record at sector {}:\n", sysWork->extentSector);
-    fmt::print("{}", hexDump(rec, 128, 0));
+    host::print("boot record at sector {}:\n", sysWork->extentSector);
+    host::print("{}", hexDump(rec, 128, 0));
     const storage::VtocEntry* lib = m_.find("LIBRARY");
-    if (lib != nullptr) fmt::print("#LIBRARY extent {}, {} sectors\n", lib->extentSector, lib->allocatedSectors);
-    fmt::print("phase 1 not run\n");
+    if (lib != nullptr) host::print("#LIBRARY extent {}, {} sectors\n", lib->extentSector, lib->allocatedSectors);
+    host::print("phase 1 not run\n");
 }
 
 // Load a type-O member at its link address.  Member sectors in a library
 // directory are relative to the library extent.
 void MonitorCli::load(const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("load member <library> <member>\n"); return; }
+    if (a.size() < 3) { host::print("load member <library> <member>\n"); return; }
     if (!m_.vtocsRead()) m_.readVtocs();
     const storage::VtocEntry* lib = m_.find(a[1]);
-    if (lib == nullptr || lib->type != storage::VtocEntryType::Library) { fmt::print("no such library\n"); return; }
+    if (lib == nullptr || lib->type != storage::VtocEntryType::Library) { host::print("no such library\n"); return; }
     auto members = storage::LibraryDirectory::read(m_.diskBackend(), *lib, 512);
     std::string want = a[2];
     for (char& c : want) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -568,9 +569,9 @@ void MonitorCli::load(const std::vector<std::string>& a)
         for (char& c : n) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
         if (n == want) { mem = &mm; break; }
     }
-    if (mem == nullptr) { fmt::print("no member {} in {}\n", want, lib->name); return; }
+    if (mem == nullptr) { host::print("no member {} in {}\n", want, lib->name); return; }
     if (mem->sectors <= 0 || mem->relativeSector <= 0) {
-        fmt::print("{}: directory entry has no usable extent\n", mem->name);
+        host::print("{}: directory entry has no usable extent\n", mem->name);
         return;
     }
     const int at = mem->linkAddress;
@@ -580,14 +581,14 @@ void MonitorCli::load(const std::vector<std::string>& a)
     const int n = std::min(static_cast<int>(buf.size()), m_.state.backingBytes() - at);
     m_.state.write(at, buf.data(), n);
     m_.state.msp.iar = static_cast<uint16_t>(at);
-    fmt::print("loaded {} ({} sectors) at {:04X}; IAR set\n", mem->name, mem->sectors, at);
+    host::print("loaded {} ({} sectors) at {:04X}; IAR set\n", mem->name, mem->sectors, at);
 }
 
 // Load raw bytes, so a decode run can be diffed over exactly the same input.
 void MonitorCli::loadFile(const std::vector<std::string>& a)
 {
     if (auto cp = controlStorageForm(a)) { loadControlStorage(*cp, a); return; }
-    if (a.size() < 4) { fmt::print("load main|cs <path> <hexaddr>\n"); return; }
+    if (a.size() < 4) { host::print("load main|cs <path> <hexaddr>\n"); return; }
     std::ifstream in(a[2], std::ios::binary);
     if (!in) throw storage::FileNotFoundError::forPath(a[2]);
     std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -601,17 +602,17 @@ void MonitorCli::loadFile(const std::vector<std::string>& a)
     // What does not fit is left out, and said so: the bytes up to the end of
     // main storage are loaded.
     if (static_cast<std::size_t>(n) < b.size())
-        fmt::print("loaded {} of {} bytes at {:04X}; the last {} did not fit below the end of main storage at {:06X}\n",
+        host::print("loaded {} of {} bytes at {:04X}; the last {} did not fit below the end of main storage at {:06X}\n",
                    n, b.size(), at, b.size() - static_cast<std::size_t>(n), m_.state.backingBytes());
     else
-        fmt::print("loaded {} bytes at {:04X}\n", b.size(), at);
+        host::print("loaded {} bytes at {:04X}\n", b.size(), at);
 }
 
 void MonitorCli::disassemble(const std::vector<std::string>& a)
 {
     if (media::isModuleDisassembly(a)) {
         auto* csp = microcodeCsp();
-        fmt::print("{}", media::disassembleCommand(m_.media().diskette.medium(), &m_.diskBackend(), a,
+        host::print("{}", media::disassembleCommand(m_.media().diskette.medium(), &m_.diskBackend(), a,
                                                    csp != nullptr ? csp->family().convention
                                                                   : media::conventionForModel(m_.config.model)));
         return;
@@ -625,7 +626,7 @@ void MonitorCli::disassemble(const std::vector<std::string>& a)
             throw MonitorError(m_.state.faultMessage());
         std::string hex;
         for (std::size_t k = 0; k < insn.rawLength(); ++k) hex += fmt::format("{:02x}", insn.raw[k]);
-        fmt::print("{:04x}  {:<14} {}\n", addr, hex, insn.toString());
+        host::print("{:04x}  {:<14} {}\n", addr, hex, insn.toString());
         addr += insn.length;
     }
 }
@@ -660,18 +661,18 @@ void MonitorCli::step(const std::vector<std::string>& a)
         microcode->resume();
         const uint64_t before = microcode->state().instructions;
         driveMachine(n);
-        fmt::print("stepped {} CSP instructions\n", microcode->state().instructions - before);
+        host::print("stepped {} CSP instructions\n", microcode->state().instructions - before);
         if (microcode->state().stop == processors::microcode::CspStop::None)
-            fmt::print("{}\n", microcode->statusText());
+            host::print("{}\n", microcode->statusText());
         return;
     }
     if (!(m_.msp().stopped() && m_.controlProcessor().parkedIdle())) m_.msp().start();
     const long long total = driveMachine(n);
     if (m_.msp().stopped())
-        fmt::print("stopped after {} instructions: {}\n", total,
+        host::print("stopped after {} instructions: {}\n", total,
                    m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason());
     else
-        fmt::print("stepped {} instructions: limit reached\n", total);
+        host::print("stepped {} instructions: limit reached\n", total);
 }
 
 // Execution breakpoints: `break <hexaddr> [name]`, `break list`, `break
@@ -680,7 +681,7 @@ void MonitorCli::step(const std::vector<std::string>& a)
 void MonitorCli::breakCommand(const std::vector<std::string>& a)
 {
     if (a.size() < 2) {
-        fmt::print("break [cs[:<address>]] <hexaddr> [report] [name] | break csp[:<address>] src|level|io ... [report] | "
+        host::print("break [cs[:<address>]] <hexaddr> [report] [name] | break csp[:<address>] src|level|io ... [report] | "
                    "break cpu svc|stop ... [report] | break list | break clear [cs[:<address>] [hexaddr] | "
                    "csp[:<address>] | cpu]\n"
                    "  cs: control storage; csp: CSP events; cpu: MSP events\n");
@@ -702,19 +703,19 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
         std::size_t csCount = 0;
         for (const auto& p : processors) csCount += p.core->breakpoints().size();
         const std::vector<std::string> events = processorEventLines();
-        if (bps.empty() && csCount == 0 && events.empty()) { fmt::print("no breakpoints\n"); return; }
-        fmt::print("{} breakpoints:\n", bps.size() + csCount + events.size());
+        if (bps.empty() && csCount == 0 && events.empty()) { host::print("no breakpoints\n"); return; }
+        host::print("{} breakpoints:\n", bps.size() + csCount + events.size());
         for (const auto& bp : bps) {
             // The member at that IAR for the current task is named once the
             // loader (milestone 5) can attribute it.
-            fmt::print("  {:04X}{}{}\n", bp.first, m_.msp().reportingBreakpoint(bp.first) ? " report" : "",
+            host::print("  {:04X}{}{}\n", bp.first, m_.msp().reportingBreakpoint(bp.first) ? " report" : "",
                        bp.second.empty() ? "" : "  " + bp.second);
         }
         for (const auto& p : processors)
             for (const auto& bp : p.core->breakpoints())
-                fmt::print("  {} {:04X}{}{}\n", p.space, bp.first, p.core->reportingBreakpoint(bp.first) ? " report" : "",
+                host::print("  {} {:04X}{}{}\n", p.space, bp.first, p.core->reportingBreakpoint(bp.first) ? " report" : "",
                            bp.second.empty() ? "" : "  " + bp.second);
-        for (const std::string& line : events) fmt::print("{}\n", line);
+        for (const std::string& line : events) host::print("{}\n", line);
         return;
     }
     if (sub == "member") {
@@ -723,17 +724,17 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
             while (!name.empty() && name[0] == '#') name.erase(name.begin());
             for (char& c : name) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
             m_.msp().breakMemberFilter = name;
-            fmt::print("breakpoints now fire only in a member matching \"{}\"\n", name);
+            host::print("breakpoints now fire only in a member matching \"{}\"\n", name);
         } else {
             m_.msp().breakMemberFilter.clear();
-            fmt::print("breakpoint member filter cleared\n");
+            host::print("breakpoint member filter cleared\n");
         }
         return;
     }
     if (sub == "clear") {
         if (a.size() > 2) {
             const int at = hexArgument(a[2], "breakpoint address", 0xFFFF);
-            fmt::print("{}\n", m_.msp().clearBreakpoint(static_cast<uint16_t>(at))
+            host::print("{}\n", m_.msp().clearBreakpoint(static_cast<uint16_t>(at))
                                    ? fmt::format("cleared breakpoint at {:04X}", at)
                                    : fmt::format("no breakpoint at {:04X}", at));
         } else {
@@ -741,13 +742,13 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
             if (auto* microcode = microcodeCsp())
                 for (const auto& p : microcode->processors()) p.core->clearBreakpoints();
             clearProcessorEvents();
-            fmt::print("all breakpoints cleared\n");
+            host::print("all breakpoints cleared\n");
         }
         return;
     }
     const int addr = hexArgument(a[1], "breakpoint address");
     if (addr > 0xFFFF) {
-        fmt::print("break: address must be a 16-bit guest IAR (0000-FFFF)\n");
+        host::print("break: address must be a 16-bit guest IAR (0000-FFFF)\n");
         return;
     }
     const bool report = takeReportWord(a, 2);
@@ -758,7 +759,7 @@ void MonitorCli::breakCommand(const std::vector<std::string>& a)
     }
     m_.msp().setBreakpoint(static_cast<uint16_t>(addr), name, report);
     if (report) installMspBreakReporter();
-    fmt::print("{} set at {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", addr,
+    host::print("{} set at {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", addr,
                name.empty() ? "" : " (" + name + ")");
 }
 
@@ -778,7 +779,7 @@ void MonitorCli::watch(const std::vector<std::string>& a)
                 p.controlStore->clearWatches();
                 p.core->onWatchStore = nullptr;
             }
-        fmt::print("watchpoints cleared\n");
+        host::print("watchpoints cleared\n");
         return;
     }
     if (a.size() >= 2 && equalsIgnoreCase(a[1], "list")) {
@@ -786,15 +787,15 @@ void MonitorCli::watch(const std::vector<std::string>& a)
         if (microcode != nullptr) processors = microcode->processors();
         std::size_t count = m_.state.watches().size();
         for (const auto& p : processors) count += p.controlStore->watches().size();
-        if (count == 0) { fmt::print("no watchpoints\n"); return; }
-        fmt::print("{} watchpoints:\n", count);
-        for (const auto& w : m_.state.watches()) fmt::print("  {:04X}..{:04X}\n", w.first, w.second);
+        if (count == 0) { host::print("no watchpoints\n"); return; }
+        host::print("{} watchpoints:\n", count);
+        for (const auto& w : m_.state.watches()) host::print("  {:04X}..{:04X}\n", w.first, w.second);
         for (const auto& p : processors)
             for (const auto& w : p.controlStore->watches())
-                fmt::print("  {} {:04X}..{:04X}\n", p.space, w.first, w.second);
+                host::print("  {} {:04X}..{:04X}\n", p.space, w.first, w.second);
         return;
     }
-    if (a.size() < 2) { fmt::print("watch [cs] <addr> [len] | wsstate | wscontract [station] | off | list\n"); return; }
+    if (a.size() < 2) { host::print("watch [cs] <addr> [len] | wsstate | wscontract [station] | off | list\n"); return; }
     if (equalsIgnoreCase(a[1], "wsstate") && a.size() == 2) { workstationSessionState(true); return; }
     if (equalsIgnoreCase(a[1], "wscontract")) { watchWsContract(a); return; }
     if (auto cp = controlStorageForm(a)) { watchControlStorage(*cp, a); return; }
@@ -802,7 +803,7 @@ void MonitorCli::watch(const std::vector<std::string>& a)
     const int len = a.size() > 2 ? hexArgument(a[2], "watch length") : 1;
     m_.state.addWatch(at, at + len - 1);
     installWatchReporter();
-    fmt::print("watching {:04X}..{:04X} ({} watchpoints)\n", at, at + len - 1, m_.state.watchCount());
+    host::print("watching {:04X}..{:04X} ({} watchpoints)\n", at, at + len - 1, m_.state.watchCount());
 }
 
 void MonitorCli::installWatchReporter()
@@ -833,12 +834,12 @@ void MonitorCli::installWatchReporter()
                     break;
                 }
             }
-        fmt::print("watch {:04X}..{:04X} <- {} (was {})  at IAR {:04X}{}{}\n", addr, addr + n - 1, hex(after),
+        host::print("watch {:04X}..{:04X} <- {} (was {})  at IAR {:04X}{}{}\n", addr, addr + n - 1, hex(after),
                    hex(before), m_.state.msp.iar, where.empty() ? "" : "  in " + where, by);
         if (wsContractAutoWatch_) {
             const int added = refreshWsContractWatches();
             if (added != 0)
-                fmt::print("WS-CONTRACT: {} watches added from QH50/QH112\n", added);
+                host::print("WS-CONTRACT: {} watches added from QH50/QH112\n", added);
         }
     };
 }
@@ -847,7 +848,7 @@ bool MonitorCli::parseHexBytes(const std::vector<std::string>& a, std::size_t fr
 {
     std::string text;
     for (std::size_t i = from; i < a.size(); ++i) text += a[i];
-    if (text.size() % 2 != 0) { fmt::print("hex needs an even number of digits\n"); return false; }
+    if (text.size() % 2 != 0) { host::print("hex needs an even number of digits\n"); return false; }
     out.clear();
     for (std::size_t i = 0; i < text.size(); i += 2) {
         for (int k = 0; k < 2; ++k)
@@ -861,7 +862,7 @@ bool MonitorCli::parseHexBytes(const std::vector<std::string>& a, std::size_t fr
 void MonitorCli::poke(const std::vector<std::string>& a)
 {
     if (auto cp = controlStorageForm(a)) { pokeControlStorage(*cp, a); return; }
-    if (a.size() < 3) { fmt::print("poke [cs] <hexaddr> <hexbyte...>\n"); return; }
+    if (a.size() < 3) { host::print("poke [cs] <hexaddr> <hexbyte...>\n"); return; }
     const int at = hexArgument(a[1], "poke address");
     std::vector<uint8_t> b;
     if (!parseHexBytes(a, 2, b)) return;
@@ -869,7 +870,7 @@ void MonitorCli::poke(const std::vector<std::string>& a)
         m_.state.writeByte(at + static_cast<int>(i), b[i]);
         if (m_.state.faulted()) throw MonitorError(m_.state.faultMessage());
     }
-    fmt::print("poked {} bytes at {:04X}\n", b.size(), at);
+    host::print("poked {} bytes at {:04X}\n", b.size(), at);
 }
 
 // Patch-on-reach: force a value at a specific instruction and CONTINUE.
@@ -879,15 +880,15 @@ void MonitorCli::patch(const std::vector<std::string>& a)
         bool any = false;
         for (const auto& kv : m_.msp().patchList())
             for (const auto& p : kv.second) {
-                fmt::print("patch @{:04X}: kind {} target {:04X} := {:04X}\n", kv.first, p.kind, p.a, p.v);
+                host::print("patch @{:04X}: kind {} target {:04X} := {:04X}\n", kv.first, p.kind, p.a, p.v);
                 any = true;
             }
-        if (!any) fmt::print("no patches\n");
+        if (!any) host::print("no patches\n");
         return;
     }
-    if (a[1] == "off") { m_.msp().clearPatches(); fmt::print("patches cleared\n"); return; }
+    if (a[1] == "off") { m_.msp().clearPatches(); host::print("patches cleared\n"); return; }
     if (a.size() < 4) {
-        fmt::print("usage: patch <iar> mem|mem16 <addr> <val> | patch <iar> wr <n> <val> | "
+        host::print("usage: patch <iar> mem|mem16 <addr> <val> | patch <iar> wr <n> <val> | "
                    "patch <iar> xr1|xr2 <val> | patch list|off\n");
         return;
     }
@@ -903,16 +904,16 @@ void MonitorCli::patch(const std::vector<std::string>& a)
     else if (kind == "wr") { pp.kind = 2; pp.a = arg(3, "register"); pp.v = arg(4, "value"); }
     else if (kind == "xr1") { pp.kind = 3; pp.v = arg(3, "value"); }
     else if (kind == "xr2") { pp.kind = 4; pp.v = arg(3, "value"); }
-    else { fmt::print("unknown patch kind '{}'\n", kind); return; }
+    else { host::print("unknown patch kind '{}'\n", kind); return; }
     m_.msp().addPatch(static_cast<uint16_t>(iar), pp);
-    fmt::print("patch armed at IAR {:04X} ({})\n", iar, kind);
+    host::print("patch armed at IAR {:04X} ({})\n", iar, kind);
 }
 
 // Read-only byte-pattern search over real guest storage.
 void MonitorCli::findMemory(const std::vector<std::string>& a)
 {
     if (auto cp = controlStorageForm(a)) { findControlStorage(*cp, a); return; }
-    if (a.size() < 2) { fmt::print("findmem [cs] <hexbytes>\n"); return; }
+    if (a.size() < 2) { host::print("findmem [cs] <hexbytes>\n"); return; }
     std::vector<uint8_t> pattern;
     if (!parseHexBytes(a, 1, pattern) || pattern.empty()) return;
     const uint8_t* storage = m_.state.raw();
@@ -922,10 +923,10 @@ void MonitorCli::findMemory(const std::vector<std::string>& a)
         std::size_t i = 0;
         while (i < pattern.size() && storage[at + static_cast<int>(i)] == pattern[i]) ++i;
         if (i != pattern.size()) continue;
-        fmt::print("findmem {:06X}\n", at);
+        host::print("findmem {:06X}\n", at);
         ++found;
     }
-    fmt::print("findmem: {} matches for {} bytes\n", found, pattern.size());
+    host::print("findmem: {} matches for {} bytes\n", found, pattern.size());
 }
 
 // Explain one MSP address-path calculation without reading or changing
@@ -934,7 +935,7 @@ void MonitorCli::findMemory(const std::vector<std::string>& a)
 void MonitorCli::addressMap(const std::vector<std::string>& a)
 {
     if (a.size() < 2 || a.size() > 4) {
-        fmt::print("show addrmap <direct|xr1|xr2|iar> [hex-disp] [read|write]\n");
+        host::print("show addrmap <direct|xr1|xr2|iar> [hex-disp] [read|write]\n");
         return;
     }
     const std::string path = toLower(a[1]);
@@ -945,7 +946,7 @@ void MonitorCli::addressMap(const std::vector<std::string>& a)
     else if (path == "xr1") { basis = r.xr1; pact = r.pactXr1; }
     else if (path == "xr2") { basis = r.xr2; pact = r.pactXr2; }
     else if (path == "iar") { basis = r.iar; pact = r.pactIar; }
-    else { fmt::print("addrmap: path must be direct, xr1, xr2, or iar\n"); return; }
+    else { host::print("addrmap: path must be direct, xr1, xr2, or iar\n"); return; }
 
     int displacement = 0;
     bool forWrite = false;
@@ -955,31 +956,31 @@ void MonitorCli::addressMap(const std::vector<std::string>& a)
         else displacement = hexArgument(a[i], "addrmap displacement");
     }
     if (displacement > 0xFFFF) {
-        fmt::print("addrmap: displacement must be 0000-FFFF\n");
+        host::print("addrmap: displacement must be 0000-FFFF\n");
         return;
     }
     const int sum = basis + displacement;
     const uint16_t logical = static_cast<uint16_t>(sum);
     const bool wrapped = sum > 0xFFFF;
     const char* operation = forWrite ? "write" : "read";
-    fmt::print("addrmap {}: {:02X}:{:04X} + {:04X} -> {:02X}:{:04X}{} ({})\n", path, pact, basis, displacement, pact,
+    host::print("addrmap {}: {:02X}:{:04X} + {:04X} -> {:02X}:{:04X}{} ({})\n", path, pact, basis, displacement, pact,
                logical, wrapped ? " [16-bit wrap]" : "", operation);
 
     using machine::MachineState;
     if ((pact & machine::MspRegisters::kPactPmrBit) == 0) {
         const int real = ((pact & MachineState::kPactAddressBits) << 16) | logical;
-        fmt::print("  untranslated: PACT address prefix {:02X} -> real {:06X}\n",
+        host::print("  untranslated: PACT address prefix {:02X} -> real {:06X}\n",
                    pact & MachineState::kPactAddressBits, real);
         return;
     }
     const int page = logical >> MachineState::kPageShift;
     const uint16_t atr = m_.state.atr[MachineState::kAtrTaskGroup0 + page];
-    fmt::print("  translated: PACT bit 80 on; logical page {:02X} -> ATR[{}]={:04X}\n", page, page, atr);
+    host::print("  translated: PACT bit 80 on; logical page {:02X} -> ATR[{}]={:04X}\n", page, page, atr);
     int real = 0;
     if (m_.state.resolve(logical, pact, MachineState::kAtrTaskGroup0, forWrite, real))
-        fmt::print("  resolves to real {:06X}\n", real);
+        host::print("  resolves to real {:06X}\n", real);
     else
-        fmt::print("  STORAGE PROTECTION: ATR[{}]={:04X} rejects {} at logical {:04X}\n", page, atr, operation, logical);
+        host::print("  STORAGE PROTECTION: ATR[{}]={:04X} rejects {} at logical {:04X}\n", page, atr, operation, logical);
 }
 
 // ---- the microcode CSP's debugging forms ------------------------------------
@@ -1052,7 +1053,7 @@ bool MonitorCli::parseHexWords(const std::vector<std::string>& a, std::size_t fr
 {
     std::string text;
     for (std::size_t i = from; i < a.size(); ++i) text += a[i];
-    if (text.size() % 4 != 0) { fmt::print("hex words need four digits each\n"); return false; }
+    if (text.size() % 4 != 0) { host::print("hex words need four digits each\n"); return false; }
     out.clear();
     for (std::size_t i = 0; i < text.size(); i += 4) {
         for (int k = 0; k < 4; ++k)
@@ -1085,8 +1086,8 @@ void MonitorCli::disassembleControlStorage(const processors::microcode::CspProce
         std::string hex = fmt::format("{:04x}", word);
         if (insn.length == 2) hex += fmt::format(" {:04x}", insn.secondWord);
         if (symbols != nullptr)
-            if (const std::string label = symbols->labelAt(at); !label.empty()) fmt::print("{}:\n", label);
-        fmt::print("{:04x}  {:<14} {}\n", at, hex, CspInstructionSet::disassemble(insn, (*cp.family).convention));
+            if (const std::string label = symbols->labelAt(at); !label.empty()) host::print("{}:\n", label);
+        host::print("{:04x}  {:<14} {}\n", at, hex, CspInstructionSet::disassemble(insn, (*cp.family).convention));
         prefixed = insn.operation == CspOperation::Prefix;
         addr += insn.length;
     }
@@ -1095,7 +1096,7 @@ void MonitorCli::disassembleControlStorage(const processors::microcode::CspProce
 // `dump cs <address> [length]`: words, eight a line, the address in words.
 void MonitorCli::dumpControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("dump cs <addr> [len]\n"); return; }
+    if (a.size() < 3) { host::print("dump cs <addr> [len]\n"); return; }
     const ControlStore& cs = (*cp.controlStore);
     const int addr = hexArgument(a[2], "dump address");
     const int len = a.size() > 3 ? hexArgument(a[3], "dump length") : 64;
@@ -1106,27 +1107,27 @@ void MonitorCli::dumpControlStorage(const processors::microcode::CspProcessorVie
         for (int j = i; j < len && j < i + 8; ++j) line += fmt::format(" {:04x}", cs.word(static_cast<uint32_t>(addr + j)));
         out += line + "\n";
     }
-    fmt::print("{}", out);
+    host::print("{}", out);
 }
 
 // `poke cs <address> <words>`.  Like `poke`, the write goes through the
 // store path, so a control storage watch reports it.
 void MonitorCli::pokeControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 4) { fmt::print("poke cs <hexaddr> <hexword...>\n"); return; }
+    if (a.size() < 4) { host::print("poke cs <hexaddr> <hexword...>\n"); return; }
     const int at = hexArgument(a[2], "poke address");
     std::vector<uint16_t> words;
     if (!parseHexWords(a, 3, words)) return;
     requireInstalled((*cp.controlStore), at, static_cast<long long>(words.size()));
     for (std::size_t i = 0; i < words.size(); ++i)
         (*cp.controlStore).setWord(static_cast<uint32_t>(at) + static_cast<uint32_t>(i), words[i]);
-    fmt::print("poked {} words at {} {:04X}\n", words.size(), cp.space, at);
+    host::print("poked {} words at {} {:04X}\n", words.size(), cp.space, at);
 }
 
 // `findmem cs <words>`: over the installed words.
 void MonitorCli::findControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("findmem cs <hexwords>\n"); return; }
+    if (a.size() < 3) { host::print("findmem cs <hexwords>\n"); return; }
     std::vector<uint16_t> pattern;
     if (!parseHexWords(a, 2, pattern) || pattern.empty()) return;
     const ControlStore& cs = (*cp.controlStore);
@@ -1137,10 +1138,10 @@ void MonitorCli::findControlStorage(const processors::microcode::CspProcessorVie
         long long i = 0;
         while (i < n && cs.word(static_cast<uint32_t>(at + i)) == pattern[static_cast<std::size_t>(i)]) ++i;
         if (i != n) continue;
-        fmt::print("findmem {} {:04X}\n", cp.space, at);
+        host::print("findmem {} {:04X}\n", cp.space, at);
         ++found;
     }
-    fmt::print("findmem: {} matches for {} words\n", found, pattern.size());
+    host::print("findmem: {} matches for {} words\n", found, pattern.size());
 }
 
 // `watch cs <address> [length]`: every store into the range is reported
@@ -1148,7 +1149,7 @@ void MonitorCli::findControlStorage(const processors::microcode::CspProcessorVie
 // the CSP runs on, as `watch` reports writes to main storage.
 void MonitorCli::watchControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 3) { fmt::print("watch cs <addr> [len]\n"); return; }
+    if (a.size() < 3) { host::print("watch cs <addr> [len]\n"); return; }
     const int at = hexArgument(a[2], "watch address");
     const int len = a.size() > 3 ? hexArgument(a[3], "watch length") : 1;
     if (len < 1) throw MonitorError("watch length must be at least 1");
@@ -1157,10 +1158,10 @@ void MonitorCli::watchControlStorage(const processors::microcode::CspProcessorVi
     const CspState* state = cp.state;
     const std::string space = cp.space;
     (*cp.core).onWatchStore = [state, space](uint16_t address, uint16_t before, uint16_t after, uint16_t by) {
-        fmt::print("watch {} {:04X} <- {:04X} (was {:04X})  at {} {:04X}, level {}\n", space, address, after, before,
+        host::print("watch {} {:04X} <- {:04X} (was {:04X})  at {} {:04X}, level {}\n", space, address, after, before,
                    space, by, processors::microcode::CspTraceFile::levelChar(state->level));
     };
-    fmt::print("watching {} {:04X}..{:04X} ({} control storage watchpoints)\n", cp.space, at, at + len - 1,
+    host::print("watching {} {:04X}..{:04X} ({} control storage watchpoints)\n", cp.space, at, at + len - 1,
                (*cp.controlStore).watches().size());
 }
 
@@ -1171,19 +1172,19 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
     if (equalsIgnoreCase(a[1], "clear")) {
         if (a.size() > 3) {
             const int at = controlStorageAddress(cp, a[3], "breakpoint address");
-            fmt::print("{}\n", (*cp.core).clearBreakpoint(static_cast<uint16_t>(at))
+            host::print("{}\n", (*cp.core).clearBreakpoint(static_cast<uint16_t>(at))
                                    ? fmt::format("cleared breakpoint at {} {:04X}", cp.space, at)
                                    : fmt::format("no breakpoint at {} {:04X}", cp.space, at));
         } else {
             (*cp.core).clearBreakpoints();
-            fmt::print("all control storage breakpoints cleared{}\n", cp.selector.empty() ? "" : " on " + cp.space);
+            host::print("all control storage breakpoints cleared{}\n", cp.selector.empty() ? "" : " on " + cp.space);
         }
         return;
     }
-    if (a.size() < 3) { fmt::print("break cs <hexaddr> [report] [name]\n"); return; }
+    if (a.size() < 3) { host::print("break cs <hexaddr> [report] [name]\n"); return; }
     const int addr = controlStorageAddress(cp, a[2], "breakpoint address");
     if (addr >= static_cast<long long>(cs.installedWords())) {
-        fmt::print("break: address must be in installed control storage (0000-{:04X})\n", cs.installedWords() - 1);
+        host::print("break: address must be in installed control storage (0000-{:04X})\n", cs.installedWords() - 1);
         return;
     }
     const bool report = takeReportWord(a, 3);
@@ -1193,7 +1194,7 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
         name += a[i];
     }
     (*cp.core).setBreakpoint(static_cast<uint16_t>(addr), name, report);
-    fmt::print("{} set at {} {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", cp.space, addr,
+    host::print("{} set at {} {:04X}{}\n", report ? "reporting breakpoint" : "breakpoint", cp.space, addr,
                name.empty() ? "" : " (" + name + ")");
 }
 
@@ -1201,7 +1202,7 @@ void MonitorCli::breakControlStorage(const processors::microcode::CspProcessorVi
 void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
     if (a.size() != 3) {
-        fmt::print("usage: save cs <file>\n");
+        host::print("usage: save cs <file>\n");
         return;
     }
     const ControlStore& cs = (*cp.controlStore);
@@ -1214,14 +1215,14 @@ void MonitorCli::saveControlStorage(const processors::microcode::CspProcessorVie
     std::ofstream out(a[2], std::ios::binary | std::ios::trunc);
     if (!out) throw MonitorError(fmt::format("save: cannot create \"{}\"", a[2]));
     out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    fmt::print("save: wrote {} words of installed control storage to {}\n", cs.installedWords(), a[2]);
+    host::print("save: wrote {} words of installed control storage to {}\n", cs.installedWords(), a[2]);
 }
 
 // `load cs <path> <address>`: big-endian words.  It sets nothing else:
 // the CSP has no IAR to point at them.
 void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() < 4) { fmt::print("load cs <path> <hexaddr>\n"); return; }
+    if (a.size() < 4) { host::print("load cs <path> <hexaddr>\n"); return; }
     std::ifstream in(a[2], std::ios::binary);
     if (!in) throw storage::FileNotFoundError::forPath(a[2]);
     const std::vector<uint8_t> b((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -1233,7 +1234,7 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
         words[i] = static_cast<uint16_t>(b[2 * i] << 8 | b[2 * i + 1]);
     requireInstalled((*cp.controlStore), at, static_cast<long long>(words.size()));
     (*cp.controlStore).load(static_cast<uint16_t>(at), words);
-    fmt::print("loaded {} words at {} {:04X}\n", words.size(), cp.space, at);
+    host::print("loaded {} words at {} {:04X}\n", words.size(), cp.space, at);
 }
 
 // `show csp` on the microcode CSP: the status line, then the running
@@ -1241,7 +1242,7 @@ void MonitorCli::loadControlStorage(const processors::microcode::CspProcessorVie
 // the interrupt requests and enables, and the error and control bytes.
 void MonitorCli::showMicrocodeCsp(MicrocodeControlProcessor& mc, const processors::microcode::CspProcessorView& cp)
 {
-    fmt::print("{}", cspreport::state(mc, cp, m_.config.model));
+    host::print("{}", cspreport::state(mc, cp, m_.config.model));
 }
 
 // `set csp <register> <hex>`: lsr00-lsr3F, mar (the running level's) and bar.
@@ -1249,13 +1250,13 @@ void MonitorCli::setCspRegister(const std::vector<std::string>& a)
 {
     const processors::microcode::CspProcessorView cp = cspProcessor(a[1]);
     if (a.size() >= 3 && equalsIgnoreCase(a[2], "symbols")) { setCspSymbols(cp, a); return; }
-    if (a.size() < 4) { fmt::print("set csp[:<address>] lsr<00-3F>|mar|bar <hex> | symbols <file>|off\n"); return; }
+    if (a.size() < 4) { host::print("set csp[:<address>] lsr<00-3F>|mar|bar <hex> | symbols <file>|off\n"); return; }
     const std::string reg = toLower(a[2]);
     CspState& s = *cp.state;
     auto& regs = cp.core->registers();
     if (reg == "bar") {
         s.bankAddress = hexArgument(a[3], "bar value", 1) != 0;
-        fmt::print("{} bar = {}\n", toLower(a[1]), s.bankAddress ? 1 : 0);
+        host::print("{} bar = {}\n", toLower(a[1]), s.bankAddress ? 1 : 0);
         return;
     }
     int lsr = -1;
@@ -1265,11 +1266,11 @@ void MonitorCli::setCspRegister(const std::vector<std::string>& a)
                std::isxdigit(static_cast<unsigned char>(reg[4]))) {
         lsr = static_cast<int>(std::strtoul(reg.substr(3).c_str(), nullptr, 16));
     }
-    if (lsr < 0 || lsr > 0x3F) { fmt::print("unknown CSP register; use lsr00-lsr3F, mar or bar\n"); return; }
+    if (lsr < 0 || lsr > 0x3F) { host::print("unknown CSP register; use lsr00-lsr3F, mar or bar\n"); return; }
     const auto v = static_cast<uint16_t>(hexArgument(a[3], reg + " value", 0xFFFF));
     regs.setLsr(static_cast<uint8_t>(lsr), v);
     s.lsrBadParity[static_cast<std::size_t>(lsr)] = 0;   // a write leaves good parity, as the core's do
-    fmt::print("{} {} = {:04X}\n", toLower(a[1]), a[2], v);
+    host::print("{} {} = {:04X}\n", toLower(a[1]), a[2], v);
 }
 
 namespace {
@@ -1366,7 +1367,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
     const std::string sub = panelWord(a);
     if (sub == "show") {
         card.settle();
-        fmt::print("{}\n", shown());
+        host::print("{}\n", shown());
         return;
     }
     if (sub == "function") {
@@ -1376,7 +1377,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
             throw MonitorError(fmt::format("the panel did not reach function {:X}{}; it shows {}", v,
                                            card.serviceSwitch() ? "" : "; use 'set panel key service' first",
                                            shown()));
-        fmt::print("{}\n", shown());
+        host::print("{}\n", shown());
     } else if (sub == "key") {
         if (a.size() != 4) throw MonitorError("set panel key normal|service|manual");
         const std::string k = toLower(a[3]);
@@ -1388,7 +1389,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         // The 5362's switch has two positions: Manual is Service there.
         card.setServiceSwitch(k != "normal");
         card.settle(50);
-        fmt::print("panel: security switch {}\n{}\n", k == "normal" ? "Normal" : "Service", shown());
+        host::print("panel: security switch {}\n{}\n", k == "normal" ? "Normal" : "Service", shown());
     } else if (sub == "data") {
         std::string digits;
         for (std::size_t i = 3; i < a.size(); ++i) digits += a[i];
@@ -1398,10 +1399,10 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         if (digits.size() > 4) digits = digits.substr(digits.size() - 4);
         if (!card.keyDigits(static_cast<uint16_t>(std::stoul(digits, nullptr, 16))))
             throw MonitorError(fmt::format("the panel did not take {}; it shows {}", digits, shown()));
-        fmt::print("{}\n", shown());
+        host::print("{}\n", shown());
     } else if (sub == "clear") {
         if (!card.keyDigits(0)) throw MonitorError(fmt::format("the panel did not clear; it shows {}", shown()));
-        fmt::print("{}\n", shown());
+        host::print("{}\n", shown());
     } else if (sub == "press") {
         if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter|display");
         const std::string k = toLower(a[2]);
@@ -1410,7 +1411,7 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         else if (k == "stop")
             throw MonitorError("the 5362 panel has no Stop key; functions B-E stop the CSP, or use `stop`");
         else throw MonitorError("press panel: the key must be load, start, stop, enter or display");
-        fmt::print("{}\n", shown());
+        host::print("{}\n", shown());
     } else {
         throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }
@@ -1450,10 +1451,10 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
             if (keyed) mc->panel().setIplOption(static_cast<uint16_t>(option & 0xFFFF));
             resetHostEventState();
             if (!m_.vtocsRead()) m_.readVtocs();
-            fmt::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place{}\n", fn,
+            host::print("panel: Load, function {:X} ({}): the machine is reset and IPLs in place{}\n", fn,
                        processors::microcode::OperatorPanel::functionName(static_cast<uint8_t>(fn)),
                        keyed ? fmt::format(", option {:04X}", option & 0xFFFF) : std::string());
-            if (processors::microcode::PanelCard* again = mc->panelCard()) fmt::print("{}\n", again->describe());
+            if (processors::microcode::PanelCard* again = mc->panelCard()) host::print("{}\n", again->describe());
             startExecution(&m_.controlProcessor(), "panel Load");
             return;
         }
@@ -1469,12 +1470,12 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
 
     const std::string sub = panelWord(a);
     if (sub == "show") {
-        fmt::print("{}\n", panel.describe(bus));
+        host::print("{}\n", panel.describe(bus));
     } else if (sub == "function") {
         if (a.size() != 4) throw MonitorError("set panel function <1-E>");
         const auto v = static_cast<uint8_t>(hexArgument(a[3], "panel function", 0xF));
         panel.setFunction(v);
-        fmt::print("panel: function {:X} ({})\n", v, processors::microcode::OperatorPanel::functionName(v));
+        host::print("panel: function {:X} ({})\n", v, processors::microcode::OperatorPanel::functionName(v));
     } else if (sub == "key") {
         if (a.size() != 4) throw MonitorError("set panel key normal|service|manual");
         const std::string k = toLower(a[3]);
@@ -1483,14 +1484,14 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "service") panel.setKey(K::Service);
         else if (k == "manual") panel.setKey(K::Manual);
         else throw MonitorError("set panel key: must be normal, service or manual");
-        fmt::print("panel: security key {}\n", k);
+        host::print("panel: security key {}\n", k);
     } else if (sub == "data") {
         std::string digits;
         for (std::size_t i = 3; i < a.size(); ++i) digits += a[i];
-        fmt::print("{}\n", panel.enterHex(digits));
+        host::print("{}\n", panel.enterHex(digits));
     } else if (sub == "clear") {
         panel.clearEntry();
-        fmt::print("panel: entry cleared\n");
+        host::print("panel: entry cleared\n");
     } else if (sub == "press") {
         if (a.size() != 3) throw MonitorError("press panel load|start|stop|enter");
         const std::string k = toLower(a[2]);
@@ -1503,7 +1504,7 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
         else if (k == "display")
             throw MonitorError("press panel: Display needs the panel program (2462239.bin); use enter");
         else throw MonitorError("press panel: the key must be load, start, stop or enter");
-        fmt::print("{}\n", panel.press(press, bus));
+        host::print("{}\n", panel.press(press, bus));
     } else {
         throw MonitorError("set panel function <1-E>|key normal|service|manual|data <hex>");
     }

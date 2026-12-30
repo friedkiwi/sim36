@@ -5,16 +5,16 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <set>
 #include <type_traits>
 
 #include <fmt/format.h>
 
+#include "Configuration/ConfigCheck.h"
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
+#include "Configuration/SettingRules.h"
 #include "Devices/DeviceCodes.h"
 #include "Firmware/FirmwareTable.h"
-#include "Host/PrinterPdf.h"
 #include "Storage/FileNotFoundError.h"
 #include "Monitor/CommandRegistry.h"
 
@@ -95,6 +95,31 @@ std::string stripComment(const std::string& v)
 
 bool StationConfig::isPrinter() const { return equalsIgnoreCase(role, "printer"); }
 
+void StationConfig::changeRole(const std::string& newRole)
+{
+    const bool wasPrinter = isPrinter();
+    role = newRole;
+    if (isPrinter()) {
+        deviceCode = devices::DeviceCodes::kPrinterRoleCode;
+        deviceCodeGiven = false;
+        access = StationAccess::Default;
+        return;
+    }
+    if (wasPrinter) {
+        deviceCode = StationConfig().deviceCode;
+        deviceCodeGiven = false;
+    }
+    printerOutput = "tn5250";
+    printerOutputPath.clear();
+}
+
+void StationConfig::changeOutput(const std::string& output, const std::string& path)
+{
+    printerOutput = output;
+    printerOutputPath = settings::outputTakesPath(output) ? path : std::string();
+    if (output != "tn5250") listenPort = 0;
+}
+
 bool operator==(const StationConfig& a, const StationConfig& b)
 {
     // deviceCodeGiven is left out: it only tells a printer's explicit code
@@ -103,7 +128,83 @@ bool operator==(const StationConfig& a, const StationConfig& b)
            a.listenPort == b.listenPort &&
            a.listenHost == b.listenHost && a.printerOutput == b.printerOutput &&
            a.printerOutputPath == b.printerOutputPath && a.printerPaper == b.printerPaper &&
-           a.signOnAtIpl == b.signOnAtIpl;
+           a.signOnAtIpl == b.signOnAtIpl && a.access == b.access;
+}
+
+const char* stationAccessName(StationAccess access)
+{
+    switch (access) {
+        case StationAccess::Gui: return "gui";
+        case StationAccess::Multiplex: return "multiplex";
+        case StationAccess::Listener: return "listener";
+        case StationAccess::Default: break;
+    }
+    return "default";
+}
+
+bool parseStationAccess(const std::string& text, StationAccess& access)
+{
+    for (StationAccess a : {StationAccess::Default, StationAccess::Gui, StationAccess::Multiplex, StationAccess::Listener})
+        if (equalsIgnoreCase(text, stationAccessName(a))) {
+            access = a;
+            return true;
+        }
+    return false;
+}
+
+namespace {
+
+// GUI terminals where the program has them, else the multiplexer.
+StationRoute guiRoute(bool guiTerminals) { return guiTerminals ? StationRoute::Gui : StationRoute::Multiplex; }
+
+}  // namespace
+
+StationRoute EmulatorConfig::defaultRoute(bool guiTerminals) const
+{
+    if (terminalGui.value_or(false)) return guiRoute(guiTerminals);
+    if (!stationMultiplex) return StationRoute::Listener;
+    // Nothing chosen: the program's own way.
+    return terminalGui ? StationRoute::Multiplex : guiRoute(guiTerminals);
+}
+
+StationRoute EmulatorConfig::routeOf(const StationConfig& station, bool guiTerminals) const
+{
+    if (twx1Bus(station.port)) return StationRoute::Cable;
+    if (!portScanned(station.port)) return StationRoute::NotPlugged;
+    if (station.isPrinter()) return StationRoute::Listener;
+    switch (station.access) {
+        case StationAccess::Gui: return guiRoute(guiTerminals);
+        case StationAccess::Multiplex: return StationRoute::Multiplex;
+        case StationAccess::Listener: return StationRoute::Listener;
+        case StationAccess::Default: break;
+    }
+    return defaultRoute(guiTerminals);
+}
+
+bool EmulatorConfig::followsMultiplexSwitch(const StationConfig& station) const
+{
+    return !station.isPrinter() && station.access == StationAccess::Default && !terminalGui.value_or(false);
+}
+
+bool EmulatorConfig::multiplexerNeeded(bool guiTerminals) const
+{
+    // The default display transport runs even with no station to offer.
+    if (defaultRoute(guiTerminals) == StationRoute::Multiplex) return true;
+    for (const StationConfig& s : stations)
+        if (routeOf(s, guiTerminals) == StationRoute::Multiplex) return true;
+    return false;
+}
+
+bool EmulatorConfig::guiFallback(bool guiTerminals) const
+{
+    if (guiTerminals) return false;
+    for (const StationConfig& s : stations) {
+        if (s.isPrinter() || !servesPort(s.port)) continue;
+        if (s.access == StationAccess::Gui ||
+            (s.access == StationAccess::Default && terminalGui.value_or(false)))
+            return true;
+    }
+    return false;
 }
 
 const std::vector<std::string>& StationConfig::roles()
@@ -152,6 +253,7 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
     consoleSignOnRequest = other.consoleSignOnRequest;
     wsInteractive = other.wsInteractive;
     stationMultiplex = other.stationMultiplex;
+    terminalGui = other.terminalGui;
     multiplexHost = other.multiplexHost;
     multiplexPort = other.multiplexPort;
     twx1 = other.twx1;
@@ -171,18 +273,29 @@ EmulatorConfig& EmulatorConfig::operator=(const EmulatorConfig& other)
 
 bool EmulatorConfig::parseCspAttachments(const std::string& text, std::string& out)
 {
-    std::string t;
-    for (char ch : text) t.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
-    if (t != "default" && t != "none" && t != "slca-e") return false;
-    out = t;
+    const CspAttachments* a = CspAttachmentTable::find(text);
+    if (a == nullptr) return false;
+    out = a->name;
     return true;
+}
+
+bool EmulatorConfig::standardCspAttachments() const
+{
+    const CspAttachments* a = CspAttachmentTable::find(cspAttachments);
+    return a == nullptr || a->standard;
+}
+
+bool EmulatorConfig::cspLineCard() const
+{
+    const CspAttachments* a = CspAttachmentTable::find(cspAttachments);
+    return a != nullptr && a->lineCard;
 }
 
 void EmulatorConfig::validateStorage(const std::string& path) const
 {
-    if (mainStorageKb == 0 || ModelTable::isStorageSize(model, mainStorageKb)) return;
-    throw ConfigError(path, 0, fmt::format("model {} does not take {}K of main storage; it takes {}", model,
-                                           mainStorageKb, ModelTable::storageSizesText(model)));
+    if (mainStorageKb == 0) return;
+    const std::string refusal = settings::storageRefusal(model, mainStorageKb);
+    if (!refusal.empty()) throw ConfigError(path, 0, refusal);
 }
 
 bool CommLineConfig::isProtocol(const std::string& value)
@@ -190,10 +303,15 @@ bool CommLineConfig::isProtocol(const std::string& value)
     return equalsIgnoreCase(value, "sdlc");
 }
 
+bool CommLineConfig::isTokenReference(const std::string& value)
+{
+    return value.rfind("env:", 0) == 0 || value.rfind("file:", 0) == 0;
+}
+
 std::string CommLineConfig::describeToken() const
 {
-    if (!snusnuTokenSource.empty()) return snusnuTokenSource;
-    if (snusnuToken && !snusnuToken->empty()) return "(entered, not shown)";
+    if (isTokenReference(snusnuTokenSource)) return snusnuTokenSource;
+    if (hasToken()) return "(entered, not shown)";
     return "(none)";
 }
 
@@ -244,6 +362,30 @@ void EmulatorConfig::applyModelHostDefaults()
     hostProcessorModel = m.hostProcessorModel;
 }
 
+void EmulatorConfig::chooseModel(const std::string& name)
+{
+    model = ModelTable::canonicalName(name);
+    modelOrigin = ModelOrigin::Explicit;
+    modelEvidence.clear();
+    // The model's host description; later host-* settings override it.
+    applyModelHostDefaults();
+}
+
+void EmulatorConfig::chooseModelAutomatically()
+{
+    model = CspTypeTable::defaultModel(cspType);
+    modelOrigin = ModelOrigin::Default;
+    modelEvidence.clear();
+}
+
+int EmulatorConfig::dropStorageTheModelLacks()
+{
+    if (mainStorageKb == 0 || ModelTable::isStorageSize(model, mainStorageKb)) return 0;
+    const int dropped = mainStorageKb;
+    mainStorageKb = 0;
+    return dropped;
+}
+
 CommLineConfig& EmulatorConfig::findOrCreateCommLine(int line)
 {
     if (CommLineConfig* l = findCommLine(line)) return *l;
@@ -271,6 +413,13 @@ const StationConfig* EmulatorConfig::console() const
     for (const StationConfig& s : stations)
         if (s.isConsole()) return &s;
     return nullptr;
+}
+
+bool EmulatorConfig::stationListens(const StationConfig& s, bool guiTerminals) const
+{
+    // 0.0 made a printer is refused at IPL; until then it is a printer.
+    const bool transport = s.isPrinter() ? s.printerOutput == "tn5250" : !s.isConsole();
+    return transport && s.listenPort != 0 && routeOf(s, guiTerminals) == StationRoute::Listener;
 }
 
 StationConfig* EmulatorConfig::findStation(int port, int address)
@@ -405,7 +554,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                     "'{}' is not a key; remove it", k));
             // Direct area word 1124 is sixteen bits wide.
             else if (k == "task_work_area_sectors")
-                c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 10, path, lineNo));
+                c.taskWorkAreaSectors = static_cast<int>(parseUnsigned(v, 0, settings::kMaxTaskWorkAreaSectors, k, 10, path, lineNo));
             // Checked against the model once the whole file is read.
             else if (k == "main_storage_kb")
                 c.mainStorageKb = static_cast<int>(parseUnsigned(v, 0, 16384, k, 10, path, lineNo));
@@ -416,7 +565,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 // HEX, because the field is packed BCD written into guest
                 // 08E6/08E7: the guest sees the digits, so 2270 must land as
                 // 22 70.
-                c.hostProcessorFeature = static_cast<int>(parseUnsigned(v, 0, 0xFFFF, k, 16, path, lineNo));
+                c.hostProcessorFeature = static_cast<int>(parseUnsigned(v, 0, settings::kMaxHostProcessorFeature, k, 16, path, lineNo));
             } else if (k == "host_machine_type")
                 throw ConfigError(path, lineNo,
                     "'host_machine_type' is obsolete; use host_model, "
@@ -456,7 +605,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 parseEndpoint(v, k, c.multiplexHost, c.multiplexPort, path, lineNo);
             // The routing key lands in a three-byte ACE field (writeAddr24).
             else if (k == "signon_router_key")
-                c.consoleSignOnRouterKey = static_cast<int>(parseUnsigned(v, 0, 0xFFFFFF, k, 16, path, lineNo));
+                c.consoleSignOnRouterKey = static_cast<int>(parseUnsigned(v, 0, settings::kMaxSignOnRouterKey, k, 16, path, lineNo));
             else if (k == "model") {
                 if (!ModelTable::isKnown(v)) {
                     std::string names;
@@ -484,7 +633,7 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
             } else if (k == "csp_attachments") {
                 if (!parseCspAttachments(v, c.cspAttachments))
                     throw ConfigError(path, lineNo, fmt::format(
-                        "csp_attachments must be default, slca-e or none, not '{}'", v));
+                        "csp_attachments must be {}, not '{}'", settings::joinChoices(CspAttachmentTable::known(), " or "), v));
             } else if (k.rfind("csp_ros_", 0) == 0) {
                 const firmware::RosImage* ros = firmware::findFirmwareItem(k.substr(8));
                 if (ros == nullptr) {
@@ -506,11 +655,9 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
                 "unknown tape key '{}'; a [tape] section takes 'path' (or 'folder') and 'readonly'", k));
         } else if (station != nullptr) {
             if (k == "role") {
-                bool known = false;
-                for (const std::string& r : StationConfig::roles()) if (equalsIgnoreCase(r, v)) known = true;
-                if (!known)
+                if (!settings::isStationRole(v))
                     throw ConfigError(path, lineNo, fmt::format(
-                        "unknown role '{}'; a slot is one of {}", v, "console, display, printer"));
+                        "unknown role '{}'; a slot is one of {}", v, settings::joinChoices(StationConfig::roles(), ", ")));
                 station->role = v;
             } else if (k == "device_code") { station->deviceCode = v; station->deviceCodeGiven = true; }
             else if (k == "signon_at_ipl") station->signOnAtIpl = boolValue();
@@ -529,99 +676,23 @@ EmulatorConfig EmulatorConfig::load(const std::string& path)
 
 void EmulatorConfig::validate(const std::string& path)
 {
-    if (volumePath.empty()) throw ConfigError(path, 0, "[machine] volume is required");
+    const std::vector<ConfigProblem> problems = checkDefinition(*this);
+    if (!problems.empty()) throw ConfigError(path, 0, problems.front().message);
+    normalize();
+}
 
-    validateStorage(path);
-
-    if (!CspTypeTable::supportsModel(cspType, model))
-        throw ConfigError(path, 0, fmt::format(
-            "CSP type {} does not support machine model {}", cspType, model));
-
+void EmulatorConfig::normalize()
+{
     std::string type;
-    if (!IplSourceTable::tryNormalizeType(iplType, type))
-        throw ConfigError(path, 0, "IPL type must be attend/attended or unattend/unattended");
-    iplType = type;
-
-    // SC21-9052 page 2-16: "The system console must be placed at work
-    // station address 0."  A machine with no console never finishes IPL.
-    if (console() == nullptr)
-        throw ConfigError(path, 0,
-            "a console is required at station 0.0");
-
-    for (const StationConfig& s : stations)
-        if (s.isPrinter() && s.isConsole())
-            throw ConfigError(path, 0,
-                "station 0.0 cannot be a printer; it is the system console");
-
-    for (StationConfig& s : stations) {
-        if (!s.isPrinter()) continue;
-        // There is one virtual printer implementation. PB is therefore its
-        // device identity, implied by the role rather than an independent
-        // model-selection knob. Keep accepting explicit PB in old files,
-        // but do not claim to emulate another physical printer personality.
-        if (s.deviceCodeGiven && monitor::toLower(s.deviceCode) != "pb")
-            throw ConfigError(path, 0, fmt::format(
-                "station {}: a printer's device_code must be PB, not {}",
-                s.id(), s.deviceCode));
-        s.deviceCode = "PB";
+    if (IplSourceTable::tryNormalizeType(iplType, type)) iplType = type;
+    if (ModelTable::isKnown(model)) model = ModelTable::canonicalName(model);
+    parseCspAttachments(cspAttachments, cspAttachments);
+    for (StationConfig& s : stations)
+        if (s.isPrinter()) s.deviceCode = devices::DeviceCodes::kPrinterRoleCode;
+    for (CommLineConfig& l : commLines) {
+        settings::snaNameRefusal("snusnu-cp", l.snusnuLocalCp, l.snusnuLocalCp);
+        settings::snaNameRefusal("snusnu-partner", l.snusnuPartner, l.snusnuPartner);
     }
-
-    // Every station's device code has to be one SSP knows, because SSP
-    // resolves it in a table of its own and a code that is not in it leaves
-    // the station unmatched.
-    for (const StationConfig& s : stations) {
-        const bool validOutput = s.printerOutput == "tn5250" || s.printerOutput == "console" ||
-                                 s.printerOutput == "file" || s.printerOutput == "txtout" ||
-                                 s.printerOutput == "pdfout";
-        if (!validOutput)
-            throw ConfigError(path, 0, "station " + s.id() +
-                " printer output must be tn5250, console, file, txtout, or pdfout");
-        if (!s.isPrinter() && (s.printerOutput != "tn5250" || !s.printerOutputPath.empty()))
-            throw ConfigError(path, 0, "station " + s.id() + " is not a printer but has printer output configured");
-        const bool pathOutput = s.printerOutput == "file" || s.printerOutput == "txtout" ||
-                                s.printerOutput == "pdfout";
-        if (s.isPrinter() && pathOutput && s.printerOutputPath.empty())
-            throw ConfigError(path, 0, "station " + s.id() + " " + s.printerOutput + " output needs a path");
-        if (s.isPrinter() && s.printerOutput == "pdfout") {
-            // Every PDF needs the bundled font; a missing one would fail
-            // the first job, long after the configuration looked fine.
-            std::string searched;
-            if (host::findPrinterFont(searched).empty())
-                throw ConfigError(path, 0, "station " + s.id() +
-                    " pdfout output needs fonts/IBMPlexMono-Regular.ttf; not found in " + searched);
-        }
-        if (s.isPrinter() && !pathOutput && !s.printerOutputPath.empty())
-            throw ConfigError(path, 0, "station " + s.id() + " has an output path but does not use a file output");
-        if (s.isPrinter() && s.printerOutput != "tn5250" && s.listenPort != 0)
-            throw ConfigError(path, 0, "station " + s.id() +
-                " cannot have both a local printer output and a TN5250 listener");
-        const bool validPaper = s.printerPaper == "green" || s.printerPaper == "blue" ||
-                                s.printerPaper == "gray" || s.printerPaper == "orange" ||
-                                s.printerPaper == "white";
-        if (!validPaper)
-            throw ConfigError(path, 0, "station " + s.id() +
-                " printer paper must be green, blue, gray, orange, or white");
-        devices::DeviceCodes::Entry e;
-        if (!devices::DeviceCodes::tryLookup(s.deviceCode, e))
-            throw ConfigError(path, 0, fmt::format(
-                "station {}: SSP does not know device_code {}; display codes: {}; printer codes: {}",
-                s.id(), s.deviceCode, devices::DeviceCodes::knownCodes(false),
-                devices::DeviceCodes::knownCodes(true)));
-        if (e.isPrinter() != s.isPrinter())
-            throw ConfigError(path, 0, fmt::format(
-                "station {} is a {} but device_code {} is a {} code",
-                s.id(), s.isPrinter() ? "printer" : "display", s.deviceCode,
-                e.isPrinter() ? "printer" : "display"));
-    }
-
-    std::set<std::string> seen;
-    for (const StationConfig& s : stations)
-        if (!seen.insert(s.id()).second) throw ConfigError(path, 0, "duplicate station " + s.id());
-
-    std::set<int> ports;
-    for (const StationConfig& s : stations)
-        if (s.listenPort != 0 && !ports.insert(s.listenPort).second)
-            throw ConfigError(path, 0, "two stations share TCP port " + std::to_string(s.listenPort));
 }
 
 }  // namespace sim36::configuration

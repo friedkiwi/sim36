@@ -19,6 +19,13 @@ TwinaxDisplayHost::~TwinaxDisplayHost() { station_.setObserver(nullptr); }
 
 void TwinaxDisplayHost::polled(Station&)
 {
+    if (wasSilent_) {
+        // What was typed at a terminal that was off or testing itself went
+        // nowhere.  The client gets the screen the terminal starts with.
+        wasSilent_ = false;
+        backend_.clearForPowerOff();
+        painted_ = false;
+    }
     takeInput();
     refresh();
 }
@@ -30,6 +37,16 @@ void TwinaxDisplayHost::followClient()
     if (backend_.isConsoleAttachment()) return;
     // The latch a client's records raise serves the native controller.
     if (backend_.attentionPending()) backend_.takeAttentionPending();
+    // `reset station`: the display goes off and on, its client stays and is
+    // blank and locked until the display answers again.
+    if (backend_.powerCyclePending() && backend_.takePowerOffPending()) {
+        station_.setPower(false);
+        station_.setPower(true);
+        wasSilent_ = true;
+        backend_.clearForPowerOff();
+        return;
+    }
+    if (station_.silent()) wasSilent_ = true;
     // What a client that has gone left behind is nobody's.  Its latch can
     // come after the next client is there: that one's input stays, for its
     // arrival cleared the old one's.

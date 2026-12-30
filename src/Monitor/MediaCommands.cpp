@@ -19,6 +19,7 @@
 #include "Devices/VirtualDiskette.h"
 #include "Devices/VirtualTape.h"
 #include "Host/HostFile.h"
+#include "Host/OperatorIo.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MediaInspection.h"
 #include "Monitor/SimulatorSession.h"
@@ -58,7 +59,7 @@ struct Score {
 
 void report(const std::string& what, bool ok, Score& s)
 {
-    fmt::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
+    host::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
     if (ok) ++s.pass; else ++s.fail;
 }
 
@@ -117,18 +118,18 @@ void MonitorCli::attachMedium(const std::vector<std::string>& a)
     const std::string note = back->mountNote();
     const bool mountedReadOnly = back->readOnly();
     m_.media().tape.load(std::move(back));
-    fmt::print("mounted {}{}, volume {}\n", path, mountedReadOnly ? " (read-only)" : "",
+    host::print("mounted {}{}, volume {}\n", path, mountedReadOnly ? " (read-only)" : "",
                volumeId.empty() ? std::string("(unlabeled)") : volumeId);
-    if (!note.empty()) fmt::print("note: {}\n", note);
+    if (!note.empty()) host::print("note: {}\n", note);
 }
 
 void MonitorCli::exportMedia(const std::vector<std::string>& a)
 {
     auto& drive = m_.media().diskette;
     if (drive.hasMedium())
-        fmt::print("{}", media::exportCommand(*drive.medium(), a));
+        host::print("{}", media::exportCommand(*drive.medium(), a));
     else
-        fmt::print("the diskette drive is empty\n");
+        host::print("the diskette drive is empty\n");
 }
 
 void MonitorCli::detachMedium(const std::vector<std::string>& a)
@@ -136,16 +137,16 @@ void MonitorCli::detachMedium(const std::vector<std::string>& a)
     const std::string device = a.size() > 1 ? toLower(a[1]) : std::string();
     if (device == "diskette0") {
         media::warnUnsaved(m_.media().diskette.medium());
-        fmt::print("{}\n", m_.media().diskette.eject() ? "diskette ejected" : "the drive is already empty");
+        host::print("{}\n", m_.media().diskette.eject() ? "diskette ejected" : "the drive is already empty");
     } else if (device == "tape0") {
         bool ok;
         try {
             ok = m_.media().tape.unload();
         } catch (const std::exception& e) {
-            fmt::print("{}\n", e.what());
+            host::print("{}\n", e.what());
             return;
         }
-        fmt::print("{}\n", ok ? "tape unloaded (writes flushed)" : "the drive is already empty");
+        host::print("{}\n", ok ? "tape unloaded (writes flushed)" : "the drive is already empty");
     } else {
         throw MonitorError("detach diskette0|tape0");
     }
@@ -155,38 +156,38 @@ void MonitorCli::showDiskette(const std::vector<std::string>& a)
 {
     auto& drive = m_.media().diskette;
     if (a.size() > 2) {
-        if (!drive.hasMedium()) fmt::print("the diskette drive is empty\n");
-        else fmt::print("{}", media::disketteShowCommand(*drive.medium(), a));
+        if (!drive.hasMedium()) host::print("the diskette drive is empty\n");
+        else host::print("{}", media::disketteShowCommand(*drive.medium(), a));
         return;
     }
 
     if (!drive.hasMedium()) {
-        fmt::print("diskette drive: empty\n");
+        host::print("diskette drive: empty\n");
         return;
     }
     const auto& g = drive.medium()->geometry();
-    fmt::print("diskette drive: {}\n", drive.medium()->path());
-    fmt::print("  image type  {}\n", drive.medium()->isCapture() ? "ImageDisk" : "raw");
-    fmt::print("  access      {}\n", drive.medium()->readOnly() ? "read-only" : "read-write");
+    host::print("diskette drive: {}\n", drive.medium()->path());
+    host::print("  image type  {}\n", drive.medium()->isCapture() ? "ImageDisk" : "raw");
+    host::print("  access      {}\n", drive.medium()->readOnly() ? "read-only" : "read-write");
     if (!drive.medium()->formatted())
-        fmt::print("  volume      unformatted\n");
+        host::print("  volume      unformatted\n");
     else
-        fmt::print("  volume      {}   owner {}\n", g.volumeId(), g.ownerId());
-    fmt::print("  media       {}-inch (label track {} x {} B)\n", g.isEightInch() ? "8" : "5.25",
+        host::print("  volume      {}   owner {}\n", g.volumeId(), g.ownerId());
+    host::print("  media       {}-inch (label track {} x {} B)\n", g.isEightInch() ? "8" : "5.25",
                storage::DisketteGeometry::kLabelSectorsPerTrack, g.labelSectorBytes());
-    fmt::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
-    fmt::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
+    host::print("  data area   {} x {} B per track\n", g.dataSectorsPerTrack(), g.dataSectorBytes());
+    host::print("  geometry    {} cylinders x {} heads = {} bytes\n", g.cylinders(), g.heads(), g.totalBytes());
     if (const std::string unsaved = media::unsavedOn(*drive.medium()); !unsaved.empty())
-        fmt::print("  unsaved     {}; use 'export diskette0' to keep them\n", unsaved);
+        host::print("  unsaved     {}; use 'export diskette0' to keep them\n", unsaved);
     const auto& device = m_.devices().diskette;
     if (device.protectedWrites() > 0)
-        fmt::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
+        host::print("  write-protected: {} write requests answered 45, nothing written\n", device.protectedWrites());
 }
 
 void MonitorCli::disketteRead(const std::vector<std::string>& a)
 {
     if (a.size() < 4) {
-        fmt::print("read diskette0 <cyl> <head> <record> [count]\n");
+        host::print("read diskette0 <cyl> <head> <record> [count]\n");
         return;
     }
     if (refuseWithoutNativeSvc("read diskette0")) return;
@@ -219,18 +220,18 @@ void MonitorCli::disketteRead(const std::vector<std::string>& a)
     st.writeByte(iob + DisketteIoBlock::kOffRecordCount, static_cast<uint8_t>(count - 1));
 
     if (issueDeviceSvc(0x41, iob) < 0) return;
-    fmt::print("completion  {:02X}\n", st.readByte(iob + Ecm::kOffCompletion));
+    host::print("completion  {:02X}\n", st.readByte(iob + Ecm::kOffCompletion));
 
     if (drive.hasLastRead()) {
-        fmt::print("-- first 128 bytes read from C/H/R {}/{}/{} --\n", c, h, r);
-        fmt::print("{}", hexDump(drive.lastRead().data(), std::min<int>(128, static_cast<int>(drive.lastRead().size())), 0));
+        host::print("-- first 128 bytes read from C/H/R {}/{}/{} --\n", c, h, r);
+        host::print("{}", hexDump(drive.lastRead().data(), std::min<int>(128, static_cast<int>(drive.lastRead().size())), 0));
     }
 }
 
 void MonitorCli::disketteWrite(const std::vector<std::string>& a)
 {
     if (a.size() < 5) {
-        fmt::print("write diskette0 <cyl> <head> <record> <hex>\n");
+        host::print("write diskette0 <cyl> <head> <record> <hex>\n");
         return;
     }
     if (refuseWithoutNativeSvc("write diskette0")) return;
@@ -239,13 +240,13 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
     int r = parseInt(a[3]);
     std::vector<uint8_t> pattern;
     if (!parseHexBytes(a, 4, pattern) || pattern.empty()) {
-        fmt::print("write diskette0: no pattern\n");
+        host::print("write diskette0: no pattern\n");
         return;
     }
 
     auto& drive = m_.media().diskette;
     if (!drive.hasMedium()) {
-        fmt::print("the drive is empty\n");
+        host::print("the drive is empty\n");
         return;
     }
     int bytes = drive.medium()->geometry().trackSectorBytes(c, h);
@@ -267,7 +268,7 @@ void MonitorCli::disketteWrite(const std::vector<std::string>& a)
     st.writeByte(iob + DisketteIoBlock::kOffRecordCount, 0);
 
     if (issueDeviceSvc(0x41, iob) < 0) return;
-    fmt::print("completion  {:02X}\n", st.readByte(iob + Ecm::kOffCompletion));
+    host::print("completion  {:02X}\n", st.readByte(iob + Ecm::kOffCompletion));
 }
 
 void MonitorCli::showTape(const std::vector<std::string>& a)
@@ -279,8 +280,8 @@ void MonitorCli::showTape(const std::vector<std::string>& a)
         tapeFiles();
     } else if (what == "position" && a.size() == 3) {
         const storage::ITapeBackend* medium = m_.media().tape.medium();
-        if (!medium) fmt::print("tape position: the drive is empty\n");
-        else fmt::print("tape position: {}\n", medium->readPosition().toString());
+        if (!medium) host::print("tape position: the drive is empty\n");
+        else host::print("tape position: {}\n", medium->readPosition().toString());
     } else {
         throw MonitorError("show tape0 [position|files]");
     }
@@ -294,7 +295,7 @@ void MonitorCli::setTapeWrap(const std::vector<std::string>& a)
     if (on != "on" && on != "off") throw MonitorError("set tape0 wrap on|off");
     auto& drive = m_.media().tape;
     drive.setWrapPlugged(on == "on");
-    fmt::print("tape wrap connector: {}\n", drive.wrapPlugged() ? "on" : "off");
+    host::print("tape wrap connector: {}\n", drive.wrapPlugged() ? "on" : "off");
 }
 
 // `rewind tape0`, `space tape0 block|file <count>`, `mark tape0 [count]`.
@@ -312,25 +313,25 @@ void MonitorCli::operateTape(const std::vector<std::string>& a)
                                              : "mark tape0 [count]");
     storage::ITapeBackend* medium = m_.media().tape.medium();
     if (!medium || !medium->loaded()) {
-        fmt::print("tape {}: the drive is not ready\n", verb);
+        host::print("tape {}: the drive is not ready\n", verb);
         return;
     }
     if (verb == "rewind") {
         medium->rewind();
-        fmt::print("tape rewind: Ok; {}\n", medium->readPosition().toString());
+        host::print("tape rewind: Ok; {}\n", medium->readPosition().toString());
         return;
     }
     if (verb == "space") {
         const int count = parseInt(a[3]);
         int spaced = 0;
         const TapeResult result = unit == "file" ? medium->spaceFiles(count, spaced) : medium->spaceRecords(count, spaced);
-        fmt::print("tape space {} {}: {}, moved {}; {}\n", unit, count, storage::tapeResultName(result), spaced,
+        host::print("tape space {} {}: {}, moved {}; {}\n", unit, count, storage::tapeResultName(result), spaced,
                    medium->readPosition().toString());
         return;
     }
     const int count = a.size() == 3 ? parseInt(a[2]) : 1;
     if (count < 1) {
-        fmt::print("tape mark: the count must be positive\n");
+        host::print("tape mark: the count must be positive\n");
         return;
     }
     int written = 0;
@@ -339,7 +340,7 @@ void MonitorCli::operateTape(const std::vector<std::string>& a)
         result = medium->writeTapeMark();
         if (result != TapeResult::Ok) break;
     }
-    fmt::print("tape mark {}: {}, wrote {}; {}\n", count, storage::tapeResultName(result), written,
+    host::print("tape mark {}: {}, wrote {}; {}\n", count, storage::tapeResultName(result), written,
                medium->readPosition().toString());
 }
 
@@ -347,39 +348,39 @@ void MonitorCli::tapeStatus()
 {
     auto& drive = m_.devices().tape;
     if (drive.medium() == nullptr) {
-        fmt::print("tape drive: empty\n");
+        host::print("tape drive: empty\n");
     } else if (!drive.hasCartridge()) {
         // A cartridge is present but spun down: distinct from an empty drive.
-        fmt::print("tape drive: {} loaded but not ready\n", drive.medium()->path());
+        host::print("tape drive: {} loaded but not ready\n", drive.medium()->path());
     } else {
         const auto* med = drive.medium();
-        fmt::print("tape drive: {}{}\n", med->path(), med->readOnly() ? " (read-only)" : "");
-        fmt::print("  volume      {}\n", med->volumeId().empty() ? std::string("(unlabeled)") : med->volumeId());
-        fmt::print("  state       loaded\n");
+        host::print("tape drive: {}{}\n", med->path(), med->readOnly() ? " (read-only)" : "");
+        host::print("  volume      {}\n", med->volumeId().empty() ? std::string("(unlabeled)") : med->volumeId());
+        host::print("  state       loaded\n");
     }
-    fmt::print("  reads {}   writes {}   control {}   unmapped {}\n", drive.readsIssued(), drive.writesIssued(),
+    host::print("  reads {}   writes {}   control {}   unmapped {}\n", drive.readsIssued(), drive.writesIssued(),
                drive.controlOps(), drive.unmappedCommands());
-    if (m_.media().tape.wrapPlugged()) fmt::print("  wrap connector plugged in at the adapter\n");
+    if (m_.media().tape.wrapPlugged()) host::print("  wrap connector plugged in at the adapter\n");
 }
 
 void MonitorCli::tapeVtoc()
 {
     auto& drive = m_.media().tape;
     if (drive.medium() == nullptr) {
-        fmt::print("the tape drive is empty\n");
+        host::print("the tape drive is empty\n");
         return;
     }
-    fmt::print("{}", media::tapeVtoc(*drive.medium()));
+    host::print("{}", media::tapeVtoc(*drive.medium()));
 }
 
 void MonitorCli::tapeFiles()
 {
     auto& drive = m_.media().tape;
     if (drive.medium() == nullptr) {
-        fmt::print("the tape drive is empty\n");
+        host::print("the tape drive is empty\n");
         return;
     }
-    fmt::print("{}", media::tapeFiles(*drive.medium()));
+    host::print("{}", media::tapeFiles(*drive.medium()));
 }
 
 // The tape backend round-trip: init, open, read the label, write and read a
@@ -470,17 +471,17 @@ void MonitorCli::tapeTest(const std::vector<std::string>& a)
                     report("written data survived the round-trip to disk", persisted, sc);
                 }
             } else {
-                fmt::print("  reason: {}\n", reason);
+                host::print("  reason: {}\n", reason);
             }
         } else {
-            fmt::print("  reason: {}\n", reason);
+            host::print("  reason: {}\n", reason);
         }
     } catch (const std::exception& e) {
-        fmt::print("  EXCEPTION: {}\n", e.what());
+        host::print("  EXCEPTION: {}\n", e.what());
         sc.fail++;
     }
-    fmt::print("\n");
-    fmt::print("  tape backend: {} passed, {} failed\n", sc.pass, sc.fail);
+    host::print("\n");
+    host::print("  tape backend: {} passed, {} failed\n", sc.pass, sc.fail);
     if (temp) removeTree(dir);
 }
 
@@ -522,7 +523,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
             bool init = storage::initializeTape(path, "TAP01", "S36REFEMU", reason);
             report("init a labeled tape", init, sc);
             if (!init) {
-                fmt::print("  reason: {}\n", reason);
+                host::print("  reason: {}\n", reason);
                 proceed = false;
             }
         }
@@ -530,7 +531,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
             auto opened = storage::openTapeBackend(path, false, reason);
             report("open the tape media", opened != nullptr, sc);
             if (!opened) {
-                fmt::print("  reason: {}\n", reason);
+                host::print("  reason: {}\n", reason);
             } else {
                 storage::ITapeBackend* back = opened.get();
                 auto& drive = m_.devices().tape;
@@ -584,7 +585,7 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
                 back->rewind();
                 int c = issue(TapeIob::kCommandReadData, 0, 0x100);
                 if (c < 0) {
-                    fmt::print("  the CSP has no request block; use 'ipl' first\n");
+                    host::print("  the CSP has no request block; use 'ipl' first\n");
                 } else {
                     c = issue(TapeIob::kCommandActivate, 0, 0x370);
                     report("native command 01 activates the loaded tape", (c & 0x0F) == TapeIob::kCompletionOk, sc);
@@ -833,11 +834,11 @@ void MonitorCli::tapeSvc(const std::vector<std::string>& a)
             }
         }
     } catch (const std::exception& e) {
-        fmt::print("  EXCEPTION: {}\n", e.what());
+        host::print("  EXCEPTION: {}\n", e.what());
         sc.fail++;
     }
-    fmt::print("\n");
-    fmt::print("  tape SVC: {} passed, {} failed\n", sc.pass, sc.fail);
+    host::print("\n");
+    host::print("  tape SVC: {} passed, {} failed\n", sc.pass, sc.fail);
     if (temp) removeTree(tempRoot);
 }
 
@@ -845,13 +846,13 @@ void MonitorCli::saveMain(const std::vector<std::string>& a)
 {
     if (auto cp = controlStorageForm(a)) { saveControlStorage(*cp, a); return; }
     if (a.size() != 3) {
-        fmt::print("usage: save main|cs <file>\n");
+        host::print("usage: save main|cs <file>\n");
         return;
     }
     std::ofstream out(a[2], std::ios::binary | std::ios::trunc);
     if (!out) throw MonitorError(fmt::format("save: cannot create \"{}\"", a[2]));
     out.write(reinterpret_cast<const char*>(m_.state.raw()), m_.state.backingBytes());
-    fmt::print("save: wrote {} bytes of guest main storage to {}\n", m_.state.backingBytes(), a[2]);
+    host::print("save: wrote {} bytes of guest main storage to {}\n", m_.state.backingBytes(), a[2]);
 }
 
 }  // namespace sim36::monitor

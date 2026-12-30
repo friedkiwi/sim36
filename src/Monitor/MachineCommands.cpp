@@ -9,6 +9,7 @@
 
 #include "Devices/IoBlock.h"
 #include "Devices/UnitBlock.h"
+#include "Host/OperatorIo.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/NumberArgument.h"
 #include "Monitor/SimulatorSession.h"
@@ -42,7 +43,7 @@ struct Score {
 
 void report(const std::string& what, bool ok, Score& s)
 {
-    fmt::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
+    host::print("  {:<42} {}\n", what, ok ? "PASS" : "FAIL");
     if (ok) ++s.pass; else ++s.fail;
 }
 
@@ -55,7 +56,7 @@ void report(const std::string& what, bool ok, Score& s)
 void MonitorCli::diskRead(const std::vector<std::string>& a)
 {
     constexpr int kDiskReadBuffer = 0x20000;
-    if (a.size() < 2) { fmt::print("read disk0 <sector> [count]\n"); return; }
+    if (a.size() < 2) { host::print("read disk0 <sector> [count]\n"); return; }
     if (refuseWithoutNativeSvc("read disk0")) return;
     // The IOB holds 24-bit fields: a 1-based sector and a count less one.
     int sector = intArgument(a[1], "sector", 0, 0xFFFFFE);
@@ -75,12 +76,12 @@ void MonitorCli::diskRead(const std::vector<std::string>& a)
     // A rejected call is still reported: only "no request block" returns
     // early, exactly as the reference does.
     if (issueDeviceSvc(0x40, iob) < 0) return;
-    fmt::print("{}", devices::IoBlock::dump(st, iob));
+    host::print("{}", devices::IoBlock::dump(st, iob));
 
     auto& disk = m_.devices().disk;
     if (disk.hasLastRead()) {
-        fmt::print("-- first 64 bytes read from sector {} --\n", disk.lastReadSector());
-        fmt::print("{}", hexDump(disk.lastRead().data(), std::min<int>(64, static_cast<int>(disk.lastRead().size())), 0));
+        host::print("-- first 64 bytes read from sector {} --\n", disk.lastReadSector());
+        host::print("{}", hexDump(disk.lastRead().data(), std::min<int>(64, static_cast<int>(disk.lastRead().size())), 0));
     }
 }
 
@@ -94,7 +95,7 @@ int MonitorCli::issueDeviceSvc(uint8_t r, int iob)
     auto& csp = m_.nativeControlStorage();
     int rb = csp.currentRequestBlock();
     if (rb == 0) {
-        fmt::print("no current request block - `boot` the machine first\n");
+        host::print("no current request block - `boot` the machine first\n");
         return -1;
     }
 
@@ -112,7 +113,7 @@ int MonitorCli::issueDeviceSvc(uint8_t r, int iob)
     req.q = 0;
     req.dispatch = m_.controlStorage().classify(r);
     bool ok = csp.monitorSupervisorCall(req);
-    fmt::print("SVC {:02X} ({}) iob {:06X} -> {}\n", r, dispatchClassName(req.dispatch), iob, ok ? "completed" : "rejected");
+    host::print("SVC {:02X} ({}) iob {:06X} -> {}\n", r, dispatchClassName(req.dispatch), iob, ok ? "completed" : "rejected");
 
     st.msp.pactXr1 = livePrefix;
     st.msp.xr1 = liveXr1;
@@ -127,19 +128,19 @@ void MonitorCli::showAce(const std::vector<std::string>& a)
     if (a.size() > 2 && equalsIgnoreCase(a[1], "queue")) {
         int h = hexArgument(a[2], "queue header", 0xFF);
         std::vector<int> els = csp.aces().elements(static_cast<uint8_t>(h));
-        fmt::print("queue header {:02X} at guest {:04X}: {} elements\n", h, ActionControlElementQueue::headerAddress(h),
+        host::print("queue header {:02X} at guest {:04X}: {} elements\n", h, ActionControlElementQueue::headerAddress(h),
                    els.size());
-        for (int e : els) fmt::print("  {:04X}\n", e);
+        for (int e : els) host::print("  {:04X}\n", e);
         return;
     }
-    if (a.size() < 2) { fmt::print("show ace <hexaddr> | show ace queue <hex header>\n"); return; }
-    csp.aces().dump(stdout, hexArgument(a[1], "ACE address"));
+    if (a.size() < 2) { host::print("show ace <hexaddr> | show ace queue <hex header>\n"); return; }
+    csp.aces().dump(hexArgument(a[1], "ACE address"));
 }
 
 void MonitorCli::showIob(const std::vector<std::string>& a)
 {
-    if (a.size() < 2) { fmt::print("show iob <hexaddr>\n"); return; }
-    fmt::print("{}", devices::IoBlock::dump(m_.state, hexArgument(a[1], "IOB address")));
+    if (a.size() < 2) { host::print("show iob <hexaddr>\n"); return; }
+    host::print("{}", devices::IoBlock::dump(m_.state, hexArgument(a[1], "IOB address")));
 }
 
 // Read-only terminal-unit-block diagnostic.  The address is a guest address
@@ -147,24 +148,24 @@ void MonitorCli::showIob(const std::vector<std::string>& a)
 // by SSP.  No field is repaired or synthesised.
 void MonitorCli::showUnitBlock(const std::vector<std::string>& a)
 {
-    if (a.size() != 2) { fmt::print("usage: show tu <hexaddr>\n"); return; }
+    if (a.size() != 2) { host::print("usage: show tu <hexaddr>\n"); return; }
     std::string h = a[1];
     bool hex = !h.empty();
     for (char c : h)
         if (!std::isxdigit(static_cast<unsigned char>(c))) hex = false;
-    if (!hex || h.size() > 8) { fmt::print("tu: address must be hexadecimal\n"); return; }
+    if (!hex || h.size() > 8) { host::print("tu: address must be hexadecimal\n"); return; }
     int block = static_cast<int>(std::strtoul(h.c_str(), nullptr, 16));
     if (!(block > 0 && block <= m_.state.backingBytes() - 0xA0)) {
-        fmt::print("tu: {:06X}+00..9F is outside readable guest storage\n", block);
+        host::print("tu: {:06X}+00..9F is outside readable guest storage\n", block);
         return;
     }
-    devices::UnitBlock::dump(stdout, m_.state, block);
+    devices::UnitBlock::dump(m_.state, block);
 }
 
 void MonitorCli::sched()
 {
-    fmt::print("now = {}, {} pending\n", m_.scheduler.now(), m_.scheduler.pending());
-    for (const auto& e : m_.scheduler.peek()) fmt::print("  {:>10}  {}\n", e.at, e.label);
+    host::print("now = {}, {} pending\n", m_.scheduler.now(), m_.scheduler.pending());
+    for (const auto& e : m_.scheduler.peek()) host::print("  {:>10}  {}\n", e.at, e.label);
 }
 
 // The control-storage IPL vectors: what a conforming control processor must
@@ -231,10 +232,10 @@ void MonitorCli::conformance()
     int executed = 0;
     while (executed < 100000 && m_.msp().step()) executed++;
     report("MSP executes phase 1 without external help", executed > 0, sc);
-    fmt::print("     {} instructions, then: {}\n", executed,
+    host::print("     {} instructions, then: {}\n", executed,
                m_.msp().stopReason().empty() ? std::string("still running") : m_.msp().stopReason());
 
-    fmt::print("{} passed, {} failed\n", sc.pass, sc.fail);
+    host::print("{} passed, {} failed\n", sc.pass, sc.fail);
 }
 
 }  // namespace sim36::monitor

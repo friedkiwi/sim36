@@ -81,6 +81,7 @@ class Tracer {
 public:
     std::atomic<uint32_t> flags{TraceNone};
 
+    // Trace to a file, or with nullptr to the operator output.
     void to(std::FILE* out) { out_ = out; }
     bool on(uint32_t f) const { return (flags.load(std::memory_order_relaxed) & f) != 0; }
     long long lines() const { return lines_; }
@@ -143,7 +144,7 @@ private:
     void print(fmt::format_string<Args...> format, Args&&... args);
 
     static constexpr int kDeferredCapacity = 200000;
-    std::FILE* out_ = stdout;
+    std::FILE* out_ = nullptr;   // null: the operator output
     long long lines_ = 0;
     long long lost_ = 0;
     // Serialised because host listeners trace from their own threads while
