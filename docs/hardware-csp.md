@@ -1261,7 +1261,6 @@ lines; the instruction that stops the CSP is the last line.
 **By hand**, from a command file:
 
 ```
-set machine model 5362
 set machine csp-type microcode
 set firmware 5362 /path/to/8264791.bin
 trace csp
@@ -2999,11 +2998,15 @@ IPL option 1000. For SIM/36 that is:
 
 | Setting | What it does |
 |---|---|
-| `set machine model 5362`, `set machine csp-type microcode` | the 5362 with its own microcode |
+| `set machine csp-type microcode` | the 5362 with its own microcode (see below) |
 | `set machine ipl-source diskette` | IPL from the diskette |
 | `set machine ipl-option 1000` | the panel's IPL option: the customer setup checkout |
 | `create disk0 selftest-5362-disk.img 30M --yes` | a fresh blank 30 MB fixed disk every run |
 | `attach diskette0 S36_130_DKST01_1.IMD` | the diskette, **read-write**: the setup writes its diagnostic cylinder. An ImageDisk capture changes only in memory; the file is never written. Attached `ro`, the diskette's own test fails on the write-protect status. |
+
+`set machine csp-type microcode` also changes the defaults that belong to the
+Advanced/36: the model becomes `5362`, with its 2048K of main storage. A model
+you set yourself stays. `set machine csp-type advanced36` changes them back.
 
 The setup takes a long time before the console shows anything: about
 450 million CSP instructions of device tests and loading, and the menu is

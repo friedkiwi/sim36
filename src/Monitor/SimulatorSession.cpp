@@ -616,7 +616,7 @@ void SimulatorSession::setMachine(const Args& a)
     if (key == "model") {
         if (eq(a[3], "auto")) {
             // Back to detection: the next IPL chooses from the media.
-            definition_.model = "advanced36";
+            definition_.model = configuration::CspTypeTable::defaultModel(definition_.cspType);
             definition_.modelOrigin = configuration::ModelOrigin::Default;
             definition_.modelEvidence.clear();
             return;
@@ -636,7 +636,8 @@ void SimulatorSession::setMachine(const Args& a)
         setStorage(a[3]);
     } else if (key == "csp-type") {
         if (!configuration::CspTypeTable::isKnown(a[3])) throw MonitorError("unknown CSP type '" + a[3] + "'");
-        definition_.cspType = a[3];
+        definition_.selectCspType(a[3]);
+        dropStorageTheModelLacks();
     } else if (key == "csp-attachments") {
         if (!configuration::EmulatorConfig::parseCspAttachments(a[3], definition_.cspAttachments))
             throw MonitorError("csp-attachments must be default, slca-e or none, not '" + a[3] + "'");
