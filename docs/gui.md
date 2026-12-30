@@ -41,7 +41,7 @@ Both programs open and save the same command files (`save config`).
 A display station is reached in one of three ways, chosen per station:
 
 ```
-set terminal gui on|off
+set terminal gui on|off|default
 set station <port.address> access gui|multiplex|listener|default
 ```
 
@@ -54,7 +54,8 @@ set station <port.address> access gui|multiplex|listener|default
 
 - A station has one owner. The multiplexer offers only its own stations.
 - With nothing chosen, the GUI uses tabs and the CLI the multiplexer. The
-  file is not changed by opening it.
+  file is not changed by opening it. `set terminal gui default` goes back to
+  nothing chosen.
 - `set terminal multiplex off` still means direct listeners.
 - A bus on TWX1 keeps its cable.
 
@@ -68,6 +69,11 @@ takes the whole bus, and with it the console commands, `autoinstall`'s
 console and the declared printers. `TwinaxScreen` supplies the screen, field
 and keyboard rules. It was written as the controller's side of a display;
 using it as a client is worked out in the second pull request.
+
+`SimulatorSession::localTerminals` has the sessions of the `gui` stations. A
+tab attaches two callbacks to one and hands it the operator's records. The
+console's tab gets the current screen when it attaches; another station's
+gets what was written while it had no tab.
 
 ## Window
 

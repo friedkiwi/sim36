@@ -622,7 +622,13 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
         // latched below - is a fresh power-on and gets its own action-0 bind
         // and sign-on rather than inheriting a session whose display no
         // longer exists.
-        if (s.takePowerOffPending()) any = powerOffStation(csp, s) || any;
+        if (s.takePowerOffPending()) {
+            const bool cycled = s.powerCyclePending();
+            any = powerOffStation(csp, s) || any;
+            // A reset display is present again at once.  The guest first ends
+            // the old session; the next pass presents the display.
+            if (cycled) continue;
+        }
         // Attention and System Request are out-of-band RFC 1205 controls,
         // not AID/field responses and not device-present edges.  The guest's
         // #CPTC classifier consumes F2 as request 8202 (#CPT2 Attention-key
@@ -671,6 +677,11 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
             const int unit = (s.port() << 4) | s.address();
             const int configuredTub = csp.resolveConfiguredTubByUnit(unit);
             const bool autoSignOn = m_.config.listenerAutoSignOn;
+
+            // SSP is ending the session of a display that was switched off:
+            // its unit block is out of the configuration until that is done.
+            // The display that came on meanwhile waits for it.
+            if (configuredTub == 0 && s.tubAddress != 0 && !s.isConsole() && !m_.config.wsInteractive) continue;
 
             // Signon-at-IPL=Y is consumed while the physical HRI is acquired,
             // before SSP configuration.  A socket becoming ready later is a
@@ -911,13 +922,14 @@ bool MonitorCli::powerOffStation(As36ControlStorageProcessor& csp, devices::Virt
         failed++;
         posted = true;
     }
+    const bool cycled = s.powerCyclePending();
     s.powerOff();
     csp.deactivateWorkStationUnit(unit);
     const bool released = csp.endM36WorkStationTransfer(tub, call);
     wsPresented_.erase(s.id());
     unconfiguredNoticed_.erase(s.id());
-    host::print("station {}: client gone, display powered off; {} retained operations failed with 22/80{}\n", s.id(), failed,
-               released ? fmt::format("; TU {:06X} transfer released", tub) : "");
+    host::print("station {}: {}, display powered off; {} retained operations failed with 22/80{}\n", s.id(),
+               cycled ? "reset" : "client gone", failed, released ? fmt::format("; TU {:06X} transfer released", tub) : "");
     return posted;
 }
 

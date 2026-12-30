@@ -459,7 +459,25 @@ set terminal multiplex listen 127.0.0.1:2400   # move the multiplexer
 set station 0.3 listen 127.0.0.1:2403          # a per-station listener
 remove station 0.6                             # drop a station
 set station default                            # back to the built-in seven stations
+set station 0.3 access listener                # this station on its own port, whatever the rest use
 ```
+
+`set station <port.address> access gui|multiplex|listener|default` chooses for
+one display station, and `set terminal gui on|off|default` for all that are
+left on `default`. This program has no GUI terminals: it serves `gui`
+stations through the multiplexer, says so once, and keeps `gui` in the
+definition.
+
+`show terminal` ends with the connected clients. Two commands act on the
+client of a station, also while the guest runs:
+
+```
+disconnect station 0.2                         # hang up: SSP sees the display switched off
+reset station 0.2                              # switch the display off and on; the client stays
+```
+
+The console is never switched off: `disconnect station 0.0` closes its client,
+and `reset station 0.0` sends the screen again.
 
 A command file that declares any station defines the whole station set;
 one that declares none gets the built-in seven.

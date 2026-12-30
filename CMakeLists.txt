@@ -152,6 +152,8 @@ add_library(sim36core STATIC
     src/Host/HostFile.cpp
     src/Host/HttpDownload.cpp
     src/Host/HostTerminal.cpp
+    src/Host/LocalTerminalSession.cpp
+    src/Host/LocalTerminals.cpp
     src/Host/OperatorIo.cpp
     src/Host/PrinterPdf.cpp
     src/Host/SnusnuLink.cpp
@@ -160,6 +162,7 @@ add_library(sim36core STATIC
     src/Host/StationBackend.cpp
     src/Host/StationMultiplexer.cpp
     src/Host/Telnet5250Session.cpp
+    src/Host/TerminalSession.cpp
     src/Host/TerminalTypes.cpp
     src/Host/Twx1Listener.cpp
     src/Host/Twx1Protocol.cpp
@@ -391,6 +394,7 @@ add_executable(sim36_tests
     tests/CommLinesMlcaTests.cpp
     tests/SnusnuTests.cpp
     tests/StationBackendTests.cpp
+    tests/StationAccessTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
     tests/WorkSpaceTests.cpp

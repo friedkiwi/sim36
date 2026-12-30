@@ -67,6 +67,7 @@ bool VirtualWorkstation::takeAttentionPending() { return backend_->takeAttention
 bool VirtualWorkstation::attentionPending() const { return backend_->attentionPending(); }
 bool VirtualWorkstation::takePowerOffPending() { return backend_->takePowerOffPending(); }
 bool VirtualWorkstation::powerOffPending() const { return backend_->powerOffPending(); }
+bool VirtualWorkstation::powerCyclePending() const { return backend_->powerCyclePending(); }
 
 void VirtualWorkstation::powerOff()
 {
@@ -77,8 +78,10 @@ void VirtualWorkstation::powerOff()
     retainedReadMode_ = 0;
     pendingScreenSaveStates_.clear();
     savedDisplayStates_.clear();
+    const bool cycled = powerCyclePending();
     backend_->clearForPowerOff();
-    trace_.ws("station {}: powered off (client gone); invite, read mode and retained input discarded", id());
+    trace_.ws("station {}: powered off ({}); invite, read mode and retained input discarded", id(),
+              cycled ? "reset" : "client gone");
 }
 
 int VirtualWorkstation::listenPort() const { return backend_->port(); }

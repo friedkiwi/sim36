@@ -67,7 +67,7 @@ TEST_CASE("argument positions complete their keywords")
     CHECK(complete("set machine ipl-") == std::vector<std::string>{"ipl-type", "ipl-source", "ipl-option"});
     CHECK(complete("set machine load-").empty());
     CHECK(complete("set station 1.0 ") ==
-          std::vector<std::string>{"role", "device-code", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
+          std::vector<std::string>{"role", "device-code", "access", "listen", "output", "paper", "signon-at-ipl", "render", "invite-read"});
     CHECK(complete("set station 1.0 role ") == std::vector<std::string>{"console", "display", "printer"});
     CHECK(complete("set station 1.0 output ") ==
           std::vector<std::string>{"console", "file", "pdfout", "tn5250", "txtout"});

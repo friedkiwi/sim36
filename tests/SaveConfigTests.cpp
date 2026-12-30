@@ -72,6 +72,7 @@ void checkSameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
     CHECK(a.consoleSignOnRequest == b.consoleSignOnRequest);
     CHECK(a.wsInteractive == b.wsInteractive);
     CHECK(a.stationMultiplex == b.stationMultiplex);
+    CHECK((a.terminalGui == b.terminalGui));
     CHECK(a.multiplexHost == b.multiplexHost);
     CHECK(a.multiplexPort == b.multiplexPort);
     CHECK((a.twx1 == b.twx1));
@@ -161,6 +162,35 @@ TEST_CASE("save config: a fresh session is all defaults")
     fresh.execute("set line1 sdlc");
     fresh.execute("set station 0.3 listen 127.0.0.1:2303");
     CHECK(replayOf(fresh) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
+}
+
+TEST_CASE("save config: how stations are reached is kept")
+{
+    ScratchFolder folder;
+    for (const char* gui : {"on", "off"}) {
+        CAPTURE(gui);
+        SimulatorSession s;
+        s.execute("set station default");
+        s.execute(std::string("set terminal gui ") + gui);
+        s.execute("set station 0.2 access gui");
+        s.execute("set station 0.3 access multiplex");
+        s.execute("set station 0.4 access listener");
+        s.execute("set station 0.5 access listener");
+        s.execute("set station 0.5 access default");
+        const std::string r = replayOf(s);
+        CHECK(has(r, std::string("set terminal gui ") + gui));
+        CHECK(has(r, "set station 0.2 access gui"));
+        CHECK(has(r, "set station 0.3 access multiplex"));
+        CHECK(has(r, "set station 0.4 access listener"));
+        CHECK(r.find("0.5") == std::string::npos);
+        checkReplays(s, folder.path);
+    }
+    // Nothing chosen is not `off`, and it is not written.
+    SimulatorSession s;
+    s.execute("set terminal gui off");
+    s.execute("set terminal gui default");
+    CHECK_FALSE(s.definition().terminalGui.has_value());
+    CHECK(replayOf(s) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
 }
 
 TEST_CASE("save config: csp-attachments none is written and read back")
