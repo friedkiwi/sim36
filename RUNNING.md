@@ -14,8 +14,8 @@ ctest --preset linux           # the volume gates skip until a volume is given
 ```
 
 The `windows-static` preset needs Visual Studio 2022 with its v143 C++
-toolset.  It builds a statically linked `sim36.exe` that runs on 64-bit
-Windows 8 or Windows Server 2012 and later; the oldest API it imports is
+toolset.  It builds statically linked `sim36.exe` and `sim36w.exe` (the
+Windows GUI, section 3b) that run on 64-bit Windows 8 or Windows Server 2012 and later; the oldest API it imports is
 `CreateFile2`, which minizip-ng uses.
 
 The traditional out-of-source flow works as well:
@@ -424,6 +424,27 @@ a display sees the indicator as its own message-waiting light.
 the first guest instruction; it is the deterministic entry for `step N`, and
 `start` continues normally from there.  `step`, `boot` and `reset` are
 refused while execution is in progress (`stop` first).
+
+### 3b. The Windows GUI
+
+`sim36w.exe` is the same emulator with a window:
+
+```
+sim36w.exe [machine.sim]
+```
+
+It opens and saves the command files `sim36` uses. The display stations are
+tabs; the toolbar has IPL, Start, Stop, Reset, Diskette, Tape and Panic; the
+Monitor tab takes every monitor command.
+
+A station can be served to a 5250 client instead of a tab:
+
+```
+set station 0.2 access multiplex
+```
+
+`sim36` serves the stations meant for tabs through the terminal multiplexer.
+`docs/gui.md` describes the whole program.
 
 ## 4. Connecting a 5250 client
 
