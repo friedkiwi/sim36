@@ -2,6 +2,7 @@
 
 #include <fmt/format.h>
 
+#include "Host/OperatorIo.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 
 namespace sim36::processors::controlstorage {
@@ -273,19 +274,19 @@ bool ActionControlElementQueue::post(int ace, int completionCode)
     return true;
 }
 
-void ActionControlElementQueue::dump(std::FILE* out, int ace)
+void ActionControlElementQueue::dump(int ace)
 {
-    fmt::print(out, "ACE {:04X}\n", ace);
-    fmt::print(out, "  +00 eyecatcher   {:04X} {}\n", m_.readHalf(ace),
+    host::print("ACE {:04X}\n", ace);
+    host::print("  +00 eyecatcher   {:04X} {}\n", m_.readHalf(ace),
                m_.readHalf(ace) == ActionControlElement::kEyecatcher ? "(AC)" : "(not AC)");
-    fmt::print(out, "  +02 chain link   {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffChainLink));
-    fmt::print(out, "  +05 tb byte 7    {:02X}\n", m_.readByte(ace + ActionControlElement::kOffTbByte7));
-    fmt::print(out, "  +06 rb counter   {:04X}\n", m_.readHalf(ace + ActionControlElement::kOffRbCounter));
-    fmt::print(out, "  +08 queue header {:02X}\n", m_.readByte(ace + ActionControlElement::kOffInlineParm1));
-    fmt::print(out, "  +13 XR1 / ecm    {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffXr1));
-    fmt::print(out, "  +16 XR2          {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffXr2));
-    fmt::print(out, "  +19 task block   {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffTaskBlock));
-    fmt::print(out, "  +28 flags        {:02X}\n", m_.readByte(ace + ActionControlElement::kOffFlags));
+    host::print("  +02 chain link   {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffChainLink));
+    host::print("  +05 tb byte 7    {:02X}\n", m_.readByte(ace + ActionControlElement::kOffTbByte7));
+    host::print("  +06 rb counter   {:04X}\n", m_.readHalf(ace + ActionControlElement::kOffRbCounter));
+    host::print("  +08 queue header {:02X}\n", m_.readByte(ace + ActionControlElement::kOffInlineParm1));
+    host::print("  +13 XR1 / ecm    {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffXr1));
+    host::print("  +16 XR2          {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffXr2));
+    host::print("  +19 task block   {:06X}\n", m_.readAddr24(ace + ActionControlElement::kOffTaskBlock));
+    host::print("  +28 flags        {:02X}\n", m_.readByte(ace + ActionControlElement::kOffFlags));
 }
 
 }  // namespace sim36::processors::controlstorage

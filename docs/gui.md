@@ -1,0 +1,172 @@
+# The Windows GUI: design
+
+Status: design. Nothing here is built unless a section says so.
+
+`sim36w` is a Windows program over the same emulator core as the `sim36`
+command line. The work is two pull requests: the first makes the core usable
+by either program, the second adds the GUI.
+
+## Structure
+
+```
+sim36 (CLI)          sim36w (Win32)
+        \            /
+     SessionController      command thread, events, status snapshots
+              |
+     SimulatorSession -> Machine
+```
+
+| Part | Work |
+| --- | --- |
+| `sim36core` | The emulator, the monitor commands and the session. No terminal, no UI. |
+| `sim36cli` | The prompt, line editing and history. |
+| `OperatorIo` | What the core asks of its program: output, yes/no, questions, progress. |
+| `SessionController` | Owns the session on a thread of its own. A program queues commands and gets events; it never touches `Machine`. |
+
+The CLI's output does not change: the gate scripts assert it.
+
+## Configuration files
+
+Both programs open and save the same command files (`save config`).
+
+- Opening a file starts a new session, because a saved file lists only what
+  differs from the defaults.
+- `save config` drops comments and commands such as `ipl`. The GUI warns
+  before it replaces a file that holds more than `save config` would write,
+  and offers Save As.
+- Window position, fonts and colours are per-user settings, not in the file.
+
+## Terminals
+
+A display station is reached in one of three ways, chosen per station:
+
+```
+set terminal gui on|off
+set station <port.address> access gui|multiplex|listener|default
+```
+
+| Access | Reached through |
+| --- | --- |
+| `gui` | a tab of the GUI |
+| `multiplex` | the station multiplexer |
+| `listener` | the station's own TN5250 port |
+| `default` | `set terminal gui`, else what the program and `set terminal multiplex` give |
+
+- A station has one owner. The multiplexer offers only its own stations.
+- With nothing chosen, the GUI uses tabs and the CLI the multiplexer. The
+  file is not changed by opening it.
+- `set terminal multiplex off` still means direct listeners.
+- A bus on TWX1 keeps its cable.
+
+A CLI that opens a file with `gui` stations serves those through the
+multiplexer, even with `multiplex off`, and says so once after the file has
+loaded. The definition keeps `gui`, so saving loses nothing.
+
+A GUI terminal is a 5250 session inside the process. It joins the station
+where the multiplexer hands over its clients, not as a twinax cable: a cable
+takes the whole bus, and with it the console commands, `autoinstall`'s
+console and the declared printers. `TwinaxScreen` supplies the screen, field
+and keyboard rules. It was written as the controller's side of a display;
+using it as a client is worked out in the second pull request.
+
+## Window
+
+One window, a toolbar and tabs.
+
+| Tab | Shows |
+| --- | --- |
+| Console, then one per GUI station | the terminal; not closable, connected from start-up and across `reset` and `ipl` |
+| Monitor | the command line |
+| Network Terminals | multiplexer sessions, direct listeners, TWX1 buses |
+| Printers | the spool manager |
+| Configuration | the machine definition |
+| Operator Panel | the 5362 panel; microcode CSP only |
+
+Toolbar: IPL (with IPL paused), Start, Stop, Reset, Diskette, Tape and, set
+apart, Panic. A button is off when its command would be refused. After a
+panic dump the GUI offers a new session. Function keys go to the terminal
+that has the focus.
+
+### Network Terminals
+
+One row per multiplexer session: state, client address, terminal type,
+connected since, traffic. Clients still on the station menu have a row.
+
+| Action | Command | Effect |
+| --- | --- | --- |
+| Disconnect | `disconnect station <port.address>` | The client is closed; SSP sees the display switched off. |
+| Reset | `reset station <port.address>` | The display is switched off and on; the client stays connected. |
+
+Both ask first. The console is never switched off: Disconnect closes only its
+client, and Reset repaints it. GUI terminals have Reset in their context menu.
+
+### Printers
+
+The jobs SSP has printed, not SSP's own spool queue.
+
+- `set station <port.address> output tray <folder>` keeps each job: one folder
+  with the raw data stream and a description. The CLI can write one too.
+- A job ends where `txtout` and `pdfout` end theirs.
+- List: time, printer, title, pages; unread in bold. Preview on the
+  configured paper.
+- Actions: print, save as PDF, text or raw data, mark read, delete, clear all,
+  end job. Nothing is deleted automatically.
+- Machines created in the GUI print to the tray. Existing files keep their
+  output.
+
+### Configuration
+
+Pages: Machine, Storage, Stations, Network, Communications, Advanced.
+
+- Choices come from the core's tables, so only valid ones are offered.
+- Edits go to a draft. Apply checks the whole draft and commits it in one
+  step; an error is shown beside its field.
+- With a machine constructed, Apply is "Reset and Apply" and asks first.
+- Show Commands lists the draft as `save config` writes it.
+- A typed router credential is marked as not saved.
+
+**Firmware** appears with `csp-type microcode`, a row per file of the model:
+path, Browse, Download, and `Found`, `Missing` or `Invalid file`. The optional
+panel program also has "Don't use". Download is offered when the firmware
+table has a URL, asks first, saves to the per-user folder and puts the full
+path in the draft.
+
+### Autoinstall
+
+File > New Machine: install SSP, use an existing disk, or start empty. The
+install wizard asks for the release, then the disk, then shows what will be
+downloaded, erased or reset. That page is the only confirmation.
+
+The installation runs on the Console tab under a progress bar, with the
+keyboard locked and only Cancel and Panic active. It ends with a summary, or
+with the failed step, the reason and a hint. A cancelled installation leaves
+an incomplete disk and keeps its downloads.
+
+## Dialogs and messages
+
+- Every download has a dialog with a progress bar and Cancel. It closes by
+  itself.
+- Text follows [messages.md](messages.md). File sizes and hashes are not
+  shown; diskette types are given in K.
+
+## Resources and Windows
+
+- Plain Win32. `sim36w.rc` holds the menus, dialogs, tab pages, shortcuts,
+  strings, icons and version. Code maps their IDs to commands.
+- `sim36w.manifest` selects Common Controls 6, per-monitor DPI awareness and
+  UTF-8.
+- x64, Windows 8 and later. Newer DPI functions are looked up at run time.
+- `tools/check-messages.py` reads the resource file too.
+
+## Pull requests
+
+1. Core and CLI: the targets and `OperatorIo`; `SessionController`,
+   cancellation and locking for the multiplexer's view of the machine; station
+   access and the CLI fallback; session list, disconnect and reset; the tray
+   output; the configuration draft and structured progress.
+2. GUI: target, resources, manifest, packaging; window, toolbar, terminal and
+   Monitor tabs; Network Terminals and Printers; Configuration, downloads and
+   the wizard; the Operator Panel.
+
+Not included: other platforms, 32-bit Windows, dark mode, SSP's spool queue,
+typing in DisplayWrite/36 editing screens.

@@ -52,7 +52,7 @@ public:
 
     static bool isMachineShowTarget(const std::string& target);
     static bool isShowTarget(const std::string& target);
-    // Renders the grouped help listing to stdout.
+    // Renders the grouped help listing to the operator.
     static void printHelp();
     // The quoting and backslash rules of the command line, printed after the
     // command list.

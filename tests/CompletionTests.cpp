@@ -10,24 +10,24 @@
 #include <string>
 #include <vector>
 
-#include "Host/Console.h"
+#include "Cli/Console.h"
 #include "Monitor/CommandRegistry.h"
 
 using namespace sim36;
 
 namespace {
 
-host::Console::Completer registryCompleter()
+cli::Console::Completer registryCompleter()
 {
     return [](const std::vector<std::string>& preceding) {
         monitor::CommandRegistry::Completion c = monitor::CommandRegistry::complete(preceding);
-        return host::Console::Completion{c.words, c.paths};
+        return cli::Console::Completion{c.words, c.paths};
     };
 }
 
 std::vector<std::string> complete(const std::string& input)
 {
-    return host::Console::candidates(input, registryCompleter());
+    return cli::Console::candidates(input, registryCompleter());
 }
 
 bool has(const std::vector<std::string>& v, const std::string& s)

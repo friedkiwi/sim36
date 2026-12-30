@@ -23,6 +23,7 @@
 #include "Firmware/FirmwareLocator.h"
 #include "Host/HostFile.h"
 #include "Host/HttpDownload.h"
+#include "Host/OperatorIo.h"
 #include "Install/MediaCache.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
@@ -59,7 +60,7 @@ const firmware::RosImage& rosFor(const std::string& model)
     return *r;
 }
 
-void say(const std::string& line) { fmt::print("{}\n", line); }
+void say(const std::string& line) { host::print("{}\n", line); }
 
 install::MediaCache::Fetcher networkFetcher()
 {
@@ -103,17 +104,17 @@ void SimulatorSession::setFirmware(const Args& a)
             throw MonitorError(fmt::format("the {} is required; 'none' is only for an optional file",
                                            firmware::firmwareNoun(r)));
         definition_.firmwarePaths[r.item] = "none";
-        fmt::print("firmware {}: not used\n", r.item);
+        host::print("firmware {}: not used\n", r.item);
         return;
     }
     if (eq(a[3], "default")) {
         definition_.firmwarePaths.erase(r.item);
-        fmt::print("firmware {}: {} in the current folder\n", r.item, r.fileName);
+        host::print("firmware {}: {} in the current folder\n", r.item, r.fileName);
         return;
     }
     definition_.firmwarePaths[r.item] = fs::absolute(fs::u8path(resolvePath(a[3]))).lexically_normal().u8string();
     const firmware::RosLookup found = firmware::FirmwareLocator(currentFolder()).locate(r, firmwarePath(r.item));
-    fmt::print("firmware {}: {}\n", r.item, found.describe());
+    host::print("firmware {}: {}\n", r.item, found.describe());
 }
 
 firmware::RosLoad SimulatorSession::requireRos(const std::string& model, bool yes)
@@ -168,20 +169,20 @@ void SimulatorSession::firmwareCommand(const Args& a)
                 if (&r != &sel && !(model && r.model == sel.model)) continue;
             }
             if (firmwarePath(r.item) == "none") {
-                fmt::print("{}  {:<11}  not used ('set firmware {} none')\n", r.item,
+                host::print("{}  {:<11}  not used ('set firmware {} none')\n", r.item,
                            r.fileName, r.item);
                 continue;
             }
             const firmware::RosLookup found = locator.locate(r, firmwarePath(r.item));
             if (r.role == firmware::FirmwareRole::PanelProgram)
-                fmt::print("{}  {:<11}  the panel processor's program (optional)  {}\n", r.item, r.fileName,
+                host::print("{}  {:<11}  the panel processor's program (optional)  {}\n", r.item, r.fileName,
                            found.describe());
             else
-                fmt::print("{}  {:<11}  bytes {:04X}-{:04X} -> CS {:04X}-{:04X}  {}\n", r.item, r.fileName,
+                host::print("{}  {:<11}  bytes {:04X}-{:04X} -> CS {:04X}-{:04X}  {}\n", r.item, r.fileName,
                            r.rosOffset, r.rosOffset + r.rosBytes - 1, r.loadAddress,
                            r.loadAddress + r.rosWords() - 1, found.describe());
         }
-        fmt::print("lookup: the configured path, else the file in {}; 'fetch firmware <model>' downloads it\n",
+        host::print("lookup: the configured path, else the file in {}; 'fetch firmware <model>' downloads it\n",
                    locator.folder());
         return;
     }
@@ -223,7 +224,7 @@ void SimulatorSession::firmwareCommand(const Args& a)
     }
     if (words.size() != 1 || offline) throw MonitorError(usage);
     const firmware::RosLoad load = requireRos(words[0], yes);
-    fmt::print("firmware {}: {} words for CS {:04X}-{:04X} from {}\n", load.lookup.image->model, load.words.size(),
+    host::print("firmware {}: {} words for CS {:04X}-{:04X} from {}\n", load.lookup.image->model, load.words.size(),
                load.loadAddress, load.loadAddress + load.words.size() - 1, load.lookup.describe());
 }
 

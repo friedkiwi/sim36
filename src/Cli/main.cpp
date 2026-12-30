@@ -11,6 +11,7 @@
 #include <cxxopts.hpp>
 #include <fmt/format.h>
 
+#include "Cli/Prompt.h"
 #include "Configuration/EmulatorConfig.h"
 #include "Host/HostFile.h"
 #include "Storage/FileNotFoundError.h"
@@ -66,6 +67,8 @@ int main(int argc, char** argv)
     // property only; the Windows runtime treats it as full buffering, so
     // that build writes unbuffered.
     sim36::host::HostFile::lineBufferStandardOutput();
+    sim36::cli::TerminalIo io;
+    sim36::host::OperatorIo::use(&io);
     std::string cfgPath = defaultStartupFile();
     std::string script;
     std::string trace;
@@ -138,7 +141,7 @@ int main(int argc, char** argv)
         if (!script.empty())
             session->executeFile(script, true);
         else if (!session->quitRequested())
-            session->run();
+            sim36::cli::runPrompt(*session);
         std::fflush(stdout);
         std::fflush(stderr);
         return 0;

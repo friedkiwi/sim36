@@ -61,8 +61,8 @@ public:
 
     void activateConfiguredServices();
 
-    // The interactive read-execute loop on standard input.
-    void run();
+    // The prompt, which also marks each command an executed file echoes.
+    static constexpr const char* kPrompt = "sim36> ";
 
     // Executes every line of a command file.  With echo, each line is printed
     // behind the prompt first, as a scripted transcript.

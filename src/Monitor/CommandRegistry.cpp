@@ -10,6 +10,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Firmware/FirmwareTable.h"
+#include "Host/OperatorIo.h"
 #include "Install/ReleaseDefinition.h"
 #include "Monitor/CommandLine.h"
 
@@ -669,9 +670,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
 static void printHelpLine(const std::string& form, const std::string& about)
 {
     constexpr std::size_t kColumn = 42;
-    if (about.empty()) fmt::print("  {}\n", form);
-    else if (form.size() <= kColumn) fmt::print("  {:<42} {}\n", form, about);
-    else fmt::print("  {}\n  {:<42} {}\n", form, "", about);
+    if (about.empty()) host::print("  {}\n", form);
+    else if (form.size() <= kColumn) host::print("  {:<42} {}\n", form, about);
+    else host::print("  {}\n  {:<42} {}\n", form, "", about);
 }
 
 void CommandRegistry::printHelp()
@@ -685,7 +686,7 @@ void CommandRegistry::printHelp()
         if (!seen) groups.push_back(c.group);
     }
     for (const std::string& group : groups) {
-        fmt::print("{}:\n", group);
+        host::print("{}:\n", group);
         for (const Command& c : table()) {
             if (group != c.group) continue;
             std::string aliases;
@@ -707,18 +708,18 @@ void CommandRegistry::printHelp()
                 at = bar + 3;
             }
         }
-        fmt::print("\n");
+        host::print("\n");
     }
-    fmt::print("show:\n");
+    host::print("show:\n");
     for (const ShowTarget& t : targets())
         printHelpLine(fmt::format("show {}{}{}", t.name, t.arguments[0] == '\0' ? "" : " ", t.arguments), t.summary);
-    fmt::print("\n");
+    host::print("\n");
     printLexerRules();
 }
 
 void CommandRegistry::printLexerRules()
 {
-    fmt::print(
+    host::print(
         "command line:\n"
         "  # at the start of a line, or ; anywhere outside quotes, starts a comment.\n"
         "  'single' or \"double\" quotes group words with spaces; '' is an empty argument.\n"

@@ -14,6 +14,7 @@
 #include "Firmware/FirmwareExtract.h"
 #include "Firmware/FirmwareLocator.h"
 #include "Firmware/FirmwareTable.h"
+#include "Host/OperatorIo.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -226,7 +227,7 @@ void MicrocodeControlProcessor::configureAttachments()
     // leaves the adapter out and says why, once.
     if (media_ != nullptr && cfg_.tape && sixtyMegabyteDrives == 0) {
         if (!tapeNoteShown_)
-            fmt::print("note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0 "
+            host::print("note: this 30 MB 5362 has no tape adapter; the 6157 needs a 60 MB disk0 "
                        "(create disk0 <file> 60M)\n");
         tapeNoteShown_ = true;
     } else if (media_ != nullptr && cfg_.tape) {
@@ -553,7 +554,7 @@ void MicrocodeControlProcessor::checkMspConditions(MspStopCause cause)
             fmt::format("break cpu {}: {} at {:04X} (op {:02X} Q {:02X} R {:02X})", c.text(), mspStopName(cause),
                         latch.instructionIar, latch.op, latch.q, latch.r);
         if (c.report) {
-            fmt::print("{}, {} MSP instructions, {}\n", what, msp_->instructionsExecuted(), statusText());
+            host::print("{}, {} MSP instructions, {}\n", what, msp_->instructionsExecuted(), statusText());
         } else if (state_.stop == CspStop::None) {
             core_->stopForBreakpoint(what);
             return;
@@ -663,7 +664,7 @@ void MicrocodeControlProcessor::wireDebug(CspCore& core, const std::string& sele
 {
     core.spaceName = selector.empty() ? "cs" : "cs:" + selector;
     core.processorName = selector.empty() ? "csp" : "csp:" + selector;
-    core.onReport = [](const std::string& line) { fmt::print("{}\n", line); };
+    core.onReport = [](const std::string& line) { host::print("{}\n", line); };
     core.onIoTrace = [this](const std::string& line) { trace_.io("{}", line); };
 }
 

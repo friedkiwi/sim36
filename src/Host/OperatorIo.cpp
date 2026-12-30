@@ -1,0 +1,31 @@
+#include "Host/OperatorIo.h"
+
+#include <atomic>
+#include <cstdio>
+
+namespace sim36::host {
+
+namespace {
+
+class StandardOutput final : public OperatorIo {
+public:
+    void write(std::string_view text) override { fmt::print(stdout, "{}", text); }
+    void flush() override { std::fflush(stdout); }
+    std::optional<std::string> ask(const std::string&) override { return std::nullopt; }
+    bool confirm(const std::string&) override { return false; }
+};
+
+std::atomic<OperatorIo*> installed{nullptr};
+
+}  // namespace
+
+OperatorIo& OperatorIo::current()
+{
+    static StandardOutput standard;
+    OperatorIo* io = installed.load();
+    return io != nullptr ? *io : standard;
+}
+
+void OperatorIo::use(OperatorIo* io) { installed.store(io); }
+
+}  // namespace sim36::host

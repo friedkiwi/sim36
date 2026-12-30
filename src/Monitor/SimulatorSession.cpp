@@ -14,8 +14,8 @@
 
 #include "Configuration/ConfigError.h"
 #include "Configuration/IplSourceTable.h"
-#include "Host/Console.h"
 #include "Host/HostFile.h"
+#include "Host/OperatorIo.h"
 #include "Host/PrinterPdf.h"
 #include "Host/SnusnuLink.h"
 #include "Machine/ModelDetection.h"
@@ -39,8 +39,6 @@ using configuration::StationConfig;
 using configuration::TapeConfig;
 
 namespace {
-
-const char* const kPrompt = "sim36> ";
 
 void need(const std::vector<std::string>& a, std::size_t count, const std::string& usage)
 {
@@ -200,29 +198,7 @@ void SimulatorSession::activateConfiguredServices()
     reconcileTwx1();
 }
 
-bool SimulatorSession::inputRedirected() const { return !host::Console::isInteractive(); }
-
-void SimulatorSession::run()
-{
-    fmt::print("SIM/36 - System/36 emulator\n");
-    fmt::print("type 'help' for commands, 'quit' to exit\n");
-    host::Console console;
-    console.setCompleter([](const std::vector<std::string>& preceding) {
-        CommandRegistry::Completion c = CommandRegistry::complete(preceding);
-        return host::Console::Completion{std::move(c.words), c.paths};
-    });
-    // A router credential typed at the prompt must not reach the history file.
-    console.setHistoryFilter([](const std::string& line) { return !CommandRegistry::carriesSecret(line); });
-    while (!quitRequested_) {
-        std::optional<std::string> line = console.readLine(kPrompt);
-        if (!line) break;
-        try {
-            execute(*line);
-        } catch (const std::exception& e) {
-            fmt::print("error: {}\n", e.what());
-        }
-    }
-}
+bool SimulatorSession::inputRedirected() const { return !host::OperatorIo::current().interactive(); }
 
 void SimulatorSession::executeFile(const std::string& path, bool echo)
 {
@@ -238,7 +214,7 @@ void SimulatorSession::executeFile(const std::string& path, bool echo)
         while (std::getline(in, line)) {
             ++lineNo;
             if (!line.empty() && line.back() == '\r') line.pop_back();
-            if (echo) fmt::print("{}{}\n", kPrompt, CommandRegistry::redactCommandLine(line));
+            if (echo) host::print("{}{}\n", kPrompt, CommandRegistry::redactCommandLine(line));
             try {
                 execute(line);
             } catch (const CommandFileError&) {
@@ -310,17 +286,17 @@ void SimulatorSession::executeTokensCore(const Args& a)
             : "unknown show target '" + a[1] + "'");
     if (verb == "show" && a.size() > 1 && eq(a[1], "devices")) {
         if (a.size() != 2) throw MonitorError("show devices");
-        fmt::print("{}", ConfigurationRenderer::renderDevices(definition_));
+        host::print("{}", ConfigurationRenderer::renderDevices(definition_));
         return;
     }
     if (verb == "show" && a.size() > 1 && eq(a[1], "config")) {
         if (a.size() != 2) throw MonitorError("show config");
-        fmt::print("{}", ConfigurationRenderer::renderHuman(definition_, machineConstructed()));
+        host::print("{}", ConfigurationRenderer::renderHuman(definition_, machineConstructed()));
         return;
     }
     if (verb == "show" && a.size() > 1 && eq(a[1], "machine")) {
         if (a.size() != 2) throw MonitorError("show machine");
-        fmt::print("{}", ConfigurationRenderer::renderMachine(definition_));
+        host::print("{}", ConfigurationRenderer::renderMachine(definition_));
         return;
     }
     const bool storage = object == "main" || object == "cs" || object.rfind("cs:", 0) == 0;
@@ -378,7 +354,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (object == "workstation" || object == "wscontract")
             throw MonitorError(fmt::format("'trace {}' requires a constructed machine; use 'ipl pause' first", object));
         if (a.size() == 1) {
-            fmt::print("trace is {}\n", traceFlagsToString(startingTrace()));
+            host::print("trace is {}\n", traceFlagsToString(startingTrace()));
         } else {
             std::string joined;
             for (std::size_t i = 1; i < a.size(); ++i) {
@@ -397,7 +373,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
             traceChosen_ = true;
             listenerTrace_.flags.store(pendingTrace_);
             multiplexerTrace_.flags.store(pendingTrace_);
-            fmt::print("trace = {} (applies at next IPL)\n", traceFlagsToString(pendingTrace_));
+            host::print("trace = {} (applies at next IPL)\n", traceFlagsToString(pendingTrace_));
         }
         return;
     }
@@ -411,7 +387,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
         if (std::filesystem::exists(out, ec)) {
             if (!confirm(out + " exists and will be replaced. Continue?",
                          "export diskette0: " + out + " exists; use --yes to replace it")) {
-                fmt::print("export cancelled\n");
+                host::print("export cancelled\n");
                 return;
             }
             Args confirmed = a;
@@ -569,18 +545,18 @@ void SimulatorSession::resetMachine(const Args& a)
     if (a.size() > 2 || (a.size() == 2 && !eq(a[1], "--yes")))
         throw MonitorError("reset [--yes]");
     if (!machineConstructed()) {
-        fmt::print("reset complete; machine stopped and configuration editable\n");
+        host::print("reset complete; machine stopped and configuration editable\n");
         return;
     }
     const bool running = monitor_ && monitor_->executionActive();
     if (running && a.size() == 1 &&
         !confirm("reset discards the running machine. Continue?",
                  "reset would discard a running emulation; use 'reset --yes' in non-interactive input")) {
-        fmt::print("reset cancelled\n");
+        host::print("reset cancelled\n");
         return;
     }
     releaseMachine();
-    fmt::print("reset complete; machine stopped and configuration editable\n");
+    host::print("reset complete; machine stopped and configuration editable\n");
 }
 
 void SimulatorSession::setDefinition(const Args& a)
@@ -608,7 +584,7 @@ void SimulatorSession::setMachine(const Args& a)
         // The one property a constructed machine takes.
         definition_.listenerAutoSignOn = parseBool(a[3]);
         machine_->config.listenerAutoSignOn = definition_.listenerAutoSignOn;
-        fmt::print("listener-auto-signon {}; applies to the next listener bind\n",
+        host::print("listener-auto-signon {}; applies to the next listener bind\n",
                    definition_.listenerAutoSignOn ? "on" : "off");
         return;
     }
@@ -677,7 +653,7 @@ void SimulatorSession::setStorage(const std::string& value)
     const std::string model = definition_.model;
     if (eq(value, "default")) {
         definition_.mainStorageKb = 0;
-        fmt::print("main storage {}K, the model's largest; applies at next IPL\n", definition_.installedStorageKb());
+        host::print("main storage {}K, the model's largest; applies at next IPL\n", definition_.installedStorageKb());
         return;
     }
     std::string digits = value;
@@ -692,7 +668,7 @@ void SimulatorSession::setStorage(const std::string& value)
         throw MonitorError(fmt::format("model {} does not take {}K of main storage; it takes {}", model, kb,
                                        configuration::ModelTable::storageSizesText(model)));
     definition_.mainStorageKb = kb;
-    fmt::print("main storage {}K; applies at next IPL\n", kb);
+    host::print("main storage {}K; applies at next IPL\n", kb);
 }
 
 // A model change keeps a chosen size only when the new model was sold with it.
@@ -701,7 +677,7 @@ void SimulatorSession::dropStorageTheModelLacks()
     if (definition_.mainStorageKb == 0 ||
         configuration::ModelTable::isStorageSize(definition_.model, definition_.mainStorageKb))
         return;
-    fmt::print("main storage {}K is not a {} size; using its largest, {}K\n", definition_.mainStorageKb,
+    host::print("main storage {}K is not a {} size; using its largest, {}K\n", definition_.mainStorageKb,
                definition_.model, definition_.maxMainStorageKb());
     definition_.mainStorageKb = 0;
 }
@@ -836,16 +812,16 @@ void SimulatorSession::setLine(const Args& a)
         requireConfigurable();
         if (eq(a[2], "none")) {
             if (definition_.removeCommLine(number))
-                fmt::print("{} removed; applies at next IPL\n", id);
+                host::print("{} removed; applies at next IPL\n", id);
             else
-                fmt::print("{} was not defined\n", id);
+                host::print("{} was not defined\n", id);
             return;
         }
         if (!configuration::CommLineConfig::isProtocol(a[2]))
             throw MonitorError("line protocol must be 'sdlc', or 'none' to remove the line");
         configuration::CommLineConfig& line = definition_.findOrCreateCommLine(number);
         line.protocol = normal(a[2]);
-        fmt::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
+        host::print("{} {} - 2609 CMN{:02d}, EIA-232/V.24, {}; applies at next IPL\n", id, line.protocol, number,
                    line.snusnu ? "carried by snusnu " + line.effectiveUrl() : std::string("nothing connected"));
         return;
     }
@@ -856,9 +832,9 @@ void SimulatorSession::setLine(const Args& a)
     if (key == "snusnu" && (eq(value, "off") || eq(value, "none"))) {
         if (configuration::CommLineConfig* line = definition_.findCommLine(number)) {
             line->snusnu = false;
-            fmt::print("{}: snusnu link removed; the line stays, with nothing connected\n", id);
+            host::print("{}: snusnu link removed; the line stays, with nothing connected\n", id);
         } else {
-            fmt::print("{} is not defined\n", id);
+            host::print("{} is not defined\n", id);
         }
         return;
     }
@@ -886,14 +862,14 @@ void SimulatorSession::setLine(const Args& a)
             line.snusnuTokenSource = value;
             line.snusnuToken.reset();
             if (std::getenv(name.c_str()) == nullptr)
-                fmt::print("{}: warning: environment variable {} is not set now; it is read when the line is enabled\n",
+                host::print("{}: warning: environment variable {} is not set now; it is read when the line is enabled\n",
                            id, name);
         } else if (value.rfind("file:", 0) == 0) {
             if (value.size() == 5) throw MonitorError(id + ": snusnu-token file: needs a path");
             line.snusnuTokenSource = "file:" + fullPath(resolvePath(value.substr(5)));
             line.snusnuToken.reset();
             if (!std::filesystem::is_regular_file(line.snusnuTokenSource.substr(5)))
-                fmt::print("{}: warning: {} does not exist now; it is read when the line is enabled\n", id,
+                host::print("{}: warning: {} does not exist now; it is read when the line is enabled\n", id,
                            line.snusnuTokenSource.substr(5));
         } else {
             // A credential typed here stays in memory only: it is never shown,
@@ -901,7 +877,7 @@ void SimulatorSession::setLine(const Args& a)
             // history.
             line.snusnuTokenSource.clear();
             line.snusnuToken = std::make_shared<const configuration::Secret>(value);
-            fmt::print("{}: router credential kept in memory, not saved; env:NAME or file:PATH survive 'save config'\n", id);
+            host::print("{}: router credential kept in memory, not saved; env:NAME or file:PATH survive 'save config'\n", id);
         }
     } else if (key == "snusnu-ca-file") {
         if (eq(value, "default") || eq(value, "none")) {
@@ -982,11 +958,11 @@ void SimulatorSession::reconcileTwx1()
             fresh->listen();
         } catch (const std::runtime_error& e) {
             if (bindFailureIsFatal()) throw MonitorError(e.what());
-            fmt::print("warning: {}\n", e.what());
+            host::print("warning: {}\n", e.what());
             continue;
         }
         twx1_[bus] = std::move(fresh);
-        fmt::print("twx1 {}: listening on {}\n", bus, want.endpoint());
+        host::print("twx1 {}: listening on {}\n", bus, want.endpoint());
     }
 }
 
@@ -1002,7 +978,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         // Moving the listener while it is up is a rebind, not a toggle.
         if (multiplexer_) {
             multiplexer_->rebind(definition_.multiplexHost, definition_.multiplexPort);
-            fmt::print("station multiplexer: now listening on {}\n", multiplexer_->endpoint());
+            host::print("station multiplexer: now listening on {}\n", multiplexer_->endpoint());
         }
         return;
     }
@@ -1014,7 +990,7 @@ void SimulatorSession::setMultiplex(const Args& a)
         if (alreadyRunning) reportMultiplexer();
         for (const StationConfig& s : definition_.stations)
             if (!s.isPrinter() && !s.isConsole() && s.listenPort != 0 && !definition_.twx1Bus(s.port))
-                fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s.id());
+                host::print("station {}: per-station listener disabled; terminal multiplex is on\n", s.id());
     } else {
         stopMultiplexer();
     }
@@ -1024,7 +1000,7 @@ void SimulatorSession::setMultiplex(const Args& a)
 void SimulatorSession::showConfigurableStations()
 {
     if (definition_.stationMultiplex)
-        fmt::print("  station multiplexer on {}:{}\n",
+        host::print("  station multiplexer on {}:{}\n",
                    definition_.multiplexHost, definition_.multiplexPort);
     for (const StationConfig& s : definition_.stations) {
         auto it = stationBackends_.find(s.id());
@@ -1038,24 +1014,24 @@ void SimulatorSession::showConfigurableStations()
             : multiplexed
             ? "mux " + definition_.multiplexHost + ":" + std::to_string(definition_.multiplexPort)
             : backend != nullptr && backend->listening() ? backend->endpoint() : "(no listener)";
-        fmt::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode, endpoint,
+        host::print("  {}  device {}  {:<20} {}{}\n", s.id(), s.deviceCode, endpoint,
                    attached ? "attached" : "idle", s.isConsole() ? "  (console)" : "");
     }
 }
 
 void SimulatorSession::showStatus()
 {
-    fmt::print("machine {}\n", !machine_ ? "configurable (not constructed)"
+    host::print("machine {}\n", !machine_ ? "configurable (not constructed)"
                                 : monitor_ && monitor_->executionActive() ? "running" : "stopped");
 }
 
 void SimulatorSession::getTerminalConfiguration()
 {
-    fmt::print("terminal multiplex {}\n", definition_.stationMultiplex ? "on" : "off");
-    fmt::print("terminal multiplex listen {}:{}\n", definition_.multiplexHost, definition_.multiplexPort);
+    host::print("terminal multiplex {}\n", definition_.stationMultiplex ? "on" : "off");
+    host::print("terminal multiplex listen {}:{}\n", definition_.multiplexHost, definition_.multiplexPort);
     for (int bus = 0; bus < EmulatorConfig::kTwinaxBuses; bus++)
         if (definition_.twx1Bus(bus))
-            fmt::print("terminal twx1 {} listen {}\n", bus, definition_.twx1[static_cast<std::size_t>(bus)].endpoint());
+            host::print("terminal twx1 {} listen {}\n", bus, definition_.twx1[static_cast<std::size_t>(bus)].endpoint());
     for (const StationConfig& s : definition_.stations) {
         std::string transport = s.isConsole() ? "operator"
             : s.isPrinter() && s.printerOutput == "console" ? "output console"
@@ -1064,7 +1040,7 @@ void SimulatorSession::getTerminalConfiguration()
             : s.listenPort == 0 ? "listen off"
             : "listen " + s.listenHost + ":" + std::to_string(s.listenPort) +
               (definition_.stationMultiplex && !s.isPrinter() ? " (multiplex on)" : "");
-        fmt::print("terminal {} {} {}\n", s.id(),
+        host::print("terminal {} {} {}\n", s.id(),
                    s.isConsole() ? "console" : s.isPrinter() ? "printer" : "display", transport);
     }
 }
@@ -1072,13 +1048,13 @@ void SimulatorSession::getTerminalConfiguration()
 void SimulatorSession::showTerminals()
 {
     showStatus();
-    fmt::print("terminal transport {}\n", definition_.stationMultiplex
+    host::print("terminal transport {}\n", definition_.stationMultiplex
         ? "multiplex " + definition_.multiplexHost + ":" + std::to_string(definition_.multiplexPort)
         : std::string("per-station listeners"));
     for (const auto& cable : twx1_) {
         if (!cable) continue;
         const std::string peer = cable->peer();
-        fmt::print("  twx1 {}  {:<24} {}, {} messages, {} answers\n", cable->bus(), cable->endpoint(),
+        host::print("  twx1 {}  {:<24} {}, {} messages, {} answers\n", cable->bus(), cable->endpoint(),
                    peer.empty() ? "listening" : "connected " + peer, cable->messages(), cable->answers());
     }
     for (const StationConfig& s : definition_.stations) {
@@ -1100,7 +1076,7 @@ void SimulatorSession::showTerminals()
             : backend != nullptr && backend->listening() ? "listening" : "inactive";
         std::string type = backend != nullptr && !backend->terminalType().empty()
             ? "  " + backend->terminalType() : "";
-        fmt::print("  {:<3} {:<7} {:<24} {}{}\n", s.id(),
+        host::print("  {:<3} {:<7} {:<24} {}{}\n", s.id(),
                    console ? "console" : s.isPrinter() ? "printer" : "display", endpoint, state, type);
     }
 }
@@ -1135,7 +1111,7 @@ void SimulatorSession::reconcileListeners()
         if (backend != nullptr) {
             const auto* oldPrinter = dynamic_cast<const host::PrinterBackend*>(backend);
             if (backend->attached() && (oldPrinter == nullptr || oldPrinter->networkOutput()))
-                fmt::print("warning: station {} has a connected client; listener "
+                host::print("warning: station {} has a connected client; listener "
                            "reconfiguration will disconnect it\n", s.id());
             stationBackends_.erase(it);
         }
@@ -1156,7 +1132,7 @@ void SimulatorSession::reconcileListeners()
                 // the listener; a script would run on without the station
                 // it configured, so there it is an error.
                 if (bindFailureIsFatal() && bindFailure.empty()) bindFailure = e.what();
-                else fmt::print("warning: {}\n", e.what());
+                else host::print("warning: {}\n", e.what());
             }
         }
         stationBackends_[s.id()] = std::move(fresh);
@@ -1166,7 +1142,7 @@ void SimulatorSession::reconcileListeners()
         if (wanted.find(kv.first) == wanted.end()) gone.push_back(kv.first);
     for (const std::string& id : gone) {
         if (stationBackends_[id]->attached())
-            fmt::print("warning: removed station {} has a connected client; it will be disconnected\n", id);
+            host::print("warning: removed station {} has a connected client; it will be disconnected\n", id);
         stationBackends_.erase(id);
     }
     if (!bindFailure.empty()) throw MonitorError(bindFailure);
@@ -1283,7 +1259,7 @@ void SimulatorSession::startMultiplexer()
         mux->listen();
     } catch (const std::runtime_error& e) {
         if (bindFailureIsFatal()) throw MonitorError(e.what());
-        fmt::print("warning: {}\n", e.what());
+        host::print("warning: {}\n", e.what());
         return;
     }
     multiplexer_ = std::move(mux);
@@ -1300,7 +1276,7 @@ int SimulatorSession::multiplexDisplayStations() const
 
 void SimulatorSession::reportMultiplexer()
 {
-    fmt::print("terminal multiplex listening on {}; {} display stations available\n",
+    host::print("terminal multiplex listening on {}; {} display stations available\n",
                multiplexer_->endpoint(), multiplexDisplayStations());
 }
 
@@ -1309,7 +1285,7 @@ void SimulatorSession::stopMultiplexer()
     if (!multiplexer_) return;
     multiplexer_->reclaim();
     multiplexer_.reset();
-    fmt::print("terminal multiplex off; connected terminals disconnected\n");
+    host::print("terminal multiplex off; connected terminals disconnected\n");
 }
 
 void SimulatorSession::removeStation(const Args& a)
@@ -1396,11 +1372,7 @@ void SimulatorSession::media(const Args& a)
 bool SimulatorSession::confirm(const std::string& question, const std::string& refusal) const
 {
     if (!sourceDirectories_.empty() || inputRedirected()) throw MonitorError(refusal);
-    fmt::print("{} [y/N] ", question);
-    std::fflush(stdout);
-    std::string answer;
-    std::getline(std::cin, answer);
-    return eq(answer, "y") || eq(answer, "yes");
+    return host::OperatorIo::current().confirm(question);
 }
 
 // create disk0 <image> <size> [--yes]
@@ -1484,7 +1456,7 @@ void SimulatorSession::createMedia(const Args& a)
         for (std::size_t i = 0; i < consequences.size(); ++i) what += (i ? "; " : "") + consequences[i];
         if (!confirm(what + ". Continue?",
                      what + ": not done; use 'create ... --yes' to confirm from a command file or piped input")) {
-            fmt::print("create cancelled\n");
+            host::print("create cancelled\n");
             return;
         }
     }
@@ -1500,7 +1472,7 @@ void SimulatorSession::createMedia(const Args& a)
     if (tape) {
         const std::string owner = words.size() > 3 ? words[3] : "S36REFEMU";
         if (!storage::initializeTape(path, words[2], owner, why)) throw MonitorError("create tape0: " + path + ": " + why);
-        fmt::print("initialised tape {}: volume {}, owner {}\n", path,
+        host::print("initialised tape {}: volume {}, owner {}\n", path,
                    storage::TapeLabel::normaliseVolumeId(words[2]), owner);
         executeTokens({"attach", target, path, "rw"});
         return;
@@ -1512,7 +1484,7 @@ void SimulatorSession::createMedia(const Args& a)
     } catch (const std::runtime_error& e) {
         throw MonitorError(e.what());
     }
-    fmt::print("created {}: {}\n", path,
+    host::print("created {}: {}\n", path,
                disk ? "blank fixed disk, " + storage::BlankMedia::describeDisk(diskBytes)
                     : "blank initialized diskette, " + format.describe());
     executeTokens({"attach", target, path});
@@ -1530,7 +1502,7 @@ void SimulatorSession::reportVolume(const std::string& path)
     }
     auto system = storage::Vtoc::readSystem(*disk);
     auto user = storage::Vtoc::readUser(*disk);
-    fmt::print("volume {}: {} sectors, {} system and {} user VTOC entries\n",
+    host::print("volume {}: {} sectors, {} system and {} user VTOC entries\n",
                fileName(path), disk->sectorCount(), system.size(), user.size());
 }
 
@@ -1547,7 +1519,7 @@ void SimulatorSession::saveConfig(const Args& a)
     }
     if (eq(a[2], "stdout")) {
         if (a.size() != 3) throw MonitorError("save config stdout");
-        fmt::print("{}", replay);
+        host::print("{}", replay);
         return;
     }
 
@@ -1558,7 +1530,7 @@ void SimulatorSession::saveConfig(const Args& a)
     if (std::filesystem::exists(path) && !force &&
         !confirm(path + " exists. Overwrite?",
                  path + " exists; use --force to overwrite from non-interactive input")) {
-        fmt::print("save config cancelled\n");
+        host::print("save config cancelled\n");
         return;
     }
 
@@ -1579,7 +1551,7 @@ void SimulatorSession::saveConfig(const Args& a)
         std::filesystem::remove(temporary);
         throw MonitorError("cannot replace " + path + ": " + ec.message());
     }
-    fmt::print("configuration saved to {}\n", path);
+    host::print("configuration saved to {}\n", path);
 }
 
 bool SimulatorSession::checkFile(const std::string& path)
@@ -1589,11 +1561,11 @@ bool SimulatorSession::checkFile(const std::string& path)
         const std::string key = fullPath(file);
         std::ifstream in(key);
         if (!in) {
-            fmt::print("{}: not found\n", file);
+            host::print("{}: not found\n", file);
             return false;
         }
         if (!active.insert(key).second) {
-            fmt::print("{}: recursive command file\n", file);
+            host::print("{}: recursive command file\n", file);
             return false;
         }
         const std::filesystem::path dir = std::filesystem::path(key).parent_path();
@@ -1607,13 +1579,13 @@ bool SimulatorSession::checkFile(const std::string& path)
             try {
                 a = CommandLine::tokenize(line);
             } catch (const std::exception& e) {
-                fmt::print("{}:{}: {}\n", key, lineNo, e.what());
+                host::print("{}:{}: {}\n", key, lineNo, e.what());
                 ok = false;
                 continue;
             }
             if (a.empty()) continue;
             if (CommandRegistry::find(a[0]) == nullptr) {
-                fmt::print("{}:{}: {}\n", key, lineNo, CommandRegistry::unknownCommandMessage(a));
+                host::print("{}:{}: {}\n", key, lineNo, CommandRegistry::unknownCommandMessage(a));
                 ok = false;
                 continue;
             }
@@ -1670,14 +1642,8 @@ void SimulatorSession::panic(const Args& a)
     if (a.size() != 1) throw MonitorError("panic");
     if (monitor_) monitor_->stopExecutionForTeardown();
 
-    fmt::print("What happened? ");
-    std::fflush(stdout);
-    std::string description;
-    std::getline(std::cin, description);
-    fmt::print("How can it be reproduced? ");
-    std::fflush(stdout);
-    std::string reproduction;
-    std::getline(std::cin, reproduction);
+    const std::string description = host::OperatorIo::current().ask("What happened?").value_or("");
+    const std::string reproduction = host::OperatorIo::current().ask("How can it be reproduced?").value_or("");
 
     std::vector<host::StationBackend*> backends;
     for (auto& kv : stationBackends_) backends.push_back(kv.second.get());
@@ -1686,7 +1652,7 @@ void SimulatorSession::panic(const Args& a)
         if (cable) cables.push_back(cable.get());
     std::string path = PanicDump::create(panicAnswer(description), panicAnswer(reproduction), definition_, machine_.get(),
                                          pendingTrace_, backends, cables);
-    fmt::print("panic dump created: {}\n", path);
+    host::print("panic dump created: {}\n", path);
     quitRequested_ = true;
 }
 
@@ -1726,7 +1692,7 @@ void SimulatorSession::snapshotExtract(const Args& a)
         const std::string what = out + " exists and will be replaced";
         if (!confirm(what + ". Continue?",
                      what + ": not done; use 'extract snapshot ... --yes' to confirm from a command file or piped input")) {
-            fmt::print("extract snapshot cancelled\n");
+            host::print("extract snapshot cancelled\n");
             return;
         }
     }
@@ -1737,13 +1703,13 @@ void SimulatorSession::snapshotExtract(const Args& a)
         throw MonitorError(std::string("extract snapshot: ") + e.what());
     }
     if (x.folder)
-        fmt::print("snapshot: extracted {} from {}: {} files, {} bytes, to folder {}\n", section, path, x.files,
+        host::print("snapshot: extracted {} from {}: {} files, {} bytes, to folder {}\n", section, path, x.files,
                    x.bytes, std::filesystem::absolute(out).string());
     else if (!x.extension.empty())
-        fmt::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
+        host::print("snapshot: extracted {} ({} image) from {}: {} bytes to {}\n", section, x.extension, path, x.bytes,
                    std::filesystem::absolute(out).string());
     else
-        fmt::print("snapshot: extracted {} from {}: {} bytes to {}\n", section, path, x.bytes,
+        host::print("snapshot: extracted {} from {}: {} bytes to {}\n", section, path, x.bytes,
                    std::filesystem::absolute(out).string());
 }
 
@@ -1758,7 +1724,7 @@ void SimulatorSession::snapshot(const Args& a)
         // Read from the file; the machine, if any, is not touched.
         Args b = a;
         b[2] = resolvePath(a[2]);
-        fmt::print("{}", snapshotview::command(b));
+        host::print("{}", snapshotview::command(b));
         return;
     }
     if (a.size() != 3) throw MonitorError("save|load snapshot <checkpoint>");
@@ -1773,7 +1739,7 @@ void SimulatorSession::snapshot(const Args& a)
         } catch (const std::runtime_error& e) {
             throw MonitorError(e.what());
         }
-        fmt::print("snapshot: saved {} ({})\n", std::filesystem::absolute(path).string(),
+        host::print("snapshot: saved {} ({})\n", std::filesystem::absolute(path).string(),
                    machine_ ? "constructed" : "configurable");
         return;
     }
@@ -1831,7 +1797,7 @@ void SimulatorSession::snapshot(const Args& a)
     if (!saved.powered) {
         reconcileListeners();
         if (definition_.stationMultiplex) startMultiplexer();
-        fmt::print("snapshot: loaded configurable machine definition and media from {}\n",
+        host::print("snapshot: loaded configurable machine definition and media from {}\n",
                    std::filesystem::absolute(path).string());
         return;
     }
@@ -1842,7 +1808,7 @@ void SimulatorSession::snapshot(const Args& a)
         constructMachine(false);
         std::string failure;
         if (!machine_->restoreCheckpoint(*saved.runtime, failure)) throw MonitorError(failure);
-        fmt::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instructions\n",
+        host::print("snapshot: restored constructed machine at IAR {:04X} after {} guest instructions\n",
                    machine_->state.msp.iar, machine_->msp().instructionsExecuted());
     } catch (...) {
         if (machine_) releaseMachine();

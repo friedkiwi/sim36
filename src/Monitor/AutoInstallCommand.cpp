@@ -24,6 +24,7 @@
 #include "Host/ConsoleDisplay.h"
 #include "Host/HostFile.h"
 #include "Host/HttpDownload.h"
+#include "Host/OperatorIo.h"
 #include "Host/StationBackend.h"
 #include "Install/InstallEngine.h"
 #include "Install/MediaCache.h"
@@ -257,8 +258,8 @@ public:
 
     void progress(const std::string& line) override
     {
-        fmt::print("autoinstall: {}\n", line);
-        std::fflush(stdout);
+        host::print("autoinstall: {}\n", line);
+        host::OperatorIo::current().flush();
     }
 
 private:
@@ -294,7 +295,7 @@ void SimulatorSession::setAutoinstall(const Args& a)
     if (a.size() != 4 || !eq(a[2], "cache")) throw MonitorError("set autoinstall cache <dir>|default");
     if (eq(a[3], "default")) definition_.autoinstallCache.clear();
     else definition_.autoinstallCache = fs::absolute(fs::u8path(resolvePath(a[3]))).lexically_normal().u8string();
-    fmt::print("autoinstall cache {}\n", autoinstallCacheFolder());
+    host::print("autoinstall cache {}\n", autoinstallCacheFolder());
 }
 
 void SimulatorSession::autoinstall(const Args& a)
@@ -319,8 +320,8 @@ void SimulatorSession::autoinstall(const Args& a)
         const install::ReleaseDefinition* d = install::findRelease(words[1]);
         if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
         for (const install::MediaFile& f : d->files)
-            fmt::print("{} {} {} {}\n", f.name, f.sha256, f.bytes, f.url);
-        fmt::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
+            host::print("{} {} {} {}\n", f.name, f.sha256, f.bytes, f.url);
+        host::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
         return;
     }
     if (words.size() == 2 && eq(words[0], "programs")) {
@@ -328,12 +329,12 @@ void SimulatorSession::autoinstall(const Args& a)
         // ones it cannot, with the reason.
         const install::ReleaseDefinition* d = install::findRelease(words[1]);
         if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
-        if (d->programs.empty()) fmt::print("{} installs the base SSP only\n", d->id);
+        if (d->programs.empty()) host::print("{} installs the base SSP only\n", d->id);
         for (const install::LicensedProgram& p : d->programs)
             if (p.skipped.empty())
-                fmt::print("installs  {}{}\n", p.name, p.substitution.empty() ? "" : ": " + p.substitution);
+                host::print("installs  {}{}\n", p.name, p.substitution.empty() ? "" : ": " + p.substitution);
         for (const install::LicensedProgram& p : d->programs)
-            if (!p.skipped.empty()) fmt::print("skips     {}: {}\n", p.name, p.skipped);
+            if (!p.skipped.empty()) host::print("skips     {}: {}\n", p.name, p.skipped);
         return;
     }
     if (words.size() == 2 && eq(words[0], "check")) {
@@ -348,16 +349,16 @@ void SimulatorSession::autoinstall(const Args& a)
             idWidth = std::max(idWidth, d.id.size());
             titleWidth = std::max(titleWidth, d.title.size());
         }
-        fmt::print("{:<{}} | {:<{}} | {:<7} | {}\n", "id", idWidth, "title", titleWidth, "status", "programs");
+        host::print("{:<{}} | {:<{}} | {:<7} | {}\n", "id", idWidth, "title", titleWidth, "status", "programs");
         for (const install::ReleaseDefinition& d : install::releases()) {
             std::size_t skipped = 0;
             for (const install::LicensedProgram& p : d.programs) skipped += p.skipped.empty() ? 0 : 1;
-            fmt::print("{:<{}} | {:<{}} | {:<7} | {} installed, {} skipped\n", d.id, idWidth, d.title, titleWidth,
+            host::print("{:<{}} | {:<{}} | {:<7} | {} installed, {} skipped\n", d.id, idWidth, d.title, titleWidth,
                        d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy,
                        d.programs.size() - skipped, skipped);
         }
-        fmt::print("programs: installed after SSP; 'autoinstall programs <release>' lists them and the skips\n");
-        fmt::print("media cache: {}\n", autoinstallCacheFolder());
+        host::print("programs: installed after SSP; 'autoinstall programs <release>' lists them and the skips\n");
+        host::print("media cache: {}\n", autoinstallCacheFolder());
         return;
     }
 
@@ -460,7 +461,7 @@ void SimulatorSession::autoinstall(const Args& a)
         if (!confirm(what + ". Continue?",
                      what + ": not done; use 'autoinstall " + d->id +
                          " --yes' to confirm from a command file or piped input")) {
-            fmt::print("autoinstall cancelled\n");
+            host::print("autoinstall cancelled\n");
             return;
         }
     }

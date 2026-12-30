@@ -6,6 +6,7 @@
 #include "Configuration/ConfigError.h"
 #include "Configuration/ModelTable.h"
 #include "Devices/SdlcLineStation.h"
+#include "Host/OperatorIo.h"
 #include "Host/SnusnuLink.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
@@ -146,7 +147,7 @@ Machine::Machine(const EmulatorConfig& cfg, const SessionBackends* sessionBacken
         std::string why;
         auto t = storage::openTapeBackend(cfg.tape->path, cfg.tape->readOnly, why);
         if (!t) throw configuration::ConfigError(cfg.tape->path, 0, "cannot be used as a tape: " + why);
-        if (!t->mountNote().empty()) fmt::print("tape0: {}\n", t->mountNote());
+        if (!t->mountNote().empty()) host::print("tape0: {}\n", t->mountNote());
         media_->tape.load(std::move(t));
     }
 
@@ -428,7 +429,7 @@ void Machine::startListeners()
         // TWX1 has no stations of ours, so nothing on it listens either way.
         for (auto& s : stations_)
             if (!s->isConsole() && s->backend().port() != 0 && !config.twx1Bus(s->port()))
-                fmt::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
+                host::print("station {}: per-station listener disabled; terminal multiplex is on\n", s->id());
         // Printers are untouched: a different 5250 family with different
         // record framing, and multiplexed printer attachment is not
         // implemented.

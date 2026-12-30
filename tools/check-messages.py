@@ -42,7 +42,7 @@ MESSAGE_CALLS = {
     "std::runtime_error", "std::invalid_argument", "std::logic_error", "std::out_of_range",
     "storageError", "stackError", "arrayRangeError", "FirmwareError", "MediaError", "ZipError",
     "ImageDiskError", "TapeIoError", "ConfigError", "fatal", "fail", "invalid", "problem", "bad",
-    "say", "log", "print", "fmt::print", "progress", "progress_", "warn", "warning", "error",
+    "say", "log", "print", "fmt::print", "host::print", "progress", "progress_", "warn", "warning", "error",
     "reportCheck", "failures.push_back", "setError", "printLine", "out", "emitLine",
 }
 TRACE_CALLS = {"refuse", "refuseText", "refuseWithoutNativeSvc", "event", "note"}

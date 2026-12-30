@@ -7,6 +7,7 @@
 // The naming rule: `cs` is control storage, an address space (`break cs
 // 6495`, `dis cs`); `csp` is the processor (`break csp src change`, `show
 // csp`); `cpu` is the MSP (`show cpu history`).
+#include "Host/OperatorIo.h"
 #include "Monitor/MonitorCli.h"
 
 #include <algorithm>
@@ -78,7 +79,7 @@ void MonitorCli::breakProcessorEvent(const std::vector<std::string>& a)
     const std::string usage = fmt::format(
         "break {0} src <hex>|change [report] | break {0} level <0-5|m> [report] | break {0} io <device>[-<device>] [report]",
         toLower(a[1]));
-    if (a.size() < 4) { fmt::print("{}\n", usage); return; }
+    if (a.size() < 4) { host::print("{}\n", usage); return; }
     const std::string kind = toLower(a[2]);
     CspCondition c;
     if (kind == "src") {
@@ -101,14 +102,14 @@ void MonitorCli::breakProcessorEvent(const std::vector<std::string>& a)
         c.last = dash == std::string::npos ? c.first : deviceArgument(range.substr(dash + 1));
         if (c.last < c.first) throw MonitorError("io: the last device is below the first");
     } else {
-        fmt::print("{}\n", usage);
+        host::print("{}\n", usage);
         return;
     }
     c.report = takeReportWord(a, 4);
-    if (a.size() > (c.report ? 5u : 4u)) { fmt::print("{}\n", usage); return; }
+    if (a.size() > (c.report ? 5u : 4u)) { host::print("{}\n", usage); return; }
     cp.core->debug().addCondition(c);
     cp.core->debugChanged();
-    fmt::print("breakpoint set on {} {}\n", cp.selector.empty() ? "csp" : "csp:" + cp.selector, c.text());
+    host::print("breakpoint set on {} {}\n", cp.selector.empty() ? "csp" : "csp:" + cp.selector, c.text());
 }
 
 // `break clear csp[:c0]`: that processor's event breakpoints.
@@ -120,7 +121,7 @@ void MonitorCli::breakClearProcessor(const std::vector<std::string>& a)
         n = cp.core->debug().clearConditions();
         cp.core->debugChanged();
     }
-    fmt::print("cleared {} event breakpoints on {}\n", n, toLower(a[2]));
+    host::print("cleared {} event breakpoints on {}\n", n, toLower(a[2]));
 }
 
 // `break cpu svc [<r>] [report]`, `break cpu stop [report]`: the MSP's
@@ -132,7 +133,7 @@ void MonitorCli::breakMspEvent(const std::vector<std::string>& a)
         throw MonitorError("break cpu needs the microcode CSP; this machine's CSP is " +
                            m_.config.cspType + " (use `trace svc`)");
     const char* usage = "break cpu svc [<hex R>] [report] | break cpu stop [report]";
-    if (a.size() < 3) { fmt::print("{}\n", usage); return; }
+    if (a.size() < 3) { host::print("{}\n", usage); return; }
     processors::microcode::MicrocodeControlProcessor::MspCondition c;
     std::size_t next = 3;
     if (equalsIgnoreCase(a[2], "svc")) {
@@ -142,20 +143,20 @@ void MonitorCli::breakMspEvent(const std::vector<std::string>& a)
             next = 4;
         }
     } else if (!equalsIgnoreCase(a[2], "stop")) {
-        fmt::print("{}\n", usage);
+        host::print("{}\n", usage);
         return;
     }
     c.report = takeReportWord(a, next);
-    if (a.size() > next + (c.report ? 1 : 0)) { fmt::print("{}\n", usage); return; }
+    if (a.size() > next + (c.report ? 1 : 0)) { host::print("{}\n", usage); return; }
     microcode->addMspCondition(c);
-    fmt::print("breakpoint set on cpu {}\n", c.text());
+    host::print("breakpoint set on cpu {}\n", c.text());
 }
 
 void MonitorCli::breakClearMsp()
 {
     auto* microcode = microcodeCsp();
     const std::size_t n = microcode != nullptr ? microcode->clearMspConditions() : 0;
-    fmt::print("cleared {} event breakpoints on cpu\n", n);
+    host::print("cleared {} event breakpoints on cpu\n", n);
 }
 
 // The event breakpoints of every processor, for `break list`.
@@ -191,7 +192,7 @@ void MonitorCli::installMspBreakReporter()
 {
     m_.msp().onBreakpointReport = [this](uint16_t iar, const std::string& description) {
         const machine::MspRegisters& r = m_.state.msp;
-        fmt::print("break {:04X}{}: {} instructions, IAR {:04X}, XR1 {:04X}, XR2 {:04X}, ARR {:04X}, PSR {:02X}\n", iar,
+        host::print("break {:04X}{}: {} instructions, IAR {:04X}, XR1 {:04X}, XR2 {:04X}, ARR {:04X}, PSR {:02X}\n", iar,
                    description.empty() ? "" : " (" + description + ")", m_.msp().instructionsExecuted(), r.iar, r.xr1,
                    r.xr2, r.arr, r.psr());
     };
@@ -203,25 +204,25 @@ void MonitorCli::showCspHistory(const CspProcessorView& cp, const std::vector<st
     const std::string what = toLower(a[2]);
     const CspDebug* d = cp.core->debugState();
     if (d == nullptr || d->historyCount() == 0) {
-        fmt::print("no {} history; `trace history` starts it\n", cp.space);
+        host::print("no {} history; `trace history` starts it\n", cp.space);
         return;
     }
     if (what == "hot") {
         const std::size_t n = countArgument(a, 3, kDefaultHotLines, "address count");
         const auto total = static_cast<double>(d->historyCount());
-        fmt::print("{} hottest {} addresses of the last {} instructions:\n", n, cp.space, d->historyCount());
+        host::print("{} hottest {} addresses of the last {} instructions:\n", n, cp.space, d->historyCount());
         for (const auto& [address, count] : d->hot(n)) {
             const std::string name = d->name(address);
-            fmt::print("  {} {:04X}  {:>6}  {:5.1f}%{}\n", cp.space, address, count, 100.0 * static_cast<double>(count) / total,
+            host::print("  {} {:04X}  {:>6}  {:5.1f}%{}\n", cp.space, address, count, 100.0 * static_cast<double>(count) / total,
                        name.empty() ? "" : "  " + name);
         }
         return;
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const std::vector<CspTraceRecord> records = d->history(n);
-    fmt::print("last {} {} instructions, oldest first: count level address word word2 src\n", records.size(),
+    host::print("last {} {} instructions, oldest first: count level address word word2 src\n", records.size(),
                cp.space);
-    fmt::print("{}", cspreport::historyRows(cp, n));
+    host::print("{}", cspreport::historyRows(cp, n));
 }
 
 // `show cpu history [n]` and `show cpu hot [n]`.
@@ -230,7 +231,7 @@ void MonitorCli::showMspHistory(const std::vector<std::string>& a)
     const std::string what = toLower(a[2]);
     const processors::MainStorageProcessor& msp = m_.msp();
     if (msp.historyCount() == 0) {
-        fmt::print("no MSP history; `trace history` starts it\n");
+        host::print("no MSP history; `trace history` starts it\n");
         return;
     }
     if (what == "hot") {
@@ -243,38 +244,38 @@ void MonitorCli::showMspHistory(const std::vector<std::string>& a)
             return x.second != y.second ? x.second > y.second : x.first < y.first;
         });
         if (v.size() > n) v.resize(n);
-        fmt::print("{} hottest IARs of the last {} MSP instructions:\n", n, all.size());
+        host::print("{} hottest IARs of the last {} MSP instructions:\n", n, all.size());
         for (const auto& [iar, count] : v)
-            fmt::print("  {:04X}  {:>6}  {:5.1f}%\n", iar, count,
+            host::print("  {:04X}  {:>6}  {:5.1f}%\n", iar, count,
                        100.0 * static_cast<double>(count) / static_cast<double>(all.size()));
         return;
     }
     const std::size_t n = countArgument(a, 3, kDefaultHistoryLines, "instruction count");
     const auto entries = msp.history(n);
-    fmt::print("last {} MSP instructions, oldest first: count IAR bytes\n", entries.size());
+    host::print("last {} MSP instructions, oldest first: count IAR bytes\n", entries.size());
     for (const auto& e : entries) {
         const processors::Instruction insn = processors::MainStorageProcessor::decodeHistory(e);
         std::string hex;
         for (std::size_t k = 0; k < e.length && k < e.raw.size(); ++k) hex += fmt::format("{:02x}", e.raw[k]);
-        fmt::print("{:010} {:04X}  {:<14} {}\n", e.count, e.iar, hex, insn.toString());
+        host::print("{:010} {:04X}  {:<14} {}\n", e.count, e.iar, hex, insn.toString());
     }
 }
 
 // `set csp[:c0] symbols <file>|off`.
 void MonitorCli::setCspSymbols(const CspProcessorView& cp, const std::vector<std::string>& a)
 {
-    if (a.size() != 4) { fmt::print("set {} symbols <file>|off\n", toLower(a[1])); return; }
+    if (a.size() != 4) { host::print("set {} symbols <file>|off\n", toLower(a[1])); return; }
     CspDebug& d = cp.core->debug();
     if (equalsIgnoreCase(a[3], "off")) {
         d.clearSymbols();
         cp.core->debugChanged();
-        fmt::print("{} symbols cleared\n", cp.space);
+        host::print("{} symbols cleared\n", cp.space);
         return;
     }
     std::string error;
     if (!d.loadSymbols(a[3], error)) throw MonitorError("symbols: " + error);
     cp.core->debugChanged();
-    fmt::print("{} symbols: {} loaded from {}\n", cp.space, d.symbolCount(), a[3]);
+    host::print("{} symbols: {} loaded from {}\n", cp.space, d.symbolCount(), a[3]);
 }
 
 }  // namespace sim36::monitor

@@ -11,6 +11,7 @@
 #include "Storage/Ebcdic.h"
 #include "Host/PrinterPdf.h"
 #include "Host/DataStream5250.h"
+#include "Host/OperatorIo.h"
 #include "Host/TerminalTypes.h"
 
 namespace sim36::host {
@@ -1078,9 +1079,9 @@ void WorkstationBackend::noteScreenSize(const std::shared_ptr<Telnet5250Session>
         if (wideWarned_.lock() == session) return;
         wideWarned_ = session;
     }
-    fmt::print("{}: SSP set 27x132, but {} is a {} display; connect as IBM-3477-FC or use a 24x80 device code\n",
+    host::print("{}: SSP set 27x132, but {} is a {} display; connect as IBM-3477-FC or use a 24x80 device code\n",
                label(), type, TerminalTypes::describe(screen));
-    std::fflush(stdout);
+    host::OperatorIo::current().flush();
 }
 
 // The guest has written to the display: whatever the client types from now
@@ -1522,7 +1523,7 @@ bool PrinterBackend::sendDataStream(const uint8_t* data, int offset, int length)
         streamPrinted_ = !renderTextBytes(data + offset, length).empty();
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(data, offset, length, console_, false))
-            fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
+            host::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         recordsSent_++;
         bytesSent_ += length;
         return true;
@@ -1728,11 +1729,11 @@ bool PrinterBackend::endJob()
 {
     if (output_ == "console") {
         for (const std::string& line : renderConsoleBytes(nullptr, 0, 0, console_, true))
-            fmt::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
+            host::print("{}: {}\n", label(), line == "\f" ? "[page break]" : line);
         console_.ideographic = false;
         if (!streamPrinted_) return true;
         streamPrinted_ = false;
-        fmt::print("{}: [end of job]\n", label());
+        host::print("{}: [end of job]\n", label());
         jobsEnded_++;
         return true;
     }
