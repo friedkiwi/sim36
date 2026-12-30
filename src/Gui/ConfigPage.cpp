@@ -226,7 +226,7 @@ void ConfigPage::create()
     ListView_SetExtendedListViewStyle(stations, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     GetClientRect(stations, &r);
     const int width = r.right - GetSystemMetrics(SM_CXVSCROLL);
-    const int shares[] = {20, 27, 23, 30};
+    const int shares[] = {20, 20, 34, 26};
     for (int i = 0; i < 4; ++i)
         addColumn(stations, i, text(static_cast<UINT>(IDS_CONFIG_COLUMN_STATION + i)), width * shares[i] / 100);
     HWND lines = forms_[Lines]->control(IDC_CFG_LINES);
@@ -242,6 +242,7 @@ void ConfigPage::create()
     for (int id = IDC_CFG_TWX1_0; id <= IDC_CFG_TWX1_7; ++id)
         Edit_SetCueBannerText(forms_[Network]->control(id), endpoint.c_str());
     SetWindowTextW(forms_[Lines]->control(IDC_CFG_LINE_JOIN), text(IDS_SNUSNU_JOIN).c_str());
+    tokenCue_.clear();
 
     showing_ = false;
     selectForm(form_);
@@ -482,8 +483,11 @@ void ConfigPage::showLines()
     const std::wstring cue = source.empty() ? std::wstring()
                                             : text(source.rfind("env:", 0) == 0 ? IDS_TOKEN_VARIABLE : IDS_TOKEN_FILE,
                                                    widen(source.substr(colon + 1)));
-    if (cue != tokenCue_) Edit_SetCueBannerText(form.control(IDC_CFG_LINE_TOKEN), cue.c_str());
-    tokenCue_ = cue;
+    if (cue != tokenCue_) {
+        Edit_SetCueBannerText(form.control(IDC_CFG_LINE_TOKEN), cue.c_str());
+        InvalidateRect(form.control(IDC_CFG_LINE_TOKEN), nullptr, TRUE);
+        tokenCue_ = cue;
+    }
     const bool typed = !draft_.value({"communications", line_, "snusnu-token"}).empty();
     ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), typed ? SW_SHOWNA : SW_HIDE);
     // A problem in the dialog behind the button.
@@ -656,9 +660,7 @@ void ConfigPage::clicked(int id, int notification)
         show(true);
         break;
     case IDC_CONFIG_COMMANDS: showCommands(); break;
-    case IDC_CONFIG_RESET:
-        if (askYesNo(shell_.window(), text(IDS_CONFIG_RESET_ASK))) shell_.command("reset");
-        break;
+    case IDC_CONFIG_RESET: shell_.command("reset"); break;   // it asks
     // As in the Media menu.
     case IDC_CFG_DISKETTE_INSERT: SendMessageW(shell_.window(), WM_COMMAND, IDM_DISKETTE_INSERT, 0); break;
     case IDC_CFG_DISKETTE_EJECT: SendMessageW(shell_.window(), WM_COMMAND, IDM_DISKETTE_EJECT, 0); break;

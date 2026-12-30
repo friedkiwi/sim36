@@ -182,17 +182,27 @@ The jobs SSP has printed, not SSP's own spool queue.
 
 ### Configuration
 
-Pages: Machine, Storage, Stations, Network, Communications, Advanced.
+Pages: Machine; Disk, Diskette, Tape; Stations; Network; Communication
+Lines; Advanced.
 
-- Choices come from the core's tables, so only valid ones are offered.
+- Choices come from the core's tables, so only valid ones are offered. Each
+  has one short label: no keyword with a description after it, no device code.
+  The labels are in `Gui/Model/ChoiceLabels` and the resource file.
+- DBCS displays are not offered. A value that is set but not offered stays,
+  as the current choice.
+- Disks, stations and lines have Add or Attach and Remove buttons; the diskette
+  and tape drives have those of the Media menu.
 - Edits go to a draft. Apply checks the whole draft and commits it in one
   step; an error is shown beside its field.
-- With a machine constructed the fields are read-only, and a line says to reset
-  the machine first.
+- With a machine constructed the fields are read-only, and a bar offers Reset
+  Machine.
 - The draft follows the session's definition until it is edited. Open, New and
   Exit ask before edits are lost.
 - Show Commands lists the draft as `save config` writes it.
-- A typed router credential is marked as not saved.
+- A line has Connect to snusnu and a masked token field; the defaults do the
+  rest. Endpoint, CA file, local CP and partner are under Advanced settings.
+  A token from a variable or a file stays until one is typed: the field shows
+  the name of its source, never the token. A typed one is marked as not saved.
 - Apply leaves the diskette and tape drives alone; they have their own
   commands. A listener that cannot open does not undo it: the draft is applied
   and the field gets a warning, as at the prompt.

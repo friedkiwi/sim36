@@ -7,3 +7,5 @@
   or starts empty.
 - File > Save in the Windows GUI asks before it drops comments or commands from a
   file.
+- The choices on the Windows GUI's Configuration tab have one short label each,
+  and a snusnu line needs only its token.
