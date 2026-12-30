@@ -3,6 +3,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <set>
 
 #include "Gui/Model/ChoiceLabels.h"
@@ -11,6 +13,7 @@
 #include "Gui/Model/TaskFeed.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/SimulatorSession.h"
+#include "TempPath.h"
 
 using namespace sim36;
 using configuration::EmulatorConfig;
@@ -80,6 +83,39 @@ TEST_CASE("the draft follows the session until it has edits")
     d.revert();
     CHECK(d.value(Field::advanced("task-work-area-sectors")) == "100");
     CHECK_FALSE(d.edited());
+}
+
+TEST_CASE("a draft with edits takes what else the session changed")
+{
+    ConfigDraft d = draftOf(builtIn());
+    d.set(Field::advanced("task-work-area-sectors"), "90");
+    d.set(stationField("0.3", "listen"), "127.0.0.1:5999");
+    EmulatorConfig session = builtIn();
+    session.iplType = "attend";
+    session.multiplexPort = 2400;
+    session.firmwarePaths["5362"] = "a.bin";
+    session.findStation(0, 2)->listenPort = 5250;
+    session.findStation(0, 3)->listenPort = 5251;
+    session.stations.erase(std::find_if(session.stations.begin(), session.stations.end(),
+                                        [](const auto& s) { return s.id() == "0.6"; }));
+    configuration::StationConfig added;
+    added.port = 1;
+    added.address = 4;
+    session.stations.push_back(added);
+    CHECK(d.follow(session));
+    CHECK(d.edited());
+    const EmulatorConfig& c = d.config();
+    CHECK(c.iplType == "attend");
+    CHECK(c.multiplexPort == 2400);
+    CHECK(c.firmwarePaths.at("5362") == "a.bin");
+    CHECK(c.findStation(0, 2)->listenPort == 5250);
+    CHECK(c.findStation(0, 6) == nullptr);
+    CHECK(c.findStation(1, 4) != nullptr);
+    // What was edited here stays: the number, and the whole station 0.3.
+    CHECK(c.taskWorkAreaSectors == 90);
+    CHECK(c.findStation(0, 3)->listenPort != 5251);
+    d.revert();
+    CHECK(d.config().findStation(0, 3)->listenPort == 5251);
 }
 
 TEST_CASE("a model the IPL detects reaches a draft with edits")
@@ -339,6 +375,43 @@ TEST_CASE("a new machine prints to the tray")
     }
     CHECK(printers > 0);
     CHECK(configuration::checkDraft(c, true).empty());
+}
+
+TEST_CASE("the open file: unsaved settings, a file read in part, and one another program changed")
+{
+    using Overwrite = gui::OpenFile::Overwrite;
+    const auto folder = std::filesystem::temp_directory_path() / ("sim36-open-file-" + sim36::test::processTag());
+    std::filesystem::create_directories(folder);
+    const std::string path = (folder / "machine.sim").string(), other = (folder / "other.sim").string();
+    std::ofstream(path) << "set machine model 5362\n";
+    std::ofstream(other) << "x\n";
+    gui::OpenFile f;
+    f.opening(path);
+    f.opened(true, "a");
+    CHECK_FALSE(f.unsaved("a"));
+    CHECK(f.unsaved("b"));
+    CHECK(f.overwrite(path) == Overwrite::Safe);
+    CHECK(f.overwrite((folder / "." / "machine.sim").string()) == Overwrite::Safe);
+    std::ofstream(path, std::ios::app) << "set machine ipl-type attend\n";
+    CHECK(f.overwrite(path) == Overwrite::Changed);
+    CHECK(f.overwrite((folder / "." / "machine.sim").string()) == Overwrite::Changed);
+    CHECK(f.overwrite(other) == Overwrite::Safe);
+    f.saved(path, "b");
+    CHECK(f.overwrite(path) == Overwrite::Safe);
+    CHECK_FALSE(f.unsaved("b"));
+    f.opening(path);
+    f.opened(false, "a");
+    CHECK(f.overwrite(path) == Overwrite::Unread);
+    std::filesystem::remove(path);
+    CHECK(f.overwrite(path) == Overwrite::Safe);
+    std::filesystem::remove_all(folder);
+
+    CHECK(gui::endsSession(" QUIT"));
+    CHECK(gui::endsSession("exit"));
+    CHECK(gui::endsSession("panic"));
+    CHECK_FALSE(gui::endsSession("show quit"));
+    CHECK_FALSE(gui::endsSession("'"));
+    CHECK_FALSE(gui::endsSession(""));
 }
 
 TEST_CASE("what saving over a file loses")

@@ -62,7 +62,7 @@ private:
 
     void print();
     void saveAs();
-    void change(const Change& what, const std::vector<const TrayJob*>& jobs);
+    void change(const Change& what, const std::vector<std::pair<std::string, std::string>>& jobs);   // folder, job
     void clearAll();
     void endJob();
     void useTray();

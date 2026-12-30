@@ -49,7 +49,9 @@ Both programs open and save the same command files (`save config`).
   differs from the defaults.
 - `save config` drops comments and commands such as `ipl`. The GUI warns
   before it replaces a file that holds more than `save config` would write,
-  and offers Save As.
+  that was not read to its end, or that another program has changed.
+- Exit, Open, New, `quit` and `panic` ask to save settings that the file does
+  not have. A changed diskette or tape alone does not count.
 - Window position, fonts and colours are per-user settings, not in the file.
 
 ## Terminals
@@ -129,7 +131,7 @@ its right end, in red digits like the panel's; it is dark without a machine.
 Toolbar: IPL (with IPL paused), Start, Stop, Reset, Diskette, Tape and, set
 apart, Panic. A button is off when its command would be refused. After a
 panic dump the GUI offers a new session. Function keys go to the terminal
-that has the focus.
+that has the focus. Stop also ends a long command such as `wait` or `step`.
 
 Diskette and Tape, in the toolbar and in the Media menu, have New: a file and
 a diskette type or a volume ID. It writes the blank medium with `create` and
@@ -169,6 +171,8 @@ connected since, traffic. Clients still on the station menu have a row.
 
 Both ask first. The console is never switched off: Disconnect closes only its
 client, and Reset repaints it. GUI terminals have Reset in their context menu.
+`disconnect station` switches a GUI terminal's display off, which `save
+snapshot` needs on the advanced36 CSP; Reset switches it on.
 
 ### Printers
 
@@ -200,8 +204,9 @@ Lines; Advanced.
   step; an error is shown beside its field.
 - With a machine constructed the fields are read-only, and a bar offers Reset
   Machine.
-- The draft follows the session's definition until it is edited. Open, New and
-  Exit ask before edits are lost, and Save before it leaves them out.
+- The draft follows the session's definition. An edited setting keeps the edit;
+  the others still follow. Open, New and Exit ask before edits are lost, and
+  Save and IPL before they leave them out.
 - A page that does not fit the window scrolls.
 - Show Commands lists the draft as `save config` writes it.
 - A line has Connect to snusnu and a masked token field; the defaults do the

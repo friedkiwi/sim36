@@ -138,7 +138,7 @@ void SessionController::loop()
         } catch (const std::exception& e) {
             result.error = e.what();
         }
-        if (!result.error.empty()) host::print("error: {}\n", result.error);
+        if (!result.error.empty() && !item.quiet) host::print("error: {}\n", result.error);
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
         if (!item.quiet) {

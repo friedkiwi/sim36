@@ -27,7 +27,7 @@ public:
     void sessionEnded() override;
     void refresh(const monitor::SessionStatus& status) override;
     bool mayClose() override;
-    bool maySave() override;
+    bool mayGoWithout(UINT question) override;
     void setLocked(bool locked) override;
 
 private:

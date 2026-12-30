@@ -647,6 +647,12 @@ void MonitorCli::step(const std::vector<std::string>& a)
         n = hex ? parseHexArgument(s, "step count", kMaxStep) : parseDecimalArgument(s, "step count", 1, kMaxStep);
     }
     if (n < 1) throw MonitorError("step count must be positive");
+    struct Stepping {
+        std::atomic<bool>& on;
+        explicit Stepping(std::atomic<bool>& flag) : on(flag) { on.store(true); }
+        ~Stepping() { on.store(false); }
+    } stepping(stepping_);
+    const host::CancellationToken& cancellation = host::OperatorIo::current().cancellation();
     // A fault or refused SVC deliberately sets the processor stop latch;
     // stepping is the bounded way to continue after inspecting that state.
     // Parked at the no-task exit the MSP holds no task's registers: only
@@ -664,6 +670,7 @@ void MonitorCli::step(const std::vector<std::string>& a)
         host::print("stepped {} CSP instructions\n", microcode->state().instructions - before);
         if (microcode->state().stop == processors::microcode::CspStop::None)
             host::print("{}\n", microcode->statusText());
+        cancellation.check();
         return;
     }
     if (!(m_.msp().stopped() && m_.controlProcessor().parkedIdle())) m_.msp().start();
@@ -672,7 +679,8 @@ void MonitorCli::step(const std::vector<std::string>& a)
         host::print("stopped after {} instructions: {}\n", total,
                    m_.msp().stopReason().empty() ? "stopped" : m_.msp().stopReason());
     else
-        host::print("stepped {} instructions: limit reached\n", total);
+        host::print("stepped {} instructions: {}\n", total, cancellation.cancelled() ? "cancelled" : "limit reached");
+    cancellation.check();
 }
 
 // Execution breakpoints: `break <hexaddr> [name]`, `break list`, `break
@@ -1422,6 +1430,11 @@ void cardPanelCommand(MicrocodeControlProcessor& mc, processors::microcode::Pane
         else if (k == "stop")
             throw MonitorError("the 5362 panel has no Stop key; functions B-E stop the CSP, or use `stop`");
         else throw MonitorError("press panel: the key must be load, start, stop, enter, display, select or input");
+        if (k == "input" && card.display().find_first_not_of("0123456789ABCDEF") == std::string::npos) {
+            // Load reads the digits from here.
+            mc.operatorPanel().clearEntry();
+            mc.operatorPanel().enterHex(card.display());
+        }
         if (k == "input" || k == "select")
             host::print("panel: function {}, display [{}]\n", card.functionDigit(), card.display());
         else

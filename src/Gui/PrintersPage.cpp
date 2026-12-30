@@ -520,8 +520,8 @@ void PrintersPage::updateActions()
         int id;
         bool on;
     } states[] = {
-        {bar_, IDM_JOB_PRINT, one && jobKey(*jobs.front()) == open_ && preview_->pages() > 0},
-        {bar_, IDM_JOB_SAVE_AS, one},
+        {bar_, IDM_JOB_PRINT, one && ended && jobKey(*jobs.front()) == open_ && preview_->pages() > 0},
+        {bar_, IDM_JOB_SAVE_AS, one && ended},
         {bar_, IDM_JOB_MARK_READ, any(isUnread)},
         {bar_, IDM_JOB_MARK_UNREAD, any([](const TrayJob& j) { return j.job.read; })},
         {bar_, IDM_JOB_DELETE, ended},
@@ -567,17 +567,21 @@ void PrintersPage::command(int id)
     case IDM_JOB_MARK_READ:
     case IDM_JOB_MARK_UNREAD: {
         const bool read = id == IDM_JOB_MARK_READ;
-        std::vector<const TrayJob*> jobs;
+        std::vector<std::pair<std::string, std::string>> jobs;
         for (const TrayJob* j : selected())
-            if (j->job.state != JobState::Printing) jobs.push_back(j);
+            if (j->job.state != JobState::Printing) jobs.emplace_back(j->folder, j->job.id);
         change([read](host::PrintTray& t, const std::string& job, std::string& error) { return t.setRead(job, read, error); },
                jobs);
         break;
     }
     case IDM_JOB_DELETE: {
-        std::vector<const TrayJob*> jobs;
+        std::vector<std::pair<std::string, std::string>> jobs;
         for (const TrayJob* j : selected())
-            if (j->job.state != JobState::Printing) jobs.push_back(j);
+            if (j->job.state != JobState::Printing) jobs.emplace_back(j->folder, j->job.id);
+        // The list may change while the question is up.
+        if (jobs.empty() || !askYesNo(shell_.window(), jobs.size() == 1 ? text(IDS_JOB_DELETE_ONE)
+                                                                         : text(IDS_JOB_DELETE_MANY, std::to_wstring(jobs.size()))))
+            break;
         change([](host::PrintTray& t, const std::string& job, std::string& error) { return t.remove(job, error); }, jobs);
         break;
     }
@@ -594,14 +598,12 @@ void PrintersPage::command(int id)
     }
 }
 
-void PrintersPage::change(const Change& what, const std::vector<const TrayJob*>& jobs)
+void PrintersPage::change(const Change& what, const std::vector<std::pair<std::string, std::string>>& jobs)
 {
-    std::vector<std::pair<std::string, std::string>> named;
-    for (const TrayJob* j : jobs) named.emplace_back(j->folder, j->job.id);
     auto error = std::make_shared<std::string>();
     worker_->post(
-        [what, named, error] {
-            for (const auto& job : named) {
+        [what, jobs, error] {
+            for (const auto& job : jobs) {
                 host::PrintTray t = tray(job.first);
                 std::string why;
                 if (!what(t, job.second, why) && error->empty()) *error = why;

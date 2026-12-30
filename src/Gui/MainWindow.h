@@ -1,12 +1,14 @@
 // The program's one window: menu, toolbar, tabs and status bar.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "Gui/GuiIo.h"
+#include "Gui/Model/MachineFile.h"
 #include "Gui/NewMachineWizard.h"
 #include "Gui/Page.h"
 #include "Gui/SrcDisplay.h"
@@ -30,9 +32,10 @@ public:
     HWND window() const override { return window_; }
     monitor::SessionController& controller() override { return *controller_; }
     void command(const std::string& line) override;
+    void typed(const std::string& line) override;
     void run(monitor::SessionController::Work work, Done done) override;
     void poll(monitor::SessionController::Work work, Done done) override;
-    void withTerminals(const std::function<void(host::LocalTerminals&)>& use) override { controller_->withTerminals(use); }
+    void withTerminals(const std::function<void(host::LocalTerminals&)>& use) override { if (controller_) controller_->withTerminals(use); }
     void definitionChanged() override {}
     void selectPage(Page& page) override;
     void titleChanged(Page& page) override;
@@ -73,13 +76,19 @@ private:
     void onStarted(const std::string& file, const std::string& error);
     void onEnded();
     void open(const std::wstring& file);
-    void save(bool as);
+    // Then `saved`, when the file was written.
+    void save(bool as, std::function<void()> saved = nullptr);
     void attach(const char* device, UINT filter);
-    bool mayClose();
-    // Ask before saving over a file loses what is not a setting.
+    // Do what ends the session, after asking about what it would lose.
+    // `stops`: a running machine or command is asked about too.
+    void leave(bool stops, std::function<void()> go);
+    // Windows is shutting down.
+    void endNow();
+    // Ask before saving over a file loses something in it.
     bool maySaveOver(const std::wstring& file);
     // Every page lets go of unfinished work.
     bool pagesMayClose();
+    bool pagesMayGoWithout(UINT question);
 
     // ---- tasks and installations
     void onTasks();
@@ -103,6 +112,7 @@ private:
     std::vector<TerminalPage*> terminals_;   // in pages_ too
     std::map<long long, Done> waiting_;
     std::wstring file_;
+    OpenFile onDisk_;
     bool sessionOpen_ = false;
     monitor::SessionStatus shown_;
     std::unique_ptr<TaskWindow> download_;   // the dialog of a download

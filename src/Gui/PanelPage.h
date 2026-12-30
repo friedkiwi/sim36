@@ -53,6 +53,7 @@ private:
     monitor::SessionStatus status_;
     bool locked_ = false;
     bool polling_ = false;
+    ULONGLONG polled_ = 0;
 };
 
 }  // namespace sim36::gui

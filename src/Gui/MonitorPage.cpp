@@ -144,8 +144,7 @@ void MonitorPage::enter()
     if (!monitor::CommandRegistry::carriesSecret(command) && (history_.empty() || history_.back() != line))
         history_.push_back(line);
     recalled_ = history_.size();
-    // The error shows in the output, as at the prompt.
-    shell_.controller().submit(command);
+    shell_.typed(command);
 }
 
 void MonitorPage::recall(int step)

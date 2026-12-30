@@ -34,7 +34,8 @@ public:
     using Choice = configuration::choices::Choice;
 
     // The session's definition as it is now.  A draft without edits becomes
-    // it; one with edits keeps them.  True when the draft changed.
+    // it; one with edits keeps them and takes what else the session changed.
+    // True when the draft changed.
     bool follow(const Config& session);
     // Start again from `session`; edits are lost.
     void reset(const Config& session);

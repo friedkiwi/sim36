@@ -615,9 +615,9 @@ bool ConfigPage::mayClose()
     return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(IDS_CONFIG_DISCARD));
 }
 
-bool ConfigPage::maySave()
+bool ConfigPage::mayGoWithout(UINT question)
 {
-    return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(IDS_CONFIG_SAVE_WITHOUT));
+    return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(question));
 }
 
 void ConfigPage::apply()

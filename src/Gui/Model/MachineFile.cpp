@@ -1,6 +1,10 @@
 #include "Gui/Model/MachineFile.h"
 
 #include <algorithm>
+#include <exception>
+
+#include "Monitor/CommandLine.h"
+#include "Monitor/CommandRegistry.h"
 
 namespace sim36::gui {
 
@@ -26,6 +30,59 @@ FileLoss fileLoss(const std::vector<monitor::UnsavedLine>& lines)
         else if (l.verb.empty()) loss.comments = true;
     }
     return loss;
+}
+
+std::optional<OpenFile::Stamp> OpenFile::stampOf(const std::string& path)
+{
+    if (path.empty()) return std::nullopt;
+    const std::filesystem::path file = std::filesystem::u8path(path);
+    std::error_code size, time;
+    Stamp s;
+    s.size = std::filesystem::file_size(file, size);
+    s.written = std::filesystem::last_write_time(file, time);
+    if (size || time) return std::nullopt;
+    return s;
+}
+
+void OpenFile::opening(const std::string& path)
+{
+    path_ = path;
+    stamp_ = stampOf(path);
+}
+
+void OpenFile::opened(bool complete, const std::string& settings)
+{
+    complete_ = complete;
+    settings_ = settings;
+}
+
+void OpenFile::saved(const std::string& path, const std::string& settings)
+{
+    opening(path);
+    opened(true, settings);
+}
+
+OpenFile::Overwrite OpenFile::overwrite(const std::string& path) const
+{
+    if (path.empty()) return Overwrite::Safe;
+    std::error_code ec;
+    if (path != path_ && !std::filesystem::equivalent(std::filesystem::u8path(path), std::filesystem::u8path(path_), ec))
+        return Overwrite::Safe;
+    const std::optional<Stamp> now = stampOf(path);
+    if (!now) return Overwrite::Safe;   // gone: nothing to lose
+    if (!complete_) return Overwrite::Unread;
+    return now == stamp_ ? Overwrite::Safe : Overwrite::Changed;
+}
+
+bool endsSession(const std::string& line)
+{
+    try {
+        const std::vector<std::string> words = monitor::CommandRegistry::canonicalize(monitor::CommandLine::tokenize(line));
+        return !words.empty() &&
+               (monitor::equalsIgnoreCase(words[0], "quit") || monitor::equalsIgnoreCase(words[0], "panic"));
+    } catch (const std::exception&) {
+        return false;   // the session says what is wrong with it
+    }
 }
 
 }  // namespace sim36::gui

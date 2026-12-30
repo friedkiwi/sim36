@@ -2,7 +2,10 @@
 // program, and hanging up on or power cycling a station's client.
 #include <doctest/doctest.h>
 
-#ifndef _WIN32
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -225,7 +228,6 @@ TEST_CASE("station access: without GUI terminals their stations are on the multi
     }
 }
 
-#ifndef _WIN32
 TEST_CASE("station access: hanging up on a client that has no station")
 {
     Capture io;
@@ -238,8 +240,9 @@ TEST_CASE("station access: hanging up on a client that has no station")
     at.sin_family = AF_INET;
     at.sin_port = htons(2597);
     at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    int clients[2];
-    for (int& c : clients) {
+    using Socket = decltype(::socket(0, 0, 0));
+    Socket clients[2];
+    for (Socket& c : clients) {
         c = ::socket(AF_INET, SOCK_STREAM, 0);
         REQUIRE(::connect(c, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
     }
@@ -262,12 +265,53 @@ TEST_CASE("station access: hanging up on a client that has no station")
     // Closed at the client's end too, after what was sent before.
     uint8_t b[64];
     int got = 1;
-    while (got > 0 && host::Sockets::waitReadable(clients[0], 3000)) got = host::Sockets::recv(clients[0], b, sizeof b);
+    while (got > 0 && host::Sockets::waitReadable(static_cast<host::SocketHandle>(clients[0]), 3000))
+        got = host::Sockets::recv(static_cast<host::SocketHandle>(clients[0]), b, sizeof b);
     CHECK(got <= 0);
     CHECK(refusal(s, "disconnect client " + peer).find("no client") != std::string::npos);
-    for (int c : clients) host::Sockets::close(c);
+    for (const Socket c : clients) host::Sockets::close(static_cast<host::SocketHandle>(c));
 }
-#endif
+
+TEST_CASE("station access: a GUI terminal is switched off for a snapshot and on again")
+{
+    Capture io;
+    const Folder folder;
+    const std::string disk = (folder.dir / "disk.img").string();
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    const std::string file = (folder.dir / "point.s36").string();
+    SimulatorSession s;
+    s.setGuiTerminals(true);
+    s.execute("set terminal gui on");
+    s.execute("set station 0.0 role console");
+    s.execute("set station 0.2 role display");
+    s.execute("attach disk0 '" + disk + "' overlay");
+    s.activateConfiguredServices();
+    CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 is not switched on");
+    s.execute("ipl pause");
+    CHECK(refusal(s, "save snapshot '" + file + "'") ==
+          "save snapshot cannot capture a connected display; use 'disconnect station 0.2' first");
+    CHECK(refusal(s, "disconnect station 0.0") == "disconnect station: the console stays on in this program");
+
+    int closed = 0;
+    REQUIRE(s.localTerminals().attach("0.2", {nullptr, [&] { closed++; }}));
+    s.execute("disconnect station 0.2");
+    CHECK(closed == 1);
+    CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 is not switched on");
+    CHECK(refusal(s, "save snapshot '" + file + "'").empty());
+    // The tab stays, and finds a session once the display is on.
+    CHECK(s.status().guiStations == std::vector<std::string>{"0.0", "0.2"});
+    CHECK_FALSE(s.localTerminals().attach("0.2", {}));
+    s.execute("reset station 0.2");
+    CHECK(io.count("station 0.2: display switched on\n") == 1);
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+
+    // A new machine starts with every display on.
+    s.execute("disconnect station 0.2");
+    s.execute("load snapshot '" + file + "'");
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+}
 
 TEST_CASE("terminal listeners: the stations with a port of their own, then the TWX1 buses")
 {

@@ -609,6 +609,8 @@ TEST_CASE("snapshot: a running microcode CSP machine is saved and restored, and 
     std::error_code ec;
     fs::remove_all(loaded.mediaDirectory, ec);
     CHECK(second.word(0x0200) == 0xBEEF);
+    // The panel is lit before the machine runs.
+    CHECK(second.machine->state.displayedSrc() == second.csp().core().registers().src());
     CHECK(second.state().instructions == first.state().instructions);
     CHECK(second.machine->msp().instructionsExecuted() == first.machine->msp().instructionsExecuted());
     CHECK(firstDifference(second.csp().saveCheckpoint(), first.csp().saveCheckpoint()) == -1);

@@ -10,6 +10,7 @@ namespace sim36::gui {
 namespace {
 
 constexpr wchar_t kClass[] = L"Sim36Panel";
+constexpr ULONGLONG kPollMilliseconds = 200;
 
 // The panel's face, in its own units.
 constexpr int kWidth = 900, kHeight = 400;
@@ -368,7 +369,7 @@ void PanelPage::drawButton(const DRAWITEMSTRUCT& item) const
 
 void PanelPage::refresh(const monitor::SessionStatus& status)
 {
-    const bool changed = status_.constructed != status.constructed || status_.running != status.running ||
+    const bool changed = status_.open != status.open || status_.constructed != status.constructed || status_.running != status.running ||
                          status_.src != status.src || status_.diskette != status.diskette;
     status_ = status;
     if (changed) update();
@@ -376,8 +377,11 @@ void PanelPage::refresh(const monitor::SessionStatus& status)
         show(std::nullopt);
         return;
     }
-    if (polling_ || !IsWindowVisible(window_)) return;
+    // Every finished poll refreshes the page again, so the clock decides.
+    const ULONGLONG now = GetTickCount64();
+    if (polling_ || !IsWindowVisible(window_) || now - polled_ < kPollMilliseconds) return;
     polling_ = true;
+    polled_ = now;
     auto state = std::make_shared<std::optional<monitor::PanelState>>();
     shell_.poll([state](monitor::SimulatorSession& session) { *state = session.panelState(); },
                 [this, state](const Shell::Result&) {

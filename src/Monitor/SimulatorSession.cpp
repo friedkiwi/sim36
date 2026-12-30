@@ -255,6 +255,8 @@ void SimulatorSession::executeFile(const std::string& path, bool echo)
         while (std::getline(in, line)) {
             ++lineNo;
             if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (host::OperatorIo::current().cancellation().cancelled())
+                throw host::Cancelled(fmt::format("{}:{}: cancelled", key, lineNo));
             if (echo) host::print("{}{}\n", kPrompt, CommandRegistry::redactCommandLine(line));
             try {
                 execute(line);
@@ -571,6 +573,8 @@ void SimulatorSession::constructMachine(bool detectModel)
     // W3 while the machine was stopped must BE on W3 when the guest looks,
     // without reconnecting.
     if (multiplexer_) multiplexer_->rebind();
+    // A display that was switched off is on again with a new machine.
+    for (const std::string& id : localTerminals_.stations()) localTerminals_.renew(id);
     localTerminals_.rebind(machine_->guiStations());
     machine_->startListeners();
 }
@@ -1108,8 +1112,13 @@ void SimulatorSession::disconnect(const Args& a)
 void SimulatorSession::disconnectStation(const Args& a)
 {
     const StationConfig& s = connectableStation(a[2], "disconnect station");
-    if (routeOf(s) == StationRoute::Gui)
-        throw MonitorError(fmt::format("disconnect station: station {} is a GUI terminal; use 'reset station {}'", s.id(), s.id()));
+    if (routeOf(s) == StationRoute::Gui) {
+        if (s.isConsole()) throw MonitorError("disconnect station: the console stays on in this program");
+        if (!machine_ || !localTerminals_.switchOff(s.id()))
+            throw MonitorError(fmt::format("disconnect station: station {} is not switched on", s.id()));
+        host::print("station {}: display switched off; 'reset station {}' switches it on\n", s.id(), s.id());
+        return;
+    }
     bool closed = multiplexer_ && multiplexer_->disconnectClient(s.id());
     if (auto it = stationBackends_.find(s.id()); !closed && it != stationBackends_.end())
         closed = it->second->disconnectClient();
@@ -1132,6 +1141,13 @@ void SimulatorSession::resetStation(const Args& a)
         if (!display->repaintConsole())
             throw MonitorError(fmt::format("reset station: station {} has no client", s.id()));
         host::print("station {}: console repainted\n", s.id());
+        return;
+    }
+    if (routeOf(s) == StationRoute::Gui && localTerminals_.renew(s.id())) {
+        localTerminals_.rebind(machine_->guiStations());
+        // One the guest has not seen go off yet goes off first.
+        if (display->powerOffPending()) display->powerCycle();
+        host::print("station {}: display switched on\n", s.id());
         return;
     }
     if (!display->powerCycle())
@@ -1420,6 +1436,15 @@ void SimulatorSession::publishView()
     now.volume = definition_.volumePath;
     now.diskette = definition_.diskettePath;
     if (definition_.tape) now.tape = definition_.tape->path;
+    try {
+        configuration::EmulatorConfig settings = definition_;
+        settings.diskettePath.clear();
+        settings.disketteReadOnly = false;
+        settings.tape.reset();
+        now.settings = ConfigurationRenderer::renderReplay(settings);
+    } catch (const std::invalid_argument&) {
+        // A value `save config` refuses.
+    }
     now.multiplexerEndpoint = multiplexerEndpoint();
     // The drives are the guest thread's while it runs; a command that changes
     // a medium runs, and publishes, on that thread.

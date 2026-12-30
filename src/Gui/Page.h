@@ -21,6 +21,8 @@ public:
     virtual monitor::SessionController& controller() = 0;
     // Run a monitor command; an error is also shown in a message box.
     virtual void command(const std::string& line) = 0;
+    // A line typed at the monitor: its error shows in the output only.
+    virtual void typed(const std::string& line) = 0;
     // The same for work that is not a command.  `done` runs on the window
     // thread afterwards; it replaces the message box.
     virtual void run(monitor::SessionController::Work work,
@@ -68,9 +70,9 @@ public:
     // The session is about to be replaced or the program to end.  A page
     // with work that would be lost asks, and says whether to go on.
     virtual bool mayClose() { return true; }
-    // The definition is about to be saved, without what a page has not
-    // applied.  The same question.
-    virtual bool maySave() { return true; }
+    // The definition is about to be used without what a page has not
+    // applied.  The page asks `question` when that is so.
+    virtual bool mayGoWithout(UINT /*question*/) { return true; }
     // An installation has the machine: show it, but take no input.
     virtual void setLocked(bool /*locked*/) {}
 

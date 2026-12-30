@@ -349,6 +349,11 @@ bool MonitorCli::refuseWithoutNativeSvc(const char* verb)
 
 // ---- the driver loop ----------------------------------------------------
 
+bool MonitorCli::stopAsked() const
+{
+    return liveStopRequested_.load() || (stepping_.load() && host::OperatorIo::current().cancellation().cancelled());
+}
+
 long long MonitorCli::driveMachine(long long cap) { return driveMachine(cap, 0); }
 
 // Which loop runs the machine is the control processor's kind.  The native
@@ -408,7 +413,7 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     machine::RealTimePacer linkPacer;
     while (total < cap) {
         if (livePending_.load() != 0) pumpLiveWork();
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         if (hasDeadline && clock::now() >= deadline) break;
         const long long slice = std::min(kSlice, cap - total);
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
@@ -484,7 +489,7 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 // same position a slightly earlier real one would, rather
                 // than reordering that chain against itself.
                 if (livePending_.load() != 0) pumpLiveWork();
-                if (liveStopRequested_.load()) break;
+                if (stopAsked()) break;
                 // The preemption point is where a post made by host work
                 // (here or from a live monitor command) gets its switch.
                 if (csp->hostDispatchPending()) csp->dispatchAtHostBoundary("host work at preemption point");
@@ -535,7 +540,7 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 }
             }
         }
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         if (csp != nullptr && csp->systemPowerOffRequested()) break;
         if (csp == nullptr || !m_.msp().stopped() || !csp->idleEventWait()) break;  // fault, or capped
         recordWorkstationNativeState("driver-idle");
@@ -543,7 +548,7 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
         // consumed by the very delivery chain that follows, in the same
         // pass, exactly as a socket-side response would be.
         if (livePending_.load() != 0) pumpLiveWork();
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         // Native timers share the appliance event pump, but their exact
         // second-level disposition decides whether execution resumes: only
         // an expiry that readied an SSP task resumes it, so elapsed wall

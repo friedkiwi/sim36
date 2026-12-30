@@ -237,9 +237,12 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
     }
     case WM_APP_ENDED: onEnded(); return 0;
     case WM_CLOSE:
-        if (mayClose()) DestroyWindow(window_);
+        leave(true, [this] { DestroyWindow(window_); });
         return 0;
     case WM_QUERYENDSESSION: return TRUE;
+    case WM_ENDSESSION:
+        if (wp != 0) endNow();
+        return 0;
     case WM_DESTROY: {
         WINDOWPLACEMENT place{};
         place.length = sizeof place;
@@ -471,12 +474,19 @@ void MainWindow::command(const std::string& line)
     track(controller_->submit(line), [this](const Result& result) { report(result); });
 }
 
+void MainWindow::typed(const std::string& line)
+{
+    if (endsSession(line)) leave(false, [this, line] { controller_->submit(line); });
+    else controller_->submit(line);
+}
+
 void MainWindow::ipl(const std::string& line)
 {
     if (shown_.constructed) {
         command(line);
         return;
     }
+    if (!pagesMayGoWithout(IDS_CONFIG_IPL_WITHOUT)) return;
     auto missing = std::make_shared<const firmware::RosImage*>(nullptr);
     run([missing](monitor::SimulatorSession& session) {
             const configuration::EmulatorConfig& c = session.definition();
@@ -521,6 +531,7 @@ void MainWindow::run(monitor::SessionController::Work work, Done done)
 
 void MainWindow::poll(monitor::SessionController::Work work, Done done)
 {
+    if (!controller_) return;
     track(controller_->post(
               [work = std::move(work)](monitor::SimulatorSession& session) {
                   try {
@@ -548,6 +559,7 @@ void MainWindow::onStarted(const std::string& file, const std::string& error)
 {
     sessionOpen_ = true;
     file_ = widen(file);
+    onDisk_.opened(error.empty(), controller_->status().settings);
     updateTitle();
     for (auto& page : pages_) page->sessionStarted();
     networkTerminals_->sessionStarted();
@@ -575,22 +587,26 @@ void MainWindow::updateTitle()
     SetWindowTextW(window_, text(IDS_TITLE_FILE, name).c_str());
 }
 
-void MainWindow::open(const std::wstring& file) { controller_->open(narrow(file)); }
-
-void MainWindow::save(bool as)
+void MainWindow::open(const std::wstring& file)
 {
-    if (!std::all_of(pages_.begin(), pages_.end(), [](const auto& page) { return page->maySave(); })) return;
+    onDisk_.opening(narrow(file));
+    controller_->open(narrow(file));
+}
+
+void MainWindow::save(bool as, std::function<void()> saved)
+{
     std::wstring file = file_;
     if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
-    else if (!maySaveOver(file)) return;
-    if (file.empty()) return;
-    track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file](const Result& result) {
+    if (file.empty() || !maySaveOver(file)) return;
+    track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file, saved](const Result& result) {
         if (!result.ok()) {
             report(result);
             return;
         }
         file_ = file;
+        onDisk_.saved(narrow(file), controller_->status().settings);
         updateTitle();
+        if (saved) saved();
     });
 }
 
@@ -602,6 +618,9 @@ void MainWindow::attach(const char* device, UINT filter)
 
 bool MainWindow::maySaveOver(const std::wstring& file)
 {
+    const OpenFile::Overwrite state = onDisk_.overwrite(narrow(file));
+    if (state == OpenFile::Overwrite::Unread) return askYesNo(window_, text(IDS_SAVE_UNREAD));
+    if (state == OpenFile::Overwrite::Changed && !askYesNo(window_, text(IDS_SAVE_CHANGED))) return false;
     FileLoss loss;
     try {
         loss = fileLoss(monitor::CommandFileReview::unsavedLines(narrow(file)));
@@ -623,11 +642,47 @@ bool MainWindow::pagesMayClose()
     return std::all_of(pages_.begin(), pages_.end(), [](const auto& page) { return page->mayClose(); });
 }
 
-bool MainWindow::mayClose()
+bool MainWindow::pagesMayGoWithout(UINT question)
 {
-    if (!pagesMayClose()) return false;
-    if (installing_) return askYesNo(window_, text(IDS_INSTALL_CANCEL));
-    return !controller_->status().running || askYesNo(window_, text(IDS_EXIT_RUNNING));
+    return std::all_of(pages_.begin(), pages_.end(), [question](const auto& page) { return page->mayGoWithout(question); });
+}
+
+void MainWindow::leave(bool stops, std::function<void()> go)
+{
+    if (!pagesMayClose()) return;
+    if (installing_) {
+        // What it has set up is worth nothing before it ends.
+        if (askYesNo(window_, text(IDS_INSTALL_CANCEL))) go();
+        return;
+    }
+    const monitor::SessionStatus now = controller_->status();
+    const bool busy = controller_->busy();
+    if (stops && now.running && !askYesNo(window_, text(IDS_EXIT_RUNNING))) return;
+    if (stops && !now.running && busy && !askYesNo(window_, text(IDS_EXIT_BUSY))) return;
+    if (sessionOpen_ && now.open && onDisk_.unsaved(now.settings)) {
+        const std::wstring name = file_.empty() ? text(IDS_UNTITLED) : file_.substr(file_.find_last_of(L"\\/") + 1);
+        const int answer = MessageBoxW(window_, text(IDS_SAVE_CHANGES, name).c_str(), text(IDS_APP_TITLE).c_str(),
+                                       MB_YESNOCANCEL | MB_ICONQUESTION);
+        if (answer == IDYES) {
+            // The save waits for the command that is running.
+            if (controller_->busy()) controller_->cancel();
+            save(false, std::move(go));
+            return;
+        }
+        if (answer != IDNO) return;
+    }
+    go();
+}
+
+void MainWindow::endNow()
+{
+    WINDOWPLACEMENT place{};
+    place.length = sizeof place;
+    if (GetWindowPlacement(window_, &place)) writeSetting(kPlacement, &place, sizeof place);
+    KillTimer(window_, kRefreshTimer);
+    // Stops the machine and closes its media.  Windows ends the program when
+    // this returns.
+    controller_.reset();
 }
 
 void MainWindow::menuCommand(int id)
@@ -637,22 +692,28 @@ void MainWindow::menuCommand(int id)
         return;
     }
     switch (id) {
-    case IDM_FILE_NEW: newMachine(); break;
+    case IDM_FILE_NEW: leave(true, [this] { newMachine(); }); break;
     case IDM_FILE_OPEN: {
         const std::wstring file = chooseFile(window_, false, IDS_FILTER_CONFIG);
-        if (!file.empty() && mayClose()) open(file);
+        if (!file.empty()) leave(true, [this, file] { open(file); });
         break;
     }
-    case IDM_FILE_SAVE: save(false); break;
-    case IDM_FILE_SAVE_AS: save(true); break;
+    case IDM_FILE_SAVE:
+    case IDM_FILE_SAVE_AS:
+        if (pagesMayGoWithout(IDS_CONFIG_SAVE_WITHOUT)) save(id == IDM_FILE_SAVE_AS);
+        break;
     case IDM_FILE_EXIT: SendMessageW(window_, WM_CLOSE, 0, 0); break;
     case IDM_MACHINE_IPL: ipl("ipl"); break;
     case IDM_MACHINE_IPL_PAUSE: ipl("ipl pause"); break;
     case IDM_MACHINE_START: command("start"); break;
-    case IDM_MACHINE_STOP: command("stop"); break;
+    case IDM_MACHINE_STOP:
+        // A long command first: `stop` would wait for it.
+        if (controller_->busy()) controller_->cancel();
+        else command("stop");
+        break;
     case IDM_MACHINE_RESET: command("reset"); break;
     case IDM_MACHINE_PANIC:
-        if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) command("panic");
+        if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) leave(false, [this] { command("panic"); });
         break;
     case IDM_DISKETTE_NEW:
     case IDM_TAPE_NEW: {
@@ -720,7 +781,6 @@ void MainWindow::hideBar()
 
 void MainWindow::newMachine()
 {
-    if (!pagesMayClose()) return;
     const std::optional<NewMachineWizard::Choice> choice = NewMachineWizard(*this).run();
     if (!choice) return;
     open(L"");
@@ -807,7 +867,7 @@ void MainWindow::refresh()
         {IDM_MACHINE_IPL, idle && !shown_.running},
         {IDM_MACHINE_IPL_PAUSE, idle && !shown_.running},
         {IDM_MACHINE_START, idle && shown_.constructed && !shown_.running},
-        {IDM_MACHINE_STOP, idle && shown_.running},
+        {IDM_MACHINE_STOP, (idle && shown_.running) || (sessionOpen_ && busy && !installing_)},
         {IDM_MACHINE_RESET, idle && shown_.constructed},
         {IDM_MACHINE_PANIC, idle},
         {IDM_DISKETTE_NEW, idle},

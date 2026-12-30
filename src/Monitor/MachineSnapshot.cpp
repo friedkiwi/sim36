@@ -463,9 +463,11 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
-            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
-                throw std::runtime_error("save snapshot cannot capture a live TN5250 transport; detach station " +
-                                         s->id() + " first");
+            // The present edge of a display that went off again does not count.
+            if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 ||
+                                    (s->attentionPending() && !s->backend().powerOffPending())))
+                throw std::runtime_error("save snapshot cannot capture a connected display; use 'disconnect station " +
+                                         s->id() + "' first");
         }
         for (auto& a : machine->twinaxAddresses())
             if (a.printer->attached())

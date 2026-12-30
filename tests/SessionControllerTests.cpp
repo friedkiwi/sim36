@@ -203,6 +203,46 @@ TEST_CASE("cancel reaches a command file and a wait")
     CHECK(events.wait(controller.submit("show status")).empty());
 }
 
+TEST_CASE("cancel ends a long step, and a poll without a session says nothing")
+{
+    CapturedIo io;
+    Events events;
+    SessionController controller(events, false);
+    CHECK(events.wait(controller.post([](monitor::SimulatorSession&) {}, true)) == "no session is open");
+    CHECK(io.text().empty());
+
+    CommandFile file("");
+    const std::string disk = file.path() + ".img";
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    // The MSP goes round one jump instruction.
+    std::ofstream(file.path()) << "set terminal multiplex off\nset station 0.0 role console\nattach disk0 '" << disk
+                               << "' overlay\nipl pause\npoke 2000 C0872000\nset iar 2000\n";
+    REQUIRE(events.wait(controller.open(file.path())).empty());
+    const long long step = controller.submit("step 0x7FFFFFFFFFFFFFFF");
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(controller.busy());
+    controller.cancel();
+    CHECK(events.wait(step) == "(cancelled)");
+    CHECK(io.text().find("instructions: cancelled\n") != std::string::npos);
+}
+
+TEST_CASE("the settings in the status change with what save config writes, not with the drives")
+{
+    CapturedIo io;
+    monitor::SimulatorSession s;
+    s.execute("set terminal multiplex off");
+    const std::string before = s.status().settings;
+    CHECK_FALSE(before.empty());
+    CommandFile image("");
+    std::ofstream(image.path(), std::ios::binary) << std::string(77 * 26 * 128, '\0');
+    s.execute("attach diskette0 '" + image.path() + "' ro");
+    CHECK(s.status().settings == before);
+    s.execute("set machine ipl-type attend");
+    CHECK(s.status().settings != before);
+    s.execute("set machine ipl-type unattend");
+    CHECK(s.status().settings == before);
+}
+
 TEST_CASE("a command file keeps the reason a dialog shows")
 {
     const monitor::CommandFileError error("a.sim", 3, "the whole text", host::TaskFailure{"short", "step", "hint"});

@@ -157,6 +157,8 @@ private:
     std::vector<PendingMemberBreak> pendingMemberBreaks_;
     void disassemble(const std::vector<std::string>& a);
     void step(const std::vector<std::string>& a);
+    // Ends the run loop: `stop`, or a cancelled `step`.
+    bool stopAsked() const;
     long long driveMachine(long long cap);
     // Run the machine with the loop its control processor's kind needs.  A
     // negative pollSeconds waits indefinitely; a positive value is a bounded
@@ -284,6 +286,7 @@ private:
     // and no stop has been asked for.
     std::atomic<int> livePending_{0};
     std::atomic<bool> liveStopRequested_{false};
+    std::atomic<bool> stepping_{false};      // `step` runs the machine on the monitor thread
     std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
     // The MSP's instruction count, published by the guest thread just before
     // it parks, for `wait idle` on the monitor thread.

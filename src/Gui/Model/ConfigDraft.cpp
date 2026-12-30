@@ -137,6 +137,78 @@ void copyMedia(EmulatorConfig& to, const EmulatorConfig& from)
     to.tape = from.tape ? std::make_unique<configuration::TapeConfig>(*from.tape) : nullptr;
 }
 
+bool sameLine(const CommLineConfig& a, const CommLineConfig& b)
+{
+    return a.line == b.line && a.protocol == b.protocol && a.snusnu == b.snusnu && a.snusnuUrl == b.snusnuUrl &&
+           a.snusnuTokenSource == b.snusnuTokenSource && typedToken(a) == typedToken(b) &&
+           a.snusnuCaFile == b.snusnuCaFile && a.snusnuLocalCp == b.snusnuLocalCp && a.snusnuPartner == b.snusnuPartner;
+}
+
+// The items of a list by key: what the draft has as `base` had it becomes
+// what `session` has, additions and removals included.
+template <typename Item, typename Key, typename Same>
+void mergeItems(std::vector<Item>& draft, const std::vector<Item>& base, const std::vector<Item>& session, Key key, Same same)
+{
+    const auto in = [&key](const std::vector<Item>& list, const Item& item) -> const Item* {
+        const auto at = std::find_if(list.begin(), list.end(), [&](const Item& i) { return key(i) == key(item); });
+        return at == list.end() ? nullptr : &*at;
+    };
+    std::vector<Item> merged;
+    for (const Item& d : draft) {
+        const Item* was = in(base, d);
+        const Item* now = in(session, d);
+        if (was == nullptr || !same(d, *was)) merged.push_back(d);
+        else if (now != nullptr) merged.push_back(*now);
+    }
+    for (const Item& s : session)
+        if (in(base, s) == nullptr && in(draft, s) == nullptr) merged.push_back(s);
+    draft = std::move(merged);
+}
+
+// Bring what `session` changed since `base` into a draft with edits.  An
+// edited setting keeps the edit.
+void mergeSession(EmulatorConfig& draft, const EmulatorConfig& base, const EmulatorConfig& session)
+{
+    const auto take = [&](auto... members) {
+        if (((draft.*members == base.*members) && ...)) ((draft.*members = session.*members), ...);
+    };
+    using C = EmulatorConfig;
+    take(&C::volumePath, &C::volumeReadOnly, &C::volumeOverlay);
+    take(&C::autoinstallCache);
+    take(&C::taskWorkAreaSectors);
+    take(&C::iplType);
+    take(&C::iplSourceName);
+    take(&C::iplOption);
+    take(&C::listenerAutoSignOn);
+    take(&C::consoleSignOnRouterKey);
+    take(&C::consoleSignOnUseRouter);
+    take(&C::consoleSignOnStatement);
+    take(&C::consoleSignOnRequest);
+    take(&C::wsInteractive);
+    take(&C::stationMultiplex);
+    take(&C::terminalGui);
+    take(&C::multiplexHost, &C::multiplexPort);
+    // A model brings its CSP, storage and host identity.
+    take(&C::model, &C::modelOrigin, &C::modelEvidence, &C::cspType, &C::cspAttachments, &C::mainStorageKb, &C::hostModel,
+         &C::hostProcessorFeature, &C::hostProcessorModel);
+    for (std::size_t bus = 0; bus < draft.twx1.size(); ++bus)
+        if (draft.twx1[bus] == base.twx1[bus]) draft.twx1[bus] = session.twx1[bus];
+    for (const auto* list : {&base.firmwarePaths, &session.firmwarePaths})
+        for (const auto& entry : *list) {
+            const std::string item = entry.first;
+            const auto path = [&item](const C& c) {
+                const auto at = c.firmwarePaths.find(item);
+                return at == c.firmwarePaths.end() ? std::string() : at->second;
+            };
+            if (path(draft) != path(base)) continue;
+            if (session.firmwarePaths.count(item) != 0) draft.firmwarePaths[item] = path(session);
+            else draft.firmwarePaths.erase(item);
+        }
+    mergeItems(draft.stations, base.stations, session.stations, [](const StationConfig& s) { return s.id(); },
+               [](const StationConfig& a, const StationConfig& b) { return a == b; });
+    mergeItems(draft.commLines, base.commLines, session.commLines, [](const CommLineConfig& l) { return l.line; }, sameLine);
+}
+
 bool sameDefinition(const EmulatorConfig& a, const EmulatorConfig& b)
 {
     if (a.modelExplicit() != b.modelExplicit()) return false;
@@ -185,6 +257,7 @@ bool ConfigDraft::follow(const Config& session)
         reported_ = kept;
         return true;
     }
+    mergeSession(draft_, base_, session);
     if (!session.modelExplicit() && !draft_.modelExplicit()) {
         // The IPL detects the model; nobody chose it.
         draft_.model = session.model;

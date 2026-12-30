@@ -96,6 +96,9 @@ struct SessionStatus {
     std::string multiplexerEndpoint;   // empty when it is not running
     std::vector<std::string> mediaLines;
     std::vector<std::string> guiStations;   // port.address, the console first
+    // What `save config` would write, less the diskette and tape drives,
+    // whose media change while a machine runs.  To compare, not to show.
+    std::string settings;
 };
 
 // One place a terminal can connect to besides the station multiplexer.

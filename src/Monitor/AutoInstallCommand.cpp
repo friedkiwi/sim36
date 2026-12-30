@@ -336,12 +336,13 @@ install::MediaCache autoInstallMedia(AutoInstallTarget& target, const install::R
 
 // Media work with autoinstall's name on what goes wrong.
 template <class F>
-void mediaStep(const install::ReleaseDefinition& d, F work)
+void mediaStep(const install::ReleaseDefinition& d, const bool& machineReset, F work)
 {
     try {
         work();
     } catch (const host::Cancelled&) {
-        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started", d.id));
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started{}", d.id,
+                                          machineReset ? "; the machine is reset" : ""));
     } catch (const host::TaskError& e) {
         throw MonitorError(std::string("autoinstall: ") + e.what(), e.failure());
     } catch (const std::exception& e) {
@@ -437,7 +438,7 @@ void SimulatorSession::autoinstall(const Args& a)
     AutoInstallTarget target(*this);
     if (downloadOnly) {
         install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), offline);
-        mediaStep(d, [&] { media.prepare(d); });
+        mediaStep(d, false, [&] { media.prepare(d); });
         target.progress(fmt::format("{}: the media are in the cache", d.title));
         return;
     }
@@ -574,17 +575,19 @@ AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinit
     AutoInstallTarget target(*this);
     install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), request.offline);
     std::map<std::string, std::string> files;
-    mediaStep(d, [&] { files = media.download(d); });
+    bool machineReset = false;
+    mediaStep(d, machineReset, [&] { files = media.download(d); });
     AutoInstallResult result;
     host::runTask(host::TaskKind::Install, d.title, [&] {
         std::map<std::string, std::string> volumes;
-        mediaStep(d, [&] {
+        mediaStep(d, machineReset, [&] {
             target.prepare("converting the diskettes");
             // The machine of an installation that failed still has a converted
             // diskette open, and Windows does not replace an open file.
             if (machineConstructed()) {
                 if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
                 executeTokens({"reset", "--yes"});
+                machineReset = true;
             }
             volumes = media.convert(d, files);
         });
