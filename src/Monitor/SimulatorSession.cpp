@@ -188,15 +188,16 @@ std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file
     return session;
 }
 
-std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file, bool guiTerminals, std::string& error)
+std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file, bool guiTerminals,
+                                                         std::exception_ptr& stopped)
 {
     if (!file.empty() && looksLikeLegacyConfig(file)) return open(file, guiTerminals);
     auto session = std::make_unique<SimulatorSession>();
     session->setGuiTerminals(guiTerminals);
     try {
         if (!file.empty()) session->executeFile(file, false);
-    } catch (const std::exception& e) {
-        error = e.what();
+    } catch (const std::exception&) {
+        stopped = std::current_exception();
     }
     session->activateConfiguredServices();
     return session;
@@ -232,6 +233,7 @@ void SimulatorSession::activateConfiguredServices()
     reconcileListeners();
     reconcileAccess();
     reconcileTwx1();
+    publishView();
     reportGuiFallback(false);
 }
 
@@ -256,6 +258,10 @@ void SimulatorSession::executeFile(const std::string& path, bool echo)
                 execute(line);
             } catch (const CommandFileError&) {
                 throw;
+            } catch (const host::Cancelled& e) {
+                throw host::Cancelled(fmt::format("{}:{}: {}", key, lineNo, e.what()));
+            } catch (const host::TaskError& e) {
+                throw CommandFileError(key, lineNo, e.what(), e.failure());
             } catch (const std::exception& e) {
                 throw CommandFileError(key, lineNo, e.what());
             }
@@ -581,6 +587,9 @@ void SimulatorSession::releaseMachine()
     const uint32_t set = machine_->trace.flags.load();
     if (set != pendingTrace_) traceChosen_ = true;
     pendingTrace_ = set;
+    // An open print job ends with the machine that printed it.
+    for (auto& kv : stationBackends_)
+        if (auto* printer = dynamic_cast<host::PrinterBackend*>(kv.second.get())) printer->endMachineJob();
     // The session that ran on this machine has ended: attached displays are
     // cleared and locked, and keys typed on them are not carried into the
     // next machine.
@@ -1997,6 +2006,8 @@ void SimulatorSession::snapshot(const Args& a)
         try {
             machine::Machine trial(saved.config);
             fits = trial.restoreCheckpoint(*saved.runtime, failure);
+            // The open print jobs belong to the machine restored below.
+            for (auto& printer : trial.printers()) printer->backend().dropJob();
         } catch (const std::exception& e) {
             failure = e.what();
         }

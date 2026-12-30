@@ -13,6 +13,7 @@
 #include <fmt/format.h>
 
 #include "Host/HostFile.h"
+#include "Host/OperatorIo.h"
 
 namespace sim36::storage {
 
@@ -281,7 +282,7 @@ FolderTapeBackend::~FolderTapeBackend()
     try {
         flush();
     } catch (const std::exception& e) {
-        fmt::print(stderr, "tape {}: pending writes could not be saved: {}\n", folder_, e.what());
+        host::printError("tape {}: pending writes could not be saved: {}\n", folder_, e.what());
     }
 }
 

@@ -143,7 +143,7 @@ TEST_CASE("station access: what the commands refuse")
     s.execute("set station 0.2 role display");
     CHECK(s.definition().findStation(0, 2)->access == StationAccess::Default);
     CHECK(monitor::CommandRegistry::isHostControl({"disconnect", "station", "0.2"}));
-    CHECK(monitor::CommandRegistry::isHostControl({"reset", "station", "0.2"}));
+    CHECK_FALSE(monitor::CommandRegistry::isHostControl({"reset", "station", "0.2"}));
 }
 
 TEST_CASE("station access: without GUI terminals their stations are on the multiplexer, said once")

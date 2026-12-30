@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "Configuration/EmulatorConfig.h"
+
 namespace sim36::configuration::choices {
 
 struct Choice {
@@ -34,6 +36,9 @@ struct BlankDiskette {
 std::vector<Choice> models();
 StorageChoices storage(const std::string& model);   // throws ConfigError for an unknown model
 std::vector<Choice> cspTypes(const std::string& model);
+// For a draft: every type while its model is not chosen, since
+// EmulatorConfig::selectCspType then brings the type's own model.
+std::vector<Choice> cspTypes(const EmulatorConfig& draft);
 // Empty when the CSP type has no channel to attach anything to, or does not
 // support the model.
 std::vector<Choice> cspAttachments(const std::string& cspType, const std::string& model);

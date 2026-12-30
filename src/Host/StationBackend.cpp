@@ -1517,7 +1517,7 @@ PrinterBackend::~PrinterBackend()
         if (jobOutput() && !jobBytes_.empty()) finishDirectoryJob(published);
         outputFile_.close();
     } catch (const std::exception& e) {
-        std::fprintf(stderr, "%s: pending print job could not be saved: %s\n", label().c_str(), e.what());
+        printError("{}: pending print job could not be saved: {}\n", label(), e.what());
     }
     auto s = session();
     dispose();
@@ -1834,6 +1834,21 @@ bool PrinterBackend::finishTrayJob(const std::string& text)
     trayFailed_ = false;
     jobBytes_.clear();
     return !done.empty();
+}
+
+void PrinterBackend::endMachineJob()
+{
+    if (jobOutput() && !jobBytes_.empty()) endJob();
+}
+
+void PrinterBackend::dropJob()
+{
+    if (tray_.open()) {
+        tray_.abandon();
+        tray_.discard();
+    }
+    trayFailed_ = false;
+    jobBytes_.clear();
 }
 
 bool PrinterBackend::endJob()

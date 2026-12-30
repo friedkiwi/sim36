@@ -809,6 +809,8 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     if (a.empty()) return true;
     const std::string verb = toLower(a[0]);
     const std::string object = a.size() > 1 ? toLower(a[1]) : "";
+    // It changes a station the guest thread is driving.
+    if (verb == "reset" && object == "station") return false;
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
         verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
         verb == "autoinstall" || verb == "fetch" || verb == "disconnect")

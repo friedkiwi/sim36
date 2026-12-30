@@ -5,6 +5,7 @@
 
 #include <fmt/format.h>
 
+#include "Configuration/IplSourceTable.h"
 #include "Configuration/SettingRules.h"
 #include "Devices/DeviceCodes.h"
 #include "Host/SnusnuLink.h"
@@ -145,22 +146,14 @@ void checkStations(const EmulatorConfig& c, Problems& out)
 void checkMachineSettings(const EmulatorConfig& c, Problems& out)
 {
     refuse(out, ConfigField::machine("csp-attachments"), settings::cspAttachmentsRefusal(c.cspAttachments));
-    refuse(out, ConfigField::machine("ipl-source"), settings::iplSourceRefusal(c.iplSourceName));
+    // An INI file may name sources that `set` does not offer.
+    if (!IplSourceTable::isKnown(c.iplSourceName))
+        refuse(out, ConfigField::machine("ipl-source"), settings::iplSourceRefusal(c.iplSourceName));
     refuse(out, ConfigField::machine("ipl-option"), settings::iplOptionRefusal(c.iplOption));
     for (const auto& [item, path] : c.firmwarePaths) {
         refuse(out, ConfigField::firmware(item), settings::firmwareItemRefusal(item));
         refuse(out, ConfigField::firmware(item), settings::firmwarePathRefusal(item, path));
     }
-    // The bounds the INI reader has: each value fills a guest field.
-    if (c.taskWorkAreaSectors < 0 || c.taskWorkAreaSectors > settings::kMaxTaskWorkAreaSectors)
-        report(out, ConfigField::advanced("task-work-area-sectors"),
-               fmt::format("task work area must be 0 to {} sectors", settings::kMaxTaskWorkAreaSectors));
-    if (c.hostProcessorFeature < 0 || c.hostProcessorFeature > settings::kMaxHostProcessorFeature)
-        report(out, ConfigField::advanced("host-processor-feature"),
-               fmt::format("host processor feature must be hex 0 to {:X}", settings::kMaxHostProcessorFeature));
-    if (c.consoleSignOnRouterKey < 0 || c.consoleSignOnRouterKey > settings::kMaxSignOnRouterKey)
-        report(out, ConfigField::advanced("signon-router-key"),
-               fmt::format("sign-on router key must be hex 0 to {:X}", settings::kMaxSignOnRouterKey));
 }
 
 void checkStationSettings(const StationConfig& s, Problems& out)
