@@ -80,17 +80,10 @@ UdtIdentity readVolumeTable(const std::string& path, int& sector)
     return none;
 }
 
-}  // namespace
-
-ModelDetection detectMachineModel(const configuration::EmulatorConfig& cfg)
+// What the attached media say, or the CSP type's default model.
+ModelDetection detectFromMedia(const configuration::EmulatorConfig& cfg)
 {
     ModelDetection d;
-    if (cfg.modelExplicit()) {
-        d.model = cfg.model;
-        d.origin = ModelOrigin::Explicit;
-        return d;
-    }
-
     int sector = 0;
     const UdtIdentity table = readVolumeTable(cfg.volumePath, sector);
     if (table.found && !table.emulatorWritten) {
@@ -122,9 +115,29 @@ ModelDetection detectMachineModel(const configuration::EmulatorConfig& cfg)
         return d;
     }
 
-    d.model = "advanced36";
+    d.model = configuration::CspTypeTable::defaultModel(cfg.cspType);
     d.origin = ModelOrigin::Default;
     d.evidence = "nothing attached identifies the machine";
+    return d;
+}
+
+}  // namespace
+
+ModelDetection detectMachineModel(const configuration::EmulatorConfig& cfg)
+{
+    ModelDetection d;
+    if (cfg.modelExplicit()) {
+        d.model = cfg.model;
+        d.origin = ModelOrigin::Explicit;
+        return d;
+    }
+    d = detectFromMedia(cfg);
+    // The microcode CSP runs its own models only, whatever the media say.
+    if (!configuration::CspTypeTable::supportsModel(cfg.cspType, d.model)) {
+        d.evidence = fmt::format("the media say {}, which csp type {} does not run", d.model, cfg.cspType);
+        d.model = configuration::CspTypeTable::defaultModel(cfg.cspType);
+        d.origin = ModelOrigin::Default;
+    }
     return d;
 }
 

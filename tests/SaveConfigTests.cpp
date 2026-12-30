@@ -176,6 +176,56 @@ TEST_CASE("save config: csp-attachments none is written and read back")
     CHECK(replayOf(s) == "set machine csp-attachments slca-e\n");
 }
 
+TEST_CASE("save config: csp-type microcode brings its own defaults")
+{
+    ScratchFolder folder;
+    SimulatorSession s;
+    s.execute("set station default");
+    s.execute("set machine csp-type microcode");
+    CHECK(s.definition().model == "5362");
+    CHECK_FALSE(s.definition().modelExplicit());
+    CHECK(s.definition().installedStorageKb() == 2048);
+    CHECK(s.definition().stations == EmulatorConfig::defaultStations());
+    CHECK(replayOf(s) == "set machine csp-type microcode\n");
+    checkReplays(s, folder.path);
+
+    SUBCASE("model auto stays the microcode CSP's model")
+    {
+        s.execute("set machine model 5362");
+        s.execute("set machine model auto");
+        CHECK(s.definition().model == "5362");
+    }
+    SUBCASE("a storage size of the 5362 replays without a model")
+    {
+        s.execute("set machine storage 1024K");
+        CHECK(has(replayOf(s), "set machine storage 1024K"));
+        CHECK_FALSE(has(replayOf(s), "set machine model 5362"));
+        checkReplays(s, folder.path);
+    }
+    SUBCASE("going back brings the Advanced/36 defaults")
+    {
+        s.execute("set machine storage 1024K");
+        s.execute("set machine csp-type advanced36");
+        CHECK(s.definition().model == "advanced36");
+        CHECK(s.definition().installedStorageKb() == 8192);
+        CHECK(replayOf(s) == std::string(ConfigurationRenderer::kAllDefaultsComment) + "\n");
+    }
+}
+
+TEST_CASE("save config: csp-type keeps what the operator chose")
+{
+    ScratchFolder folder;
+    SimulatorSession s;
+    s.execute("set station default");
+    s.execute("set machine model 5360");
+    s.execute("set machine ipl-source diskette");
+    s.execute("set machine csp-type microcode");
+    CHECK(s.definition().model == "5360");
+    CHECK(s.definition().modelExplicit());
+    CHECK(s.definition().iplSourceName == "diskette");
+    checkReplays(s, folder.path);
+}
+
 TEST_CASE("save config: machine settings are written only when changed")
 {
     SimulatorSession s;

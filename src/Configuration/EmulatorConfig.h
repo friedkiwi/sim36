@@ -303,6 +303,9 @@ public:
     static std::vector<StationConfig> defaultStations();
     void applyDefaultStationsIfNoneDeclared();
 
+    // Choose the CSP type.  A model nobody chose becomes the type's default.
+    void selectCspType(const std::string& type);
+
     // The legacy INI reader.  Throws ConfigError.
     static EmulatorConfig load(const std::string& path);
 

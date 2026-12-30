@@ -102,6 +102,8 @@ public:
     static CspKind kindOf(const std::string& type);
     static std::string variantOf(const std::string& type);
     static bool supportsModel(const std::string& type, const std::string& model);
+    // The model a machine with this CSP has when nothing chose one.
+    static std::string defaultModel(const std::string& type);
 };
 
 }  // namespace sim36::configuration
