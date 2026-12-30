@@ -579,6 +579,7 @@ void MainWindow::open(const std::wstring& file) { controller_->open(narrow(file)
 
 void MainWindow::save(bool as)
 {
+    if (!std::all_of(pages_.begin(), pages_.end(), [](const auto& page) { return page->maySave(); })) return;
     std::wstring file = file_;
     if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
     else if (!maySaveOver(file)) return;

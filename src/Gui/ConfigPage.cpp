@@ -263,6 +263,15 @@ std::unique_ptr<ConfigForm> ConfigPage::createForm(FormIndex index)
 
 void ConfigPage::dpiChanged(int /*dpi*/) { create(); }
 
+bool ConfigPage::translate(MSG& message)
+{
+    const bool key = message.message == WM_KEYDOWN;
+    const bool used = IsDialogMessageW(frame_, &message) != FALSE;
+    // The key can have moved to a control that is out of sight.
+    if (used && key && forms_[static_cast<std::size_t>(form_)]) forms_[static_cast<std::size_t>(form_)]->reveal(GetFocus());
+    return used;
+}
+
 void ConfigPage::focus() { SetFocus(GetDlgItem(frame_, IDC_CONFIG_PAGES)); }
 
 LRESULT CALLBACK ConfigPage::proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
@@ -327,8 +336,7 @@ void ConfigPage::layout()
         ShowWindow(GetDlgItem(frame_, id), shown ? SW_SHOWNA : SW_HIDE);
     for (const auto& form : forms_)
         if (form)
-            SetWindowPos(form->window(), nullptr, strip.left, top, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+            form->place(strip.left, top, r.right - margin - strip.left, bottom - margin - top);
     move(GetDlgItem(frame_, IDC_CONFIG_PAGES), margin, top, unit.right, std::max(bottom - margin - top, 0));
     int x = r.right - margin;
     for (int id : {IDC_CONFIG_REVERT, IDC_CONFIG_APPLY, IDC_CONFIG_COMMANDS}) {
@@ -605,6 +613,11 @@ void ConfigPage::refresh(const monitor::SessionStatus& status)
 bool ConfigPage::mayClose()
 {
     return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(IDS_CONFIG_DISCARD));
+}
+
+bool ConfigPage::maySave()
+{
+    return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(IDS_CONFIG_SAVE_WITHOUT));
 }
 
 void ConfigPage::apply()

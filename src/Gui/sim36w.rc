@@ -525,6 +525,7 @@ BEGIN
     IDS_CHOICE_ORANGE "Orange"
     IDS_CHOICE_WHITE "White"
     IDS_CONFIG_DISCARD "Discard the changes on the Configuration tab?"
+    IDS_CONFIG_SAVE_WITHOUT "Save without the changes on the Configuration tab?"
     IDS_CONFIG_NO_DISK "No disk image"
     IDS_FIRMWARE_FOUND "Found"
     IDS_FIRMWARE_MISSING "Missing"

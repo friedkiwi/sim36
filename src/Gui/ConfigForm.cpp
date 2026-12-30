@@ -46,6 +46,9 @@ ConfigForm::ConfigForm(HWND parent, UINT dialog, const char* page, std::vector<F
     : page_(page), bindings_(std::move(bindings)), draft_(draft), events_(std::move(events))
 {
     CreateDialogParamW(instance(), MAKEINTRESOURCEW(dialog), parent, proc, reinterpret_cast<LPARAM>(this));
+    RECT whole{};
+    GetClientRect(window_, &whole);
+    natural_ = {whole.right, whole.bottom};
     createMessages();
 }
 
@@ -84,6 +87,84 @@ void ConfigForm::createMessages()
     }
 }
 
+void ConfigForm::place(int x, int y, int width, int height)
+{
+    ShowScrollBar(window_, SB_BOTH, FALSE);
+    SetWindowPos(window_, nullptr, x, y, std::max(width, 0), std::max(height, 0), SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+    // One bar takes room from the other.
+    updateBars();
+    updateBars();
+    scrollTo(scrolled_.x, scrolled_.y);
+}
+
+void ConfigForm::updateBars()
+{
+    for (int bar : {SB_VERT, SB_HORZ}) {
+        RECT view{};
+        GetClientRect(window_, &view);
+        const bool vertical = bar == SB_VERT;
+        SCROLLINFO info{sizeof info, SIF_RANGE | SIF_PAGE | SIF_POS, 0, 0, 0, 0, 0};
+        info.nMax = static_cast<int>(vertical ? natural_.cy : natural_.cx) - 1;
+        info.nPage = static_cast<UINT>(vertical ? view.bottom : view.right);
+        info.nPos = static_cast<int>(vertical ? scrolled_.y : scrolled_.x);
+        SetScrollInfo(window_, bar, &info, TRUE);
+    }
+}
+
+void ConfigForm::scrollTo(int x, int y)
+{
+    RECT view{};
+    GetClientRect(window_, &view);
+    const POINT to{std::clamp<LONG>(x, 0, std::max<LONG>(natural_.cx - view.right, 0)),
+                   std::clamp<LONG>(y, 0, std::max<LONG>(natural_.cy - view.bottom, 0))};
+    const int dx = static_cast<int>(scrolled_.x - to.x), dy = static_cast<int>(scrolled_.y - to.y);
+    if (dx == 0 && dy == 0) return;
+    scrolled_ = to;
+    ScrollWindowEx(window_, dx, dy, nullptr, nullptr, nullptr, nullptr, SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE);
+    // Group boxes overlap what they hold: paint it all again.
+    RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    updateBars();
+}
+
+void ConfigForm::scrollBar(int bar, int request)
+{
+    const bool vertical = bar == SB_VERT;
+    SCROLLINFO info{sizeof info, SIF_ALL, 0, 0, 0, 0, 0};
+    GetScrollInfo(window_, bar, &info);
+    const int line = scaled(window_, 20), most = std::max(static_cast<int>(info.nPage) - line, line);
+    int at = info.nPos;
+    switch (request) {
+    case SB_LINEUP: at -= line; break;
+    case SB_LINEDOWN: at += line; break;
+    case SB_PAGEUP: at -= most; break;
+    case SB_PAGEDOWN: at += most; break;
+    case SB_TOP: at = 0; break;
+    case SB_BOTTOM: at = info.nMax; break;
+    case SB_THUMBTRACK:
+    case SB_THUMBPOSITION: at = info.nTrackPos; break;
+    default: return;
+    }
+    if (vertical) scrollTo(scrolled_.x, at);
+    else scrollTo(at, scrolled_.y);
+}
+
+void ConfigForm::reveal(HWND control)
+{
+    if (control == nullptr || !IsChild(window_, control)) return;
+    while (GetParent(control) != window_) control = GetParent(control);   // the edit control of a list
+    RECT at{}, view{};
+    GetWindowRect(control, &at);
+    MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&at), 2);
+    GetClientRect(window_, &view);
+    InflateRect(&at, 0, scaled(window_, 14));   // with the line for its problem
+    LONG x = 0, y = 0;
+    if (at.right > view.right) x = at.right - view.right;
+    if (at.left < x) x = at.left;
+    if (at.bottom > view.bottom) y = at.bottom - view.bottom;
+    if (at.top < y) y = at.top;
+    scrollTo(scrolled_.x + x, scrolled_.y + y);
+}
+
 INT_PTR CALLBACK ConfigForm::proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
 {
     if (message == WM_INITDIALOG) {
@@ -98,6 +179,15 @@ INT_PTR CALLBACK ConfigForm::proc(HWND dialog, UINT message, WPARAM wp, LPARAM l
     case WM_NOTIFY:
         if (self->events_.notify) self->events_.notify(*reinterpret_cast<const NMHDR*>(lp));
         return FALSE;
+    case WM_VSCROLL: self->scrollBar(SB_VERT, LOWORD(wp)); return TRUE;
+    case WM_HSCROLL: self->scrollBar(SB_HORZ, LOWORD(wp)); return TRUE;
+    case WM_MOUSEWHEEL: {
+        self->wheel_ += GET_WHEEL_DELTA_WPARAM(wp);
+        const int notches = self->wheel_ / WHEEL_DELTA;
+        self->wheel_ -= notches * WHEEL_DELTA;
+        self->scrollTo(self->scrolled_.x, self->scrolled_.y - notches * scaled(dialog, 60));
+        return TRUE;
+    }
     case WM_CTLCOLORSTATIC:
         for (const auto& [id, window] : self->messages_)
             if (window == reinterpret_cast<HWND>(lp)) {

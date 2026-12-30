@@ -6,6 +6,6 @@
 - File > New Machine in the Windows GUI installs SSP, uses an existing disk image
   or starts empty.
 - File > Save in the Windows GUI asks before it drops comments or commands from a
-  file.
+  file, and before it saves without the changes on the Configuration tab.
 - The choices on the Windows GUI's Configuration tab have one short label each,
   and a snusnu line needs only its token.

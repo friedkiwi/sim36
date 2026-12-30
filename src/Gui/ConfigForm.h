@@ -61,6 +61,11 @@ public:
     void show(bool all, bool readOnly);
     void enable(int id, bool on) { EnableWindow(control(id), on); }
 
+    // Take this area of the parent; what does not fit in it scrolls.
+    void place(int x, int y, int width, int height);
+    // Scroll a control of this page into view.
+    void reveal(HWND control);
+
 private:
     static INT_PTR CALLBACK proc(HWND dialog, UINT message, WPARAM wp, LPARAM lp);
     configuration::ConfigField field(const FieldBinding& b) const;
@@ -80,7 +85,14 @@ private:
     std::map<int, std::vector<ConfigDraft::Choice>> offered_;
     // The line for a problem under each control, by control.
     std::map<int, HWND> messages_;
+    void updateBars();
+    void scrollTo(int x, int y);
+    void scrollBar(int bar, int request);
+
     bool showing_ = false;
+    SIZE natural_{};     // the page as the dialog template has it
+    POINT scrolled_{};   // how far, in pixels
+    int wheel_ = 0;      // what is left of a turn after whole notches
 };
 
 }  // namespace sim36::gui

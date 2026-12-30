@@ -68,6 +68,9 @@ public:
     // The session is about to be replaced or the program to end.  A page
     // with work that would be lost asks, and says whether to go on.
     virtual bool mayClose() { return true; }
+    // The definition is about to be saved, without what a page has not
+    // applied.  The same question.
+    virtual bool maySave() { return true; }
     // An installation has the machine: show it, but take no input.
     virtual void setLocked(bool /*locked*/) {}
 

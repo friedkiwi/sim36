@@ -436,7 +436,7 @@ sim36w.exe [machine.sim]
 
 It opens and saves the command files `sim36` uses. The display stations are
 tabs; the toolbar has IPL, Start, Stop, Reset, Diskette, Tape and Panic; the
-Monitor tab takes every monitor command.
+lower half of the Operator Panel tab takes every monitor command.
 
 A station can be served to a 5250 client instead of a tab:
 

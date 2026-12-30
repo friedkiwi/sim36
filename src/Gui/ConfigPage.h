@@ -21,12 +21,13 @@ public:
     std::wstring title() const override { return text(IDS_TAB_CONFIG); }
     HWND window() const override { return window_; }
     void focus() override;
-    bool translate(MSG& message) override { return IsDialogMessageW(frame_, &message) != FALSE; }
+    bool translate(MSG& message) override;
     void dpiChanged(int dpi) override;
     void sessionStarted() override;
     void sessionEnded() override;
     void refresh(const monitor::SessionStatus& status) override;
     bool mayClose() override;
+    bool maySave() override;
     void setLocked(bool locked) override;
 
 private:

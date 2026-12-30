@@ -201,7 +201,8 @@ Lines; Advanced.
 - With a machine constructed the fields are read-only, and a bar offers Reset
   Machine.
 - The draft follows the session's definition until it is edited. Open, New and
-  Exit ask before edits are lost.
+  Exit ask before edits are lost, and Save before it leaves them out.
+- A page that does not fit the window scrolls.
 - Show Commands lists the draft as `save config` writes it.
 - A line has Connect to snusnu and a masked token field; the defaults do the
   rest. Endpoint, CA file, local CP and partner are under Advanced settings.
@@ -266,8 +267,8 @@ an incomplete disk and keeps its downloads.
    cancellation and locking for the multiplexer's view of the machine; station
    access and the CLI fallback; session list, disconnect and reset; the tray
    output; the configuration draft and structured progress.
-2. GUI: target, resources, manifest, packaging; window, toolbar, terminal and
-   Monitor tabs; Network Terminals; Printers; Configuration, downloads and
+2. GUI: target, resources, manifest, packaging; window, toolbar, terminal
+   tabs; Network Terminals; Printers; Configuration, downloads and
    the wizard; the Operator Panel.
 
 Not included: other platforms, 32-bit Windows, dark mode, SSP's spool queue,
