@@ -1934,8 +1934,9 @@ station for each display in the definition and plugs it in at its
 controller code looks at ports 0 to 3, all seven addresses, and finds a
 display at any of them, also on a port with nothing at address 0; it never
 addresses ports 4 to 7. The setup's configuration screen says the same: 28
-work stations supported. A display that answers is identified (0C, 2C, 8C,
-88), has its mode set, and is then polled all the time.
+work stations supported. Its checkout program (option 1, Work station) draws
+the diagram of ports 0 to 3 and addresses 0 to 6, with a D at each display.
+A display that answers is identified (0C, 2C, 8C, 88), has its mode set, and is then polled all the time.
 
 **Power.** Every display is switched on from power-on, with or without a
 client, as the console is. A TN5250 client only watches and types: one that

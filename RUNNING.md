@@ -472,8 +472,10 @@ connected. The work station controller finds it at its `port.address`, on
 ports 0 to 3, the four ports of a 5362. Clients connect as above. A client
 that leaves does not switch the terminal off: the next one sees the screen
 as it stands, a signed-on session included, so sign off first. To have fewer
-terminals, use `remove station`. SSP uses the displays its own configuration
-(CNFIGSSP) has.
+terminals, use `remove station`. SSP looks for its displays at IPL: a
+checkpoint saved before the terminals were there needs an IPL before SSP uses
+them. The 5362 customer setup shows what it found in its checkout program,
+option 1.
 
 ### Twinax terminals over TCP (TWX1)
 
