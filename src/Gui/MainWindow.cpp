@@ -308,6 +308,7 @@ void MainWindow::insertPage(std::size_t at, std::unique_ptr<Page> page)
     item.mask = TCIF_TEXT;
     item.pszText = const_cast<wchar_t*>(title.c_str());
     TabCtrl_InsertItem(tabs_, static_cast<int>(at), &item);
+    if (installing_) page->setLocked(true);
     pages_.insert(pages_.begin() + static_cast<std::ptrdiff_t>(at), std::move(page));
 }
 
@@ -577,6 +578,10 @@ void MainWindow::menuCommand(int id)
     case IDM_MACHINE_PANIC:
         if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) command("panic");
         break;
+    case IDM_MACHINE_CONFIG:
+        for (std::size_t i = 0; i < pages_.size(); ++i)
+            if (dynamic_cast<ConfigPage*>(pages_[i].get()) != nullptr) showPage(static_cast<int>(i));
+        break;
     case IDM_DISKETTE_INSERT: attach("diskette0", IDS_FILTER_DISKETTE); break;
     case IDM_DISKETTE_EJECT: command("eject diskette0"); break;
     case IDM_TAPE_MOUNT: attach("tape0", IDS_FILTER_TAPE); break;
@@ -663,7 +668,7 @@ void MainWindow::setInstalling(bool on)
 {
     installing_ = on;
     for (auto& page : pages_) page->setLocked(on);
-    // The console is the first tab.
+    // Once the session runs the console is the first tab.
     if (on) showPage(0);
 }
 

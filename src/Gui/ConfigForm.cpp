@@ -60,8 +60,10 @@ void ConfigForm::createMessages()
 {
     RECT page{};
     GetClientRect(window_, &page);
-    RECT line{0, 0, 0, 8};
+    // Clear of the border of a group box, which ends 7 units from the edge.
+    RECT line{0, 0, 10, 8};
     MapDialogRect(window_, &line);
+    page.right -= line.right;
     const auto place = [this](int id) {
         RECT r{};
         GetWindowRect(control(id), &r);

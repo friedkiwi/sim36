@@ -41,6 +41,8 @@ private:
     void listChanged(const NMHDR& n);
     void selectForm(int index);
 
+    // The line that offers a reset, above the pages.
+    bool stripShown() const { return constructed_ && !locked_; }
     bool readOnly() const { return !loaded_ || constructed_ || locked_ || applying_; }
     // Show the draft everywhere; `all`: also where the operator types.
     void show(bool all);
@@ -48,6 +50,7 @@ private:
     void showFirmware();
     void showStations();
     void showLines();
+    void showDrives();
     void take(const ConfigDraft::Config& definition);
 
     void apply();
@@ -56,6 +59,8 @@ private:
     void browseFolder(int edit);
     void put(int edit, const std::wstring& path);
     void download(int edit);
+    void createDisk();
+    void setLine(const std::string& line, bool installed);
 
     ConfigDraft draft_;
     HWND window_ = nullptr, frame_ = nullptr;
@@ -67,6 +72,7 @@ private:
     bool showing_ = false;
     bool loaded_ = false;        // the draft is of the open session
     bool constructed_ = false;
+    std::string diskette_, tape_;   // what the drives hold
     bool locked_ = false;
     bool applying_ = false;
     bool polling_ = false;
