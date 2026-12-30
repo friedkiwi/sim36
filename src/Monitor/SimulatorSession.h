@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <exception>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -58,10 +59,13 @@ private:
 
 // A command file stopped at a line.  The message already carries the file
 // name and line number.
-class CommandFileError : public std::runtime_error {
+class CommandFileError : public host::TaskError {
 public:
     CommandFileError(const std::string& file, int line, const std::string& message)
-        : std::runtime_error(file + ":" + std::to_string(line) + ": " + message) {}
+        : TaskError(file + ":" + std::to_string(line) + ": " + message) {}
+    // `failure`: what the dialog shows of the command that failed.
+    CommandFileError(const std::string& file, int line, const std::string& message, host::TaskFailure failure)
+        : TaskError(file + ":" + std::to_string(line) + ": " + message, std::move(failure)) {}
 };
 
 class AutoInstallTarget;
@@ -130,7 +134,7 @@ public:
     static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals = false);
     // The same, but a command file that stops leaves the session as far as
     // it came, and `error` says where.
-    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals, std::string& error);
+    static std::unique_ptr<SimulatorSession> open(const std::string& file, bool guiTerminals, std::exception_ptr& stopped);
 
     // The prompt, which also marks each command an executed file echoes.
     static constexpr const char* kPrompt = "sim36> ";
@@ -215,6 +219,7 @@ private:
     void setDefinition(const Args& a);
     void setTerminal(const Args& a);
     void setMachine(const Args& a);
+    void dropStorageTheModelLacks();
     void setStorage(const std::string& value);
     void setDevice(const Args& a);
     void setStation(const Args& a);

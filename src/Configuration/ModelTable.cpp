@@ -14,6 +14,7 @@ struct CspEntry {
     const char* name;
     CspKind kind;
     const char* variant;
+    const char* defaultModel;
     const char* description;
 };
 
@@ -184,10 +185,10 @@ const std::vector<StorageEntry>& storageSizes()
 const std::vector<CspEntry>& cspTypes()
 {
     static const std::vector<CspEntry> table = {
-        {"advanced36", CspKind::Virtual, "virtual", "the Advanced/36 control processor"},
+        {"advanced36", CspKind::Virtual, "virtual", "advanced36", "the Advanced/36 control processor"},
         // Runs IBM's own CSP microcode, starting with the model's IPL ROS,
         // on the models the microcode CSP's family switch carries.
-        {"microcode", CspKind::Microcode, "microcode", "runs the model's own microcode"},
+        {"microcode", CspKind::Microcode, "microcode", "5362", "runs the model's own microcode"},
     };
     return table;
 }
@@ -340,6 +341,7 @@ std::vector<std::string> CspTypeTable::known()
 
 CspKind CspTypeTable::kindOf(const std::string& type) { return getCsp(type).kind; }
 std::string CspTypeTable::variantOf(const std::string& type) { return getCsp(type).variant; }
+std::string CspTypeTable::defaultModel(const std::string& type) { return getCsp(type).defaultModel; }
 std::string CspTypeTable::describe(const std::string& type) { return getCsp(type).description; }
 
 const std::vector<CspAttachments>& CspAttachmentTable::all()

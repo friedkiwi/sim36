@@ -595,6 +595,7 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
     AutoInstallResult result;
     result.disk = autoInstallDisk(request.disk);
     const std::string& disk = result.disk;
+    bool erased = false;
     try {
         target.prepare("preparing the disk");
         if (machineConstructed()) {
@@ -622,6 +623,7 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
                                    "); it was not erased");
             try {
                 storage::BlankMedia::writeDisk(disk, diskBytes, true);
+                erased = true;
             } catch (const std::exception& e) {
                 throw MonitorError("cannot erase disk0 (" + disk + "): " + e.what());
             }
@@ -629,7 +631,8 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
         }
         target.prepare("starting the installation");
     } catch (const host::Cancelled&) {
-        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started", d.id));
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started{}", d.id,
+                                          erased ? "; the disk is erased" : ""));
     }
     executeTokens({"set", "machine", "model", d.model});
     executeTokens({"set", "machine", "ipl-source", "diskette"});

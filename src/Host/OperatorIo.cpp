@@ -26,6 +26,8 @@ OperatorIo& OperatorIo::current()
     return io != nullptr ? *io : standard;
 }
 
+void OperatorIo::writeError(std::string_view text) noexcept { std::fwrite(text.data(), 1, text.size(), stderr); }
+
 void OperatorIo::use(OperatorIo* io) { installed.store(io); }
 
 }  // namespace sim36::host

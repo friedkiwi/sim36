@@ -84,17 +84,25 @@ void SessionController::start(const std::string& file)
 {
     // The old session goes first: its ports and image locks are wanted.
     replaceSession(nullptr);
-    std::string error;
+    std::exception_ptr stopped;
     std::unique_ptr<SimulatorSession> next;
     try {
-        next = SimulatorSession::open(file, guiTerminals_, error);
-    } catch (const std::exception& e) {
-        error = e.what();
+        next = SimulatorSession::open(file, guiTerminals_, stopped);
+    } catch (const std::exception&) {
+        stopped = std::current_exception();
         next = SimulatorSession::open("", guiTerminals_);
     }
-    if (!error.empty()) host::print("error: {}\n", error);
     replaceSession(std::move(next));
-    listener_.sessionStarted(file, error);
+    if (!stopped) {
+        listener_.sessionStarted(file, {});
+        return;
+    }
+    try {
+        std::rethrow_exception(stopped);
+    } catch (const std::exception& e) {
+        listener_.sessionStarted(file, e.what());
+        throw;   // the item ends as the file did
+    }
 }
 
 void SessionController::loop()

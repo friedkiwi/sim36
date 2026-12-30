@@ -92,6 +92,8 @@ public:
     // Text for the operator, with its newlines.  May throw std::system_error
     // when it cannot be written.
     virtual void write(std::string_view text) = 0;
+    // A loss reported from a destructor: standard error unless overridden.
+    virtual void writeError(std::string_view text) noexcept;
     // Show now what was written.
     virtual void flush() {}
 
@@ -148,6 +150,12 @@ template <typename... Args>
 void print(fmt::format_string<Args...> format, Args&&... args)
 {
     OperatorIo::current().write(fmt::format(format, std::forward<Args>(args)...));
+}
+
+template <typename... Args>
+void printError(fmt::format_string<Args...> format, Args&&... args)
+{
+    OperatorIo::current().writeError(fmt::format(format, std::forward<Args>(args)...));
 }
 
 }  // namespace sim36::host

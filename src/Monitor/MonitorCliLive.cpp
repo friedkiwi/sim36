@@ -293,6 +293,7 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
         const auto deadline = std::chrono::steady_clock::now() +
                               std::chrono::microseconds(static_cast<long long>(seconds * 1e6));
         while (std::chrono::steady_clock::now() < deadline) {
+            host::OperatorIo::current().cancellation().check();
             if (!liveRunning_.load()) {
                 host::print("wait: no execution in progress\n");
                 return;
@@ -313,7 +314,12 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
     if (a.size() > 1) {
         const double seconds = parseSeconds(a[1]);
         const double ms = std::max(0.0, std::min(2147483647.0, seconds * 1000));
-        std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<long long>(ms)));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(ms));
+        for (auto now = std::chrono::steady_clock::now(); now < deadline; now = std::chrono::steady_clock::now()) {
+            host::OperatorIo::current().cancellation().check();
+            std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(deadline - now,
+                                                                                      std::chrono::milliseconds(20)));
+        }
         host::print("wait: {}s elapsed\n", seconds);
         return;
     }

@@ -292,6 +292,7 @@ std::vector<std::string> ConfigurationRenderer::renderCommands(const EmulatorCon
     // detected again from whatever media the next IPL finds, so the replay
     // runs with a fresh session's model.
     EmulatorConfig replayModel;
+    replayModel.model = configuration::CspTypeTable::defaultModel(c.cspType);
     if (c.modelExplicit()) {
         line(fmt::format("set machine model {}", quoteArgument(c.model)));
         replayModel.model = c.model;

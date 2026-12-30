@@ -39,6 +39,14 @@ std::vector<Choice> cspTypes(const std::string& model)
     return out;
 }
 
+std::vector<Choice> cspTypes(const EmulatorConfig& draft)
+{
+    if (draft.modelExplicit()) return cspTypes(draft.model);
+    std::vector<Choice> out;
+    for (const std::string& type : CspTypeTable::known()) out.push_back({type, CspTypeTable::describe(type)});
+    return out;
+}
+
 std::vector<Choice> cspAttachments(const std::string& cspType, const std::string& model)
 {
     std::vector<Choice> out;

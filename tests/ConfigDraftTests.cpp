@@ -120,9 +120,8 @@ TEST_CASE("draft: every problem is reported with its field")
     c.mainStorageKb = 512;
     c.cspType = "microcode";
     c.cspAttachments = "c0";
-    c.iplSourceName = "tape-04";
+    c.iplSourceName = "drum";
     c.iplOption = 0x10000;
-    c.taskWorkAreaSectors = -1;
     c.findStation(0, 3)->deviceCode = "ZZ";
     c.findStation(0, 4)->role = "plotter";
     c.findStation(0, 5)->listenPort = 70000;
@@ -130,13 +129,12 @@ TEST_CASE("draft: every problem is reported with its field")
     c.firmwarePaths["5362"] = "none";
     c.firmwarePaths["5361"] = "x.bin";
     const std::vector<ConfigProblem> p = checkDraft(c);
-    CHECK(p.size() == 12);
+    CHECK(p.size() == 11);
     CHECK(has(p, "machine/machine/storage: model 5364 does not take 512K of main storage; it takes 256K or 1024K"));
     CHECK(has(p, "machine/machine/csp-type: CSP type microcode does not support machine model 5364"));
     CHECK(has(p, "machine/machine/csp-attachments: csp-attachments must be default, slca-e or none, not 'c0'"));
     CHECK(has(p, "machine/machine/ipl-source: IPL source must be 'disk', 'diskette', or 'tape'"));
     CHECK(has(p, "machine/machine/ipl-option: IPL option is four hex digits, 0000 to FFFF"));
-    CHECK(has(p, "advanced/machine/task-work-area-sectors: task work area must be 0 to 65535 sectors"));
     CHECK(has(p, "stations/0.4/role: station role is console, display, or printer"));
     CHECK(has(p, "stations/0.5/listen: listen needs host:port or off"));
     CHECK(has(p, "network/multiplex/listen: set terminal multiplex listen needs host:port"));
@@ -158,10 +156,14 @@ TEST_CASE("draft: validate reports the first problem of the check")
     CHECK(p[1].field.id() == "stations/0.4/listen");
     CHECK_THROWS_WITH_AS(c.validate("t"), ("t: " + p[0].message).c_str(), ConfigError);
 
-    // What only the commands refuse does not stop an IPL that ran before.
+    // What a file or a command accepts, a draft accepts.
     c = draft();
+    c.iplSourceName = "0x08";
+    CHECK(checkDraft(c).empty());
     c.iplSourceName = "tape-04";
-    CHECK(checkDefinition(c).empty());
+    c.taskWorkAreaSectors = 70000;
+    c.hostProcessorFeature = 0x12345;
+    CHECK(checkDraft(c).empty());
     CHECK_NOTHROW(c.validate("t"));
 
     // A machine without a disk is a definition, but not one that can IPL.
@@ -415,6 +417,12 @@ TEST_CASE("choices: each one is accepted by its command")
     }
     CHECK(values(choices::cspTypes("5362")) == Words{"advanced36", "microcode"});
     CHECK(values(choices::cspTypes("5360")) == Words{"advanced36"});
+    EmulatorConfig unchosen;
+    CHECK(values(choices::cspTypes(unchosen)) == Words{"advanced36", "microcode"});
+    unchosen.selectCspType("microcode");
+    CHECK(CspTypeTable::supportsModel("microcode", unchosen.model));
+    unchosen.chooseModel("5360");
+    CHECK(values(choices::cspTypes(unchosen)) == Words{"advanced36"});
     CHECK(values(choices::cspAttachments("microcode", "5362")) == Words{"default", "slca-e", "none"});
     CHECK(choices::cspAttachments("advanced36", "5362").empty());
     CHECK(choices::cspAttachments("microcode", "5360").empty());
