@@ -1063,6 +1063,11 @@ void MachineSnapshot::writeDisplay(Writer& w, const host::ConsoleDisplay::Retain
         w.u8(l.indentOffset);
         w.u8(l.scaleLineId);
     }
+    w.u8(d.textBlock.operation);
+    w.i32(d.textBlock.row);
+    w.i32(d.textBlock.col);
+    for (const uint8_t b : d.textBlock.displaced) w.u8(b);
+    w.boolean(d.textBlock.held);
     w.boolean(d.wideScreen);
 }
 
@@ -1114,6 +1119,11 @@ host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
         l.scaleLineId = r.u8();
         d.textLines.push_back(l);
     }
+    d.textBlock.operation = r.u8();
+    d.textBlock.row = boundedInt(r.i32(), 0, ConsoleDisplay::kRows, "display text block row");
+    d.textBlock.col = boundedInt(r.i32(), d.textBlock.row == 0 ? 0 : 1, ConsoleDisplay::kCols, "display text block column");
+    for (uint8_t& b : d.textBlock.displaced) b = r.u8();
+    d.textBlock.held = r.boolean();
     d.wideScreen = r.boolean();
     return d;
 }

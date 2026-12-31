@@ -47,6 +47,7 @@ void ConsoleDisplay::keepTextField(const uint8_t* data, int start, int end)
     }
     textFormat_.insert(textFormat_.end(), data + start, data + end);
     if (data[start + 3] != 0x33) return;
+    block_.held = false;
     if (!textBlockPending()) block_ = TextBlock();
     else if (end - start >= 14) {
         std::copy(data + start + 7, data + start + 10, block_.displaced.begin());
@@ -84,7 +85,7 @@ bool ConsoleDisplay::textBlockPending() const
 // the second: attributes take their place, and the program puts them back.
 ConsoleDisplay::TextBlock ConsoleDisplay::textBlockAtCursor(uint8_t operation) const
 {
-    TextBlock block{operation, cursorRow_, cursorCol_, {}};
+    TextBlock block{operation, cursorRow_, cursorCol_, {}, false};
     for (int n = 0; n < 3; ++n) {
         const int col = cursorCol_ - 1 + n;
         const uint8_t b = col >= 1 && col <= kCols ? screen_[static_cast<std::size_t>(offset(cursorRow_, col))] : kBlank;
@@ -93,12 +94,21 @@ ConsoleDisplay::TextBlock ConsoleDisplay::textBlockAtCursor(uint8_t operation) c
     return block;
 }
 
+// After Help DW/36 defines the format anew and then says that a block is
+// pending, without its start.  A block only marked here is gone.
+void ConsoleDisplay::holdTextBlock()
+{
+    if (block_.held) return;
+    if (textBlockPending()) block_.held = true;
+    else block_ = TextBlock();
+}
+
 // The screen, with the block the operator is marking in reverse as the
 // program shows it: an attribute before it and one behind it.
 std::vector<uint8_t> ConsoleDisplay::textScreenBytes() const
 {
     std::vector<uint8_t> cells = copyScreenBytes();
-    if (block_.operation == 0 || textBlockPending()) return cells;
+    if (!markingTextBlock()) return cells;
     int from = offset(block_.row, block_.col), to = offset(cursorRow_, cursorCol_);
     if (from > to) std::swap(from, to);
     if (from % kCols > 0) cells[static_cast<std::size_t>(from - 1)] = kReverse;
@@ -227,7 +237,7 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::typeTextCharacter(uint8_t value)
         textKey_ = value;
         return {kAidFind};
     }
-    if (block_.operation != 0) return {0, kInhibited};
+    if (block_.row != 0 && !block_.held) return {0, kInhibited};
     TextRow t = textRow(cursorRow_);
     if (cursorCol_ < t.margins.left || cursorCol_ > t.margins.right) return {0, kBadPosition};
     std::size_t n = t.at(cursorCol_);
@@ -340,6 +350,7 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::moveInText(TextKey key)
 ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
 {
     if (!textMode_) return {0, kInhibited};
+    if (wrap_.row != 0) wrap_ = Wrap();
     switch (key) {
     case TextKey::Up:
     case TextKey::Down:
@@ -348,17 +359,17 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
     case TextKey::Aid:
         // Cmd2 (Move) and Cmd3 (Copy) mark where the block starts; the next
         // key that sends an AID ends it.
-        if ((value == kAidMove || value == kAidCopy) && block_.operation == 0 && !textBlockPending()) {
+        if ((value == kAidMove || value == kAidCopy) && !markingTextBlock() && !textBlockPending()) {
             if (!onTextLine(cursorRow_)) return {0, kInhibited};
             block_ = textBlockAtCursor(value == kAidMove ? kMoving : kCopying);
             return {};
         }
         // Cmd8 (Cancel) of a block the program has not seen.
-        if (value == kAidCancel && block_.operation != 0 && !textBlockPending()) {
+        if (value == kAidCancel && markingTextBlock()) {
             block_ = TextBlock();
             return {};
         }
-        if (value == kAidDelete && block_.operation == 0 && !textBlockPending()) block_ = textBlockAtCursor(kDeleting);
+        if (value == kAidDelete && !markingTextBlock() && !textBlockPending()) block_ = textBlockAtCursor(kDeleting);
         return {value};
     case TextKey::Insert:
         if (const std::size_t p = textField(0x33); p != 0 && p + 5 < textFormat_.size()) textFormat_[p + 5] ^= kInsertMode;
@@ -381,7 +392,7 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
     }
     if (!onTextLine(cursorRow_)) return {0, kInhibited};
     const uint8_t flags = textPendingFlags();
-    const bool pending = (flags & kPending) != 0 || block_.operation != 0;
+    const bool pending = (flags & kPending) != 0 || (block_.row != 0 && !block_.held);
     const bool readOnly = textLines_[static_cast<std::size_t>(cursorRow_ - 1)].inputInhibited();
     if (key == TextKey::End) {
         const TextRow t = textRow(cursorRow_);
@@ -418,15 +429,23 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
 // line to the next one.
 void ConsoleDisplay::cursorAfterWrap()
 {
-    const Wrap w = std::exchange(wrap_, Wrap());
-    if (!w.pending) return;
-    if (w.column == 0) textHomeCol_ = std::max(textHomeCol_ - w.back, 1);
+    Wrap& w = wrap_;
+    if (!w.pending && w.row == 0) return;
+    if (!w.pending) {
+        // DW/36 ends its answer with an empty write, which homes the cursor.
+        setCursor(w.row, w.col);
+        return;
+    }
+    w.pending = false;
+    if (w.column == 0) cursorCol_ = std::max(cursorCol_ - w.back, 1);
     else
         for (int row = 1; row <= kRows; ++row)
             if (onTextLine(row) && textLines_[static_cast<std::size_t>(row - 1)].lineId == w.lineId) {
-                textHomeRow_ = row;
-                textHomeCol_ = w.column;
+                cursorRow_ = row;
+                cursorCol_ = w.column;
             }
+    w.row = cursorRow_;
+    w.col = cursorCol_;
 }
 
 }  // namespace sim36::host
