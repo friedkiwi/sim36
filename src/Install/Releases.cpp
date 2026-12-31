@@ -24,6 +24,7 @@ namespace sim36::install {
 namespace {
 
 constexpr long long kMegabyte = 1024LL * 1024LL;
+const char* const kNotConfirmed = "no confirmed installation on the microcode CSP yet";
 const char* const kBits = "https://www.bitsavers.org/bits/IBM/System_36/";
 
 MediaFile bits(const std::string& path, const std::string& sha256, long long bytes)
@@ -647,551 +648,690 @@ void powerDown(ReleaseDefinition& d)
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
+// ---- Release 1 (8-inch, 5727-SS1 R1 M0, 1983)
+ReleaseDefinition release1()
+{
+    ReleaseDefinition d;
+    d.id = "r1";
+    d.title = "System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)";
+    d.release = "1";
+    d.modification = "0";
+    // R1 ran on the 5360: its microcode is the DIAG24 set, which links
+    // with the 5360's attachments (0F 41 51, ModelTable.cpp).  R1 has no
+    // machine-identity test, but the model also decides how the diskette
+    // reports a change: on a System/36 the drive is not ready until a
+    // recalibrate, which SSP needs to see a new diskette (an Advanced/36
+    // reports it through the A/36 host's stamp, which a DA or DE drops).
+    d.model = "5360";
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};
+    d.status = ReleaseStatus::Works;
+    // SYS-3901 "Wrong diskette--incorrect volume label" is the same for a
+    // request made while the previous volume is still in the drive.
+    // SYS-3904 "Wrong diskette--diskette out of sequence": while SSP
+    // waits for the next volume it keeps reading the drive and repaints
+    // the request with this message until the right one is inserted.
+    d.files = {bits("System/S36_R01.zip", "f931fe7a6f3bb281f168404e79288ccd38351bd998f02f7f10d35af8149ff2ff", 5351854)};
+    d.volumes = {
+        {"1", "S36_R01.zip", "S36_R01/S36_063.IMD", ""},
+        {"2", "S36_R01.zip", "S36_R01/S36_064.IMD",
+         "S36_064 has 21 unreadable sectors in SSPMRI, zero-filled; some message texts are lost"},
+        {"6", "S36_R01.zip", "S36_R01/S36_068.IMD", ""},
+        {"7", "S36_R01.zip", "S36_R01/S36_069.IMD", ""},
+        {"DIAG24", "S36_R01.zip", "S36_R01/S36_061.IMD", ""},
+    };
+    d.iplVolume = "1";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3913"};
+    // Volume 2's zero-filled sectors are inside SSPMRI: STOP SYSTEM's
+    // SYS-5676 and SYS-5677 texts are among the lost ones.
+    d.knownDamage = {{"2", "SYS-5542", "MIC number 5676 not found",
+                      "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
+                     {"2", "SYS-5542", "MIC number 5677 not found",
+                      "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
+    // R1 with "Load functional microcode? N" stops at "Relocating system
+    // area" and never completes, so it loads DIAG24: SSP lists the
+    // modules the virtual CSP does not resolve (SYS-3913, one Enter
+    // each) and ends the generation.
+    // Since SVC 06's error exit ends the failing task (PR #22) the
+    // machine no longer stops at the end: SSP waits at "MSIPL from disk
+    // required" for the operator to press Load.
+    d.responders = {{"SYS-3913", "Enter"}};
+    d.steps = generationStart(false, "Y");
+    finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+    // SSP volumes 1-7 (063-069) and 8 (062, online problem
+    // determination), the utilities, RPG II and the feature 6000
+    // diskette.  Every one carries the deleted labels the diskette drive
+    // must not read with D1 (see VirtualDiskette::readToDeletedLabel).
+    addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 63, 69);
+    addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 62, 62, 8);
+    // Volume 2 (064) is the damaged SSPMRI diskette; HELPMRI is on it too.
+    const auto damaged = std::find_if(d.volumes.begin(), d.volumes.end(), [](const VolumeSource& v) {
+        return v.member == "S36_R01/S36_064.IMD" && !v.allowBadReason.empty();
+    });
+    const std::string damage = damaged != d.volumes.end() ? damaged->allowBadReason : std::string();
+    for (VolumeSource& v : d.volumes)
+        if (v.member == "S36_R01/S36_064.IMD") v.allowBadReason = damage;
+    addRange(d, "5727-UT1", "S36_R01.zip", "S36_R01", 73, 73);
+    addRange(d, "5727-RG1", "S36_R01.zip", "S36_R01", 72, 72);
+    addRange(d, "5727-SS1/FEAT-6000", "S36_R01.zip", "S36_R01", 75, 75);
+    d.programs = {
+        program("Additional help text", {"Additional help text?"}, {}),
+        program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)?", "(WSU)?", "(SEU)?", "(SDA)?"}, {}),
+        program("RPG II (5727-RG1)", {"RPG II?"}, {}),
+        program("Extended SSP (feature 6000)", {"Extended SSP"}, {}),
+        skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 1 diskettes on bitsavers"),
+        skipped("Communications and extended communications (feature 6001)",
+                "no Release 1 communications diskette on bitsavers"),
+        skipped("PC file support utility (PRPQ 5799-BNY/BNZ)", "a PRPQ, not installed through CNFIGSSP"),
+    };
+    // 6.0 takes codes on Release 1: main storage 4 = 512K, disk 3 = 200Mb.
+    // Release 1 does not stop for the IPL: after "System configuration
+    // complete ... Press the ENTER key - then IPL from disk" it returns to
+    // the MAIN menu, and the operator IPLs.
+    installPrograms(d, "QSECOFR", "Ready for option number or command",
+                    {{"Main storage size", "4"}, {"Disk storage size", "3"}}, false);
+    checkWithStatusSession(d);
+    addOlderProgramChecks(d, {});
+    powerDown(d);
+    return d;
+}
+
+// ---- Release 2 (8-inch, 5727-SS1 R2 M0, 1984)
+ReleaseDefinition release2()
+{
+    ReleaseDefinition d;
+    d.id = "r2";
+    d.title = "System/36 SSP Release 2 (5727-SS1 R2 M0, 8-inch)";
+    d.release = "2";
+    d.modification = "0";
+    // R2's microcode diskette is DSKT02, the 5362's 8F set (ModelTable.cpp:
+    // R2 links with 0F 42 8F), so R2 runs as a 5362.  On a System/36 a
+    // changed diskette is not ready until a recalibrate, which is how
+    // SSP sees the next volume of a continued data set or a feature
+    // diskette (see the R1 note).
+    d.model = "5362";
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
+    d.status = ReleaseStatus::Works;
+    d.files = {bits("System/S36_R02.zip", "c9afd088ecc8428effb76aaad9255832f9d92efb81c5cdab45b9f60155214ba3", 6069959),
+               bits("System/DSKT/S36_1013.IMD", "4c5626ff4649cca35b8303e5768ef718d48f4aca9d766c1209f65b2a4cf38ef7", 989014)};
+    d.volumes = {
+        {"1", "S36_R02.zip", "S36_R02/S36_077.IMD", ""},
+        {"2", "S36_R02.zip", "S36_R02/S36_078.IMD", ""},
+        {"7", "S36_R02.zip", "S36_R02/S36_083.IMD", ""},
+        {"8", "S36_R02.zip", "S36_R02/S36_084.IMD", ""},
+        {"DSKT02", "S36_1013.IMD", "", ""},
+    };
+    d.iplVolume = "1";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
+    // As R1: "Load functional microcode?" stays Y, the generation asks
+    // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
+    d.responders = {{"SYS-3913", "Enter"}};
+    d.steps = generationStart(true, "Y");
+    finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+    // SSP volumes 1-11 (077-087), the utilities and RPG II, and the two
+    // feature diskettes.  Every one of them carries the deleted labels
+    // the diskette drive must not read with D1 (see
+    // VirtualDiskette::readToDeletedLabel).
+    addRange(d, "5727-SS1", "S36_R02.zip", "S36_R02", 77, 87);
+    addRange(d, "5727-UT1", "S36_R02.zip", "S36_R02", 93, 93);
+    addRange(d, "5727-RG1", "S36_R02.zip", "S36_R02", 92, 92);
+    addRange(d, "5727-SS1/FEAT-6000", "S36_R02.zip", "S36_R02", 88, 88);
+    addRange(d, "5727-SS1/FEAT-6001", "S36_R02.zip", "S36_R02", 89, 89);
+    d.programs = {
+        // HELPMRI runs on from SSP volume 2 onto 3 and WSUMRI from 5 onto 6:
+        // SSP sees the next volume because the drive reports the change.
+        program("Additional help text", {"Additional help text"}, {}),
+        program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)", "(WSU)", "(SEU)", "(SDA)"}, {}),
+        program("RPG II (5727-RG1)", {"RPG II"}, {}),
+        program("Extended SSP and tape support (feature 6000)", {"Extended SSP"}, {}),
+        // Release 2's 21.0 panel calls base communications "Communications
+        // feature".
+        program("Communications, X.25 and extended communications (feature 6001)",
+                {"Communications feature", "X.25", "Extended communications"}, {}),
+        skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 2 diskettes on bitsavers"),
+        skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item"),
+    };
+    // As on Release 1, SSP returns to the MAIN menu after "IPL from disk"
+    // instead of stopping.
+    installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
+    checkWithStatusSession(d);
+    addOlderProgramChecks(d, {});
+    powerDown(d);
+    return d;
+}
+
+// ---- Release 3 (8-inch, 5727-SS1 R3 M0, February 1985)
+ReleaseDefinition release3()
+{
+    ReleaseDefinition d;
+    d.id = "r3";
+    d.title = "System/36 SSP Release 3 (5727-SS1 R3 M0, 8-inch)";
+    d.release = "3";
+    d.modification = "0";
+    d.model = "5360";   // the 5360 identity asks for this set's DSKT24
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
+    d.status = ReleaseStatus::Works;
+    d.files = {bits("System/S36_R03.zip", "11c69e5b1a228fcb86b32348738a7c5115922db917cbcd77f6e7e3e167351c1d", 24567700),
+               bits("System/R03M00_Features/S36_MCODE_DISKT24.IMD",
+                    "05629ca2ad7d24e627580c7bcfb4975b5337f1440267ba78b81e016a9c0fd7ee", 1147935)};
+    d.volumes = {
+        {"01", "S36_R03.zip", "S36_R03/S36_031.IMD", ""},
+        {"02", "S36_R03.zip", "S36_R03/S36_032.IMD", ""},
+        {"03", "S36_R03.zip", "S36_R03/S36_033.IMD", ""},
+        {"09", "S36_R03.zip", "S36_R03/S36_039.IMD", ""},
+        {"10", "S36_R03.zip", "S36_R03/S36_040.IMD", ""},
+        {"11", "S36_R03.zip", "S36_R03/S36_041.IMD", ""},
+        {"DSKT24", "S36_MCODE_DISKT24.IMD", "", ""},
+    };
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
+    // As R1: "Load functional microcode?" stays Y, the generation asks
+    // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
+    d.responders = {{"SYS-3913", "Enter"}};
+    d.steps = generationStart(true, "Y");
+    finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+    addRange(d, "5727-SS1", "S36_R03.zip", "S36_R03", 31, 44);
+    addRange(d, "5727-UT1", "S36_R03.zip", "S36_R03", 26, 26);
+    addRange(d, "5727-RG1", "S36_R03.zip", "S36_R03", 8, 8);
+    addRange(d, "5727-CB1", "S36_R03.zip", "S36_R03", 1, 1);
+    addRange(d, "5727-WP1", "S36_R03.zip", "S36_R03", 48, 50);
+    addRange(d, "5727-WP2/FEAT-6038", "S36_R03.zip", "S36_R03", 3, 4);
+    addRange(d, "5727-QU1", "S36_R03.zip", "S36_R03", 55, 57);
+    addRange(d, "5727-SS1/FEAT-6001", "S36_R03.zip", "S36_R03", 47, 47);
+    d.programs = {
+        program("Additional SSP help text", {"Additional SSP help text"}, {}),
+        program("Online information support (viewing and printing)", {"Support for viewing", "Support for printing"},
+                {}),
+        program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
+                {}),
+        program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
+                {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
+                 "Screen design aid"},
+                {}),
+        program("RPG II (5727-RG1)", {"RPG II"}, {}),
+        program("COBOL (5727-CB1)", {"COBOL"}, {}),
+        program("DisplayWrite/36 (5727-WP1)", {"DisplayWrite/36 (DW/36)"}, {}),
+        program("DW/36 English dictionary (feature 6038)", {"Feature 6038 - English"}, {}),
+        program("Query/36 (5727-QU1)", {"Query/36 ."}, {}),
+        program("Communications: base, X.25, extended (feature 6001)",
+                {"Base communications support", "X.25 support", "Extended communications support"}, {}),
+        skipped("Extended SSP and tape support (feature 6000)", "no Release 3 feature 6000 diskette on bitsavers"),
+        skipped("BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36",
+                "no Release 3 diskettes on bitsavers"),
+        skipped("3270 device emulation (feature 6003)", "Release 3's CNFIGSSP panels offer no item for it"),
+    };
+    // 6.0's main storage size takes 0128-1024 on Release 3; the 5360's
+    // 7168K is refused.  As on R1 and R2, SSP returns to the MAIN menu
+    // after "IPL from disk" instead of stopping.
+    installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
+    checkWithStatusUsers(d);
+    OlderChecks r3;
+    r3.cobol = r3.query = r3.iddu = r3.dw36 = true;
+    addOlderProgramChecks(d, r3);
+    powerDown(d);
+    return d;
+}
+
+// ---- Release 4 (8-inch, 5727-SS1 R4 M0, November 1985)
+ReleaseDefinition release4()
+{
+    ReleaseDefinition d;
+    d.id = "r4";
+    d.title = "System/36 SSP Release 4 (5727-SS1 R4 M0, 8-inch)";
+    d.release = "4";
+    d.modification = "0";
+    d.model = "5362";   // this set's microcode is the 5362 DSKT01-03
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
+    d.status = ReleaseStatus::Works;
+    d.files = {bits("System/S36_R04.zip", "e1e0fceaf341c5cdadd8f6f11ab7dcc1a80fb74b2c4b0550c713487ed8e2fd14", 17793726)};
+    d.volumes = {
+        {"01", "S36_R04.zip", "S36_R04/S36_109.IMD", ""},
+        {"02", "S36_R04.zip", "S36_R04/S36_110.IMD", ""},
+        {"03", "S36_R04.zip", "S36_R04/S36_111.IMD", ""},
+        {"07", "S36_R04.zip", "S36_R04/S36_115.IMD", ""},
+        {"08", "S36_R04.zip", "S36_R04/S36_116.IMD", ""},
+        {"09", "S36_R04.zip", "S36_R04/S36_117.IMD", ""},
+        {"DSKT02", "S36_R04.zip", "S36_R04/S36_095.IMD", ""},
+    };
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922",
+                          "SYS-3913", "SYS-5518", "SYS-5519", "SYS-5590"};
+    // The sign-on keeps the volume's own date and says so: Enter goes on.
+    d.responders = {{"SYS-3913", "Enter"}, {"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
+    d.steps = generationStart(true);
+    finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+    addRange(d, "5727-SS1", "S36_R04.zip", "S36_R04", 109, 121);
+    // Volume 13 (S36_121) holds online problem determination, which the
+    // first CNFIGSSP apply installs whatever is marked (the apply procedure's
+    // "IF ?L'71,1'?/Y INSTNCOP #ONLPD,OLPDILOD,5727-SS1,...,03").  Its
+    // only capture has 30 unreadable sectors inside #ONLPD and PD3.COMM:
+    // SSP reports SYS-2520 "#ONLPD --Invalid directory entry in this
+    // file" and option 2 ends that step, after which the apply goes on
+    // with the next program.
+    d.volumes.back().allowBadReason =
+        "the only capture of SSP volume 13 (S36_121) has 30 unreadable sectors, inside #ONLPD and PD3.COMM";
+    d.knownDamage = {{"5727-SS1, 13", "SYS-2520", "#ONLPD  --Invalid directory entry",
+                      "online problem determination (#ONLPD) is not installed"}};
+    d.responders.push_back({"#ONLPD  --Invalid directory entry", "Enter", "2"});
+    addRange(d, "5727-UT1", "S36_R04.zip", "S36_R04", 24, 25);
+    addRange(d, "5727-RG1", "S36_R04.zip", "S36_R04", 100, 100);
+    addRange(d, "5727-WS1", "S36_R04.zip", "S36_R04", 99, 99);
+    d.programs = {
+        program("Additional SSP help text", {"Additional SSP help text"}, {}),
+        program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
+                {}),
+        program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
+                {}),
+        program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
+                {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
+                 "Screen design aid"},
+                {}),
+        program("RPG II (5727-RG1)", {"RPG II"}, {}),
+        program("PC Support/36 (5727-WS1)", {"PC Support/36  ."}, {}),
+        skipped("Communications (feature 6001)",
+                "needs PD3.COMM from SSP volume 13 (S36_121), which has unreadable sectors"),
+        skipped("COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36",
+                "no Release 4 diskettes on bitsavers"),
+        skipped("Additional SSP support and tape support (features 6101, 6102)",
+                "no Release 4 feature diskettes on bitsavers"),
+    };
+    // At "Press the ENTER key in order to IPL from disk" R4's #MSIPL
+    // reads the control processor's task table (transient 03, +0 = 88)
+    // and finds no other task, as R5 does, so it goes on to the IPL.
+    installPrograms(d, "QSECOFR", "IPL from disk");
+    checkWithStatusUsers(d);
+    OlderChecks r4;
+    r4.iddu = true;
+    addOlderProgramChecks(d, r4);
+    powerDown(d);
+    return d;
+}
+
+// Release 5.0 and 5.1, 8-inch: one file holds both base sets.
+MediaFile r05Zip()
+{
+    return bits("System/S36_R05.zip", "32ce0567d00d189019a19ada142af2ac7f82e704ee741e9c07c19c09537b7a75", 58855535);
+}
+
+// ---- Release 5 (8-inch, 5727-SS1 R5 M0, 1986)
+ReleaseDefinition release5()
+{
+    ReleaseDefinition d;
+    d.id = "r5";
+    d.title = "System/36 SSP Release 5 (5727-SS1 R5 M0, 8-inch)";
+    d.release = "5";
+    d.modification = "0";
+    // An 8-inch release for the 5360 and 5362.  On those models (and the
+    // A/36) the generation ends at "MSIPL from disk required" and waits
+    // for the operator; only on a 5364 does SSP IPL itself.  A 5364
+    // identity would also make this SS1 media report SS6 features.
+    d.model = "5360";
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
+    d.iplDate = "121687";
+    d.status = ReleaseStatus::Works;
+    d.files = {r05Zip()};
+    d.volumes = {
+        {"01", "S36_R05.zip", "S36_R05/S36_158.IMD", ""},
+        {"02", "S36_R05.zip", "S36_R05/S36_159.IMD", ""},
+        {"03", "S36_R05.zip", "S36_R05/S36_160.IMD", ""},
+        {"08", "S36_R05.zip", "S36_R05/S36_165.IMD", ""},
+        {"09", "S36_R05.zip", "S36_R05/S36_166.IMD", ""},
+        {"10", "S36_R05.zip", "S36_R05/S36_167.IMD", ""},
+    };
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
+    d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
+    d.steps = generationStart(true);
+    finishInstallation(d, "QSECOFR", "MSIPL from disk required");
+    // The licensed programs of the R5 M0 set (5727-xx1 R590 labels).
+    const std::string z = "S36_R05.zip";
+    addSet(d, "5727-SS1", z,
+           {"S36_R05/S36_158.IMD", "S36_R05/S36_159.IMD", "S36_R05/S36_160.IMD", "S36_R05/S36_161.IMD",
+            "S36_R05/S36_162.IMD", "S36_R05/S36_163.IMD", "S36_R05/S36_164.IMD", "S36_R05/S36_165.IMD",
+            "S36_R05/S36_166.IMD", "S36_R05/S36_167.IMD", "S36_R05/S36_168.IMD", "S36_R05/S36_169.IMD",
+            "S36_R05/S36_170.IMD", "S36_R05/S36_171.IMD"});
+    addSet(d, "5727-UT1", z, {"S36_R05/S36_180.IMD", "S36_R05/S36_181.IMD"});
+    addSet(d, "5727-RG1", z, {"S36_R05/S36_182.IMD"});
+    addSet(d, "5727-CB1", z, {"S36_R05/S36_183.IMD"});
+    addSet(d, "5727-WP1", z,
+           {"S36_R05/S36_184.IMD", "S36_R05/S36_185.IMD", "S36_R05/S36_186.IMD", "S36_R05/S36_187.IMD"});
+    addSet(d, "5727-WP2/FEAT-6038", z, {"S36_R05/S36_188.IMD", "S36_R05/S36_189.IMD"});
+    addSet(d, "5727-QU1", z, {"S36_R05/S36_192_QUERY.IMD", "S36_R05/S36_193.IMD", "S36_R05/S36_194.IMD"});
+    addSet(d, "5727-WS1", z, {"S36_R05/S36_218.IMD", "S36_R05/S36_219.IMD", "S36_R05/S36_220.IMD"});
+    addSet(d, "5727-SS1/FEAT-6001", z, {"S36_R05/S36_190.IMD", "S36_R05/S36_191.IMD"});
+    addSet(d, "5727-SS1/FEAT-6079", z, {"S36_R05/S36_195_DSPT.IMD"});
+    addSet(d, "5727-SS1/FEAT-6004", z, {"S36_R05/S36_196_MSRJE.IMD"});
+    d.files.push_back(bits("5360_stage_3/ssp_r5/ADDSSP.IMD",
+                           "6d39387fba05f4cd2e863542e21bf0ace936f43315c9d54ebcfa94f1890d55a2", 173172));
+    d.files.push_back(bits("5360_stage_3/ssp_r5/TAPESUP.IMD",
+                           "e4d617fdb2935f373f32dbb1f040cce9bf273b77c3d53df4a1039c329847c79b", 295930));
+    d.volumes.push_back({"5727-SS1/FEAT-6101, 1", "ADDSSP.IMD", "", ""});
+    d.volumes.push_back({"5727-SS1/FEAT-6102, 1", "TAPESUP.IMD", "", ""});
+    d.programs = {
+        program("Additional SSP help text", {"Additional SSP help text"}, {"Additional SSP help text has been installed"}),
+        program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
+                {"Read online information support has been installed",
+                 "Print online information support has been installed"}),
+        program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
+                {"IDDU has been installed", "IDDU online information has been installed"}),
+        program("External disk support", {"External disk support"}, {}),
+        program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
+                {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
+                 "Screen design aid"},
+                {"DFU has been installed", "WSU has been installed", "SEU has been installed",
+                 "Source formats for SEU have been installed", "SDA has been installed"}),
+        program("RPG II (5727-RG1)", {"RPG II"}, {"RPG has been installed"}),
+        program("COBOL (5727-CB1)", {"COBOL"}, {"COBOL has been installed"}),
+        program("DisplayWrite/36 and its online information (5727-WP1)",
+                {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
+                {"DW/36 has been installed", "DW/36 online information has been installed"}),
+        program("DW/36 English dictionary (feature 6038)", {"Feature 6038 - English"}, {}),
+        program("Query/36 and its online information (5727-QU1)", {"Query/36 .", "Online information for Query/36"},
+                {}),
+        program("PC Support/36: shared folders, their online information, organizer (5727-WS1)",
+                {"PC Support/36  .", "Shared folders", "Online information for shared", "PC Support/36 organizer"},
+                {}),
+        program("Additional SSP support and the multinational character set help (feature 6101)",
+                {"Additional SSP support", "Multinational character set conversion"}, {}),
+        program("Tape support (feature 6102)", {"Tape support"}, {}),
+        program("Communications: base, X.25, extended, asynchronous (feature 6001), with OLPD",
+                {"Base communications support", "X.25 support", "Extended communications support",
+                 "Asynchronous communications support"},
+                {"OLPD for communications has been installed"}),
+        program("Display station pass-through (feature 6079)", {"Display Station Pass-Through"}, {}),
+        program("MSRJE (feature 6004)", {"MSRJE"}, {}),
+        skipped("3270 device emulation (feature 6003)",
+                "the only capture (5360_stage_3/ssp_r5/3270EM.IMD) has an unreadable sector inside EMBSC"),
+        skipped("BASIC", "no 8-inch Release 5 BASIC diskette on bitsavers"),
+        skipped("FORTRAN, Assembler, DSU, BGU/36, Personal Services/36", "no Release 5 diskettes on bitsavers"),
+        skipped("SSP-ICF (features 6266-6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
+        skipped("PC Support/36 expansion and 5250 emulation (EEMUL), POP (5799-BRJ), DW/36 Getting Acquainted",
+                "not installed through CNFIGSSP, or no product label to install from"),
+    };
+    installPrograms(d, "QSECOFR", "IPL from disk");
+    checkWithStatusUsers(d);
+    addProgramChecks(d, false, true, false, true);
+    powerDown(d);
+    return d;
+}
+
+// ---- SSP 5.1 (5727-SS6 R5 M1, on a 5364), with every 5.1 licensed
+// program bitsavers has: docs/autoinstall.md
+ReleaseDefinition release51()
+{
+    ReleaseDefinition d;
+    d.id = "r5.1";
+    d.title = "System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch)";
+    d.release = "5";
+    d.modification = "1";
+    // 5.1's MSPID refuses any identity but 5363 (8B) or 5364 (8D).
+    d.model = "5364";
+    d.minimumDiskBytes = 200 * kMegabyte;
+    d.stations = {{"0.1", "printer", "CATALOG and the other listings print on the system printer"}};
+    // SSP 5.1 reads two-digit years as 19xx and its own date is 031687.
+    d.iplDate = "121687";
+    d.status = ReleaseStatus::Works;
+    d.files = {bits("5363/S36-5.25.zip", "cd78333bc930c5fb1f8d3b2273a9733d725fd38809d3172adf2d90a52d14c8e5", 10278755),
+               bits("5_inch/IBM_System_36_5.1_Software1.zip",
+                    "5b693eeb37f111a6bf0be88af8055001f744570d0854340d074a2ea89304351b", 7858022),
+               bits("5_inch/IBM_System_36_5.1_Software2.zip",
+                    "6f59ddf3b80c3a15a0b67f41a88085b1423274128a79f00cb08f22984fb52869", 6382105)};
+    d.volumes = {
+        {"01", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-01.IMD", ""},
+        {"02", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-02.IMD", ""},
+        {"05", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-05.IMD", ""},
+        {"06", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-06.IMD", ""},
+        {"07", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-07.IMD", ""},
+        // Only asked for when "Load functional microcode?" is Y.
+        {"DSKT12", "S36-5.25.zip", "S36-5.25/MCODE12.IMD", ""},
+    };
+    // The licensed programs, by the label and volume SSP asks for.  The
+    // optional SSP volumes come from the second 5.25-inch set, whose
+    // volume 11 reads cleanly (S36-5.25's copy has one unreadable label
+    // sector).
+    const std::string sw1 = "IBM_System_36_5.1_Software1.zip", sw2 = "IBM_System_36_5.1_Software2.zip";
+    for (int v : {2, 3, 4, 7, 8, 9, 10, 11})
+        d.volumes.push_back({"5727-SS6, " + std::to_string(v), sw1,
+                             fmt::format("5727-SS1_R05M01_FEAT_6006_SSP_{:02}_OF_11.IMD", v), ""});
+    const std::vector<VolumeSource> programs = {
+        {"5727-UT6, 1", sw2, "5727-UT6_R05M01_FEAT_9049_UTILITIES_01_OF_02.IMD", ""},
+        {"5727-UT6, 2", sw2, "5727-UT6_R05M01_FEAT_9049_UTILITIES_02_OF_02.IMD", ""},
+        {"5727-RG6, 1", sw1, "5727-RG6_R05M01_RPG_II_01_OF_01.IMD", ""},
+        // SSP 5.1 asks for 5727-CB6; the only 5.25-inch COBOL on
+        // bitsavers is 5727-CB1 R5 M0, which SSP accepts and installs.
+        {"5727-CB6, 1", sw1, "5727-CB1_R05M01_COBOL_01_OF_01.IMD", ""},
+        // The copy with BASMRI; Software1's BASIC diskette lacks it.
+        {"5727-BA6, 1", "S36-5.25.zip", "S36-5.25/PPBASC.IMD", ""},
+        {"5727-WP6, 1", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_01_OF_04.IMD", ""},
+        {"5727-WP6, 2", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_02_OF_04.IMD", ""},
+        {"5727-WP6, 3", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_03_OF_04.IMD", ""},
+        {"5727-WP6, 4", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_04_OF_04.IMD", ""},
+        {"5727-WP7/FEAT-6067, 1", sw2, "5727-WP1_R05M01_FEAT_6067_ENGLISH_DICT_01_OF_02.IMD", ""},
+        {"5727-WP7/FEAT-6067, 2", sw2, "5727-WP1_R05M01_FEAT_6067_ENGLISH_DICT_02_OF_02.IMD", ""},
+        {"5727-QU6, 1", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_01_OF_03.IMD", ""},
+        {"5727-QU6, 2", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_02_OF_03.IMD", ""},
+        {"5727-QU6, 3", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_03_OF_03.IMD", ""},
+        {"5727-WS6, 1", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_01_OF_03.IMD", ""},
+        {"5727-WS6, 2", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_02_OF_03.IMD", ""},
+        {"5727-WS6, 3", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_03_OF_03.IMD", ""},
+        {"5727-SS6/FEAT-6144, 1", sw2, "5727-SS1_R05M01_FEAT_6144_TAPE_SUPPORT_01_OF_01.IMD", ""},
+        {"5727-SS6/FEAT-6047, 1", sw1, "5727-SS1_R05M01_FEAT_6001_BASE_COMM_01_OF_02.IMD", ""},
+        {"5727-SS6/FEAT-6047, 2", sw1, "5727-SS1_R05M01_FEAT_6001_BASE_COMM_02_OF_02.IMD", ""},
+    };
+    d.volumes.insert(d.volumes.end(), programs.begin(), programs.end());
+    // Features with no 5.25-inch diskette, from the 8-inch R5 M0 set.
+    // SSP reads both formats; CNFIGSSP checks the volume ID and the
+    // files, not the owner field that names the set.
+    const std::string z = "S36_R05.zip";
+    d.files.push_back(r05Zip());
+    d.volumes.push_back({"5727-SS6/FEAT-6090, 1", z, "S36_R05/S36_195_DSPT.IMD", ""});
+    d.volumes.push_back({"5727-SS6/FEAT-6050, 1", z, "S36_R05/S36_196_MSRJE.IMD", ""});
+    const std::string m0 = "the 8-inch R5 M0 diskette";
+    d.programs = {
+        program("Additional SSP help text", {"Additional SSP help text"}, {}),
+        program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
+                {"Read online information support has been installed",
+                 "Print online information support has been installed"}),
+        program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
+                {"IDDU has been installed", "IDDU online information has been installed"}),
+        program("External disk support", {"External disk support"}, {}),
+        program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT6)",
+                {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
+                 "Screen design aid"},
+                {"DFU has been installed", "WSU has been installed", "SEU has been installed",
+                 "Source formats for SEU have been installed", "SDA has been installed"}),
+        program("RPG II (5727-RG6)", {"RPG II"}, {"RPG has been installed"}),
+        substituted(program("COBOL", {"COBOL"}, {"COBOL has been installed"}),
+                    "5727-CB1 R5 M0 (owner 5727CB1R590, a 5.25-inch copy in Software1): no R5 M1 COBOL is on bitsavers"),
+        program("BASIC and its help facility", {"BASIC  .", "BASIC help facility"},
+                {"BASIC has been installed", "BASIC help facility has been installed"}),
+        program("DisplayWrite/36 and its online information", {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
+                {"DW/36 has been installed", "DW/36 online information has been installed"}),
+        program("DW/36 English dictionary (feature 6067)", {"Feature 6067 - English"}, {}),
+        program("Query/36 and its online information (5727-QU6)", {"Query/36 .", "Online information for Query/36"},
+                {}),
+        program("PC Support/36: shared folders, their online information, organizer (5727-WS6)",
+                {"PC Support/36  .", "Shared folders", "Online information for shared", "PC Support/36 organizer"},
+                {}),
+        program("Tape support (feature 6144)", {"Feature 6144 - Tape support"}, {}),
+        program("Communications: base, X.25, extended, asynchronous (feature 6047), with OLPD",
+                {"Base communications support", "X.25 support", "Extended communications support",
+                 "Asynchronous communications support"},
+                {"OLPD for communications has been installed"}),
+        substituted(program("MSRJE (feature 6050)", {"MSRJE"}, {}),
+                    m0 + " (feature 6004, owner 6004SS1R590): no 5.25-inch copy exists"),
+        substituted(program("Display station pass-through (feature 6090)", {"Display Station Pass-Through"}, {}),
+                    m0 + " (feature 6079, owner 6079SS1R590): no 5.25-inch copy exists"),
+        skipped("Additional SSP support and the multinational character set help (feature 6101)",
+                "no 5.25-inch copy; SSP 5.1 does not install the 8-inch R5 M0 one (5360_stage_3/ssp_r5/ADDSSP.IMD)"),
+        skipped("3270 device emulation (feature 6003)",
+                "no 5.25-inch copy, and the only 8-inch capture (5360_stage_3/ssp_r5/3270EM.IMD) has an "
+                "unreadable sector inside EMBSC"),
+        skipped("FORTRAN, Assembler, DSU", "bitsavers has them only at Release 7.5, for SSP 7.5"),
+        skipped("Business Graphics Utilities/36 (5727-BG1)",
+                "bitsavers has only the 1984 8-inch PRPQ 5799-BNW; its MENU BGU fails with SYS-2704"),
+        skipped("Personal Services/36", "no bitsavers set holds it"),
+        skipped("SSP-ICF (features 6268, 6270, 6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
+        skipped("C&SM, DDM, LAN, PC Support token-ring, Software Distribution Support",
+                "no bitsavers set holds them"),
+        skipped("POP (5799-BRJ), VASP (feature 6095), 5250 emulation (EEMUL), DW/36 Getting Acquainted",
+                "not installed through CNFIGSSP, or no product label to install from"),
+    };
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
+    d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
+    d.steps = generationStart(true);
+    // SSP asks for 02, 05, 06 and 07, then stops the machine itself to
+    // ask for the IPL from disk.
+    finishInstallation(d, "OPER");
+    installPrograms(d, "OPER");
+    addSnusnuMembers(d, "OPER");
+    addApingMember(d);
+    checkWithStatusUsers(d);
+    addProgramChecks(d, true, true, true, true);
+    addLineTypeCheck(d);
+    powerDown(d);
+    return d;
+}
+
+// ---- SSP 5.1 for the 5360 and 5362 (8-inch, 5727-SS1 R5 M1)
+
+// The licensed programs of r5.1-csp.
+void addEightInch51Programs(ReleaseDefinition& d)
+{
+    d.programs = {
+        skipped("Additional SSP help text", kNotConfirmed),
+        skipped("Online information support (reading and printing)", kNotConfirmed),
+        skipped("IDDU and its online information", kNotConfirmed),
+        skipped("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)", kNotConfirmed),
+        skipped("RPG II (5727-RG1)", kNotConfirmed),
+        skipped("COBOL (5727-CB1)", kNotConfirmed),
+        skipped("DisplayWrite/36, its online information and English dictionary (5727-WP1)", kNotConfirmed),
+        skipped("Query/36 and its online information (5727-QU1)", kNotConfirmed),
+        skipped("PC Support/36 (5727-WS1)", kNotConfirmed),
+        skipped("Additional SSP support and tape support (features 6101, 6102)", kNotConfirmed),
+        skipped("Communications (feature 6001)", kNotConfirmed),
+        skipped("Display station pass-through and MSRJE (features 6079, 6004)", kNotConfirmed),
+        skipped("3270 device emulation (feature 6003)",
+                "the only capture (5360_stage_3/ssp_r5/3270EM.IMD) has an unreadable sector inside EMBSC"),
+        skipped("BASIC", "no 8-inch Release 5 BASIC diskette on bitsavers"),
+        skipped("SSP-ICF (features 6266-6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
+    };
+}
+
+// The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
+// the 5.25-inch 5727-SS6 set, which a 5362 does not run.
+ReleaseDefinition release51EightInch()
+{
+    ReleaseDefinition d;
+    d.id = "r5.1";
+    d.title = "System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch)";
+    d.release = "5";
+    d.modification = "1";
+    d.model = "5362";
+    d.minimumDiskBytes = 60 * kMegabyte;
+    d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
+    d.iplDate = "121687";
+    d.files = {r05Zip()};
+    d.volumes = {
+        {"01", "S36_R05.zip", "S36_R05/S36_144.IMD", ""},
+        {"02", "S36_R05.zip", "S36_R05/S36_145.IMD", ""},
+        {"05", "S36_R05.zip", "S36_R05/S36_148.IMD", ""},
+        {"06", "S36_R05.zip", "S36_R05/S36_149.IMD", ""},
+        {"07", "S36_R05.zip", "S36_R05/S36_150.IMD", ""},
+    };
+    d.iplVolume = "01";
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-5518", "SYS-5519", "SYS-5590"};
+    d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
+    // The setup wrote the CSP's microcode, so SSP shows SYS-3908 and no
+    // SYS-3922 (microcode level).
+    d.steps = generationStart(false);
+    d.steps.push_back(wait("SSP GENERATION AND RELOAD - MESSAGES", 300));
+    d.steps.push_back(press("Enter"));
+    finishInstallation(d, "OPER", "MSIPL from disk required");
+    addEightInch51Programs(d);
+    checkWithStatusUsers(d);
+    powerDown(d);
+    return d;
+}
+
+// The 5362's customer setup, answered as a US customer: United States for
+// the documentation, the keyboard and the location, the configuration
+// confirmed, no feature to install, then the end of the checkout.  The
+// setup asks for diskettes 2 and 3 twice, and for diskette 1 at the end.
+CspSetup customerSetup()
+{
+    CspSetup c;
+    c.volume = "DSKT01";
+    c.option = "1000";
+    auto choose = [&c](const std::string& menu, const std::string& option, int seconds, const std::string& what) {
+        c.steps.push_back(wait(menu, seconds, what));
+        c.steps.push_back(command(option, ""));
+        c.steps.push_back(press("Enter"));
+    };
+    auto diskette = [&c](const std::string& request, const std::string& volume, const std::string& what) {
+        c.steps.push_back(wait(request, 1200, what));
+        c.steps.push_back(Step{StepKind::InsertVolume, volume, "", 0, ""});
+        c.steps.push_back(press("Enter"));
+    };
+    choose("DOCUMENTATION GROUP SELECTION MENU", "18", 1800, "testing the 5362 and loading its customer setup");
+    choose("Keyboard Character Set Selection", "23", 300, "answering Configure-Customize");
+    choose("Computer Location", "3", 300, "");
+    choose("Is the following configuration list correct", "1", 300, "");
+    choose("Configuration Verification - Features Installed", "1", 300, "");
+    choose("No Feature will be installed", "1", 300, "");
+    diskette("Insert diskette 2.", "DSKT02", "writing the CSP microcode to the fixed disk");
+    diskette("Insert diskette 3.", "DSKT03", "");
+    diskette("Insert diskette 2.", "DSKT02", "");
+    diskette("Insert diskette 3.", "DSKT03", "");
+    diskette("Insert diskette 1.", "DSKT01", "ending the customer setup");
+    // With a tape drive option 2 is the tape's checkout: no such panel then.
+    choose("2. End checkout", "2", 1200, "");
+    c.steps.push_back(wait("This ends the SYSTEM/36 Checkout Program", 300));
+    return c;
+}
+
+// The setup diskettes of Release 5.10 (S36_130-132).
+CspRoute release51Route()
+{
+    CspRoute r;
+    r.volumes = {
+        {"DSKT01", "S36_R05.zip", "S36_R05/S36_130_DKST01_1.IMD", ""},
+        {"DSKT02", "S36_R05.zip", "S36_R05/S36_131_DSKT02_2.IMD", ""},
+        {"DSKT03", "S36_R05.zip", "S36_R05/S36_132_DKT03_3.IMD", ""},
+    };
+    r.setup = customerSetup();
+    r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
+    return r;
+}
+
+// A release whose installation on the microcode CSP is not confirmed.
+CspRoute unconfirmedRoute()
+{
+    CspRoute r;
+    r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
+    r.status = ReleaseStatus::Blocked;
+    r.blockedBy = kNotConfirmed;
+    return r;
+}
+
 std::vector<ReleaseDefinition> build()
 {
-    std::vector<ReleaseDefinition> all;
-
-    // ---- Release 1 (8-inch, 5727-SS1 R1 M0, 1983)
-    {
-        ReleaseDefinition d;
-        d.id = "r1";
-        d.title = "System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)";
-        d.release = "1";
-        d.modification = "0";
-        // R1 ran on the 5360: its microcode is the DIAG24 set, which links
-        // with the 5360's attachments (0F 41 51, ModelTable.cpp).  R1 has no
-        // machine-identity test, but the model also decides how the diskette
-        // reports a change: on a System/36 the drive is not ready until a
-        // recalibrate, which SSP needs to see a new diskette (an Advanced/36
-        // reports it through the A/36 host's stamp, which a DA or DE drops).
-        d.model = "5360";
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "R1 stops the IPL with SYS-5902 when there is no system printer"}};
-        d.status = ReleaseStatus::Works;
-        // SYS-3901 "Wrong diskette--incorrect volume label" is the same for a
-        // request made while the previous volume is still in the drive.
-        // SYS-3904 "Wrong diskette--diskette out of sequence": while SSP
-        // waits for the next volume it keeps reading the drive and repaints
-        // the request with this message until the right one is inserted.
-        d.files = {bits("System/S36_R01.zip", "f931fe7a6f3bb281f168404e79288ccd38351bd998f02f7f10d35af8149ff2ff", 5351854)};
-        d.volumes = {
-            {"1", "S36_R01.zip", "S36_R01/S36_063.IMD", ""},
-            {"2", "S36_R01.zip", "S36_R01/S36_064.IMD",
-             "S36_064 has 21 unreadable sectors in SSPMRI, zero-filled; some message texts are lost"},
-            {"6", "S36_R01.zip", "S36_R01/S36_068.IMD", ""},
-            {"7", "S36_R01.zip", "S36_R01/S36_069.IMD", ""},
-            {"DIAG24", "S36_R01.zip", "S36_R01/S36_061.IMD", ""},
-        };
-        d.iplVolume = "1";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3913"};
-        // Volume 2's zero-filled sectors are inside SSPMRI: STOP SYSTEM's
-        // SYS-5676 and SYS-5677 texts are among the lost ones.
-        d.knownDamage = {{"2", "SYS-5542", "MIC number 5676 not found",
-                          "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
-                         {"2", "SYS-5542", "MIC number 5677 not found",
-                          "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
-        // R1 with "Load functional microcode? N" stops at "Relocating system
-        // area" and never completes, so it loads DIAG24: SSP lists the
-        // modules the virtual CSP does not resolve (SYS-3913, one Enter
-        // each) and ends the generation.
-        // Since SVC 06's error exit ends the failing task (PR #22) the
-        // machine no longer stops at the end: SSP waits at "MSIPL from disk
-        // required" for the operator to press Load.
-        d.responders = {{"SYS-3913", "Enter"}};
-        d.steps = generationStart(false, "Y");
-        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        // SSP volumes 1-7 (063-069) and 8 (062, online problem
-        // determination), the utilities, RPG II and the feature 6000
-        // diskette.  Every one carries the deleted labels the diskette drive
-        // must not read with D1 (see VirtualDiskette::readToDeletedLabel).
-        addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 63, 69);
-        addRange(d, "5727-SS1", "S36_R01.zip", "S36_R01", 62, 62, 8);
-        // Volume 2 (064) is the damaged SSPMRI diskette; HELPMRI is on it too.
-        const auto damaged = std::find_if(d.volumes.begin(), d.volumes.end(), [](const VolumeSource& v) {
-            return v.member == "S36_R01/S36_064.IMD" && !v.allowBadReason.empty();
-        });
-        const std::string damage = damaged != d.volumes.end() ? damaged->allowBadReason : std::string();
-        for (VolumeSource& v : d.volumes)
-            if (v.member == "S36_R01/S36_064.IMD") v.allowBadReason = damage;
-        addRange(d, "5727-UT1", "S36_R01.zip", "S36_R01", 73, 73);
-        addRange(d, "5727-RG1", "S36_R01.zip", "S36_R01", 72, 72);
-        addRange(d, "5727-SS1/FEAT-6000", "S36_R01.zip", "S36_R01", 75, 75);
-        d.programs = {
-            program("Additional help text", {"Additional help text?"}, {}),
-            program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)?", "(WSU)?", "(SEU)?", "(SDA)?"}, {}),
-            program("RPG II (5727-RG1)", {"RPG II?"}, {}),
-            program("Extended SSP (feature 6000)", {"Extended SSP"}, {}),
-            skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 1 diskettes on bitsavers"),
-            skipped("Communications and extended communications (feature 6001)",
-                    "no Release 1 communications diskette on bitsavers"),
-            skipped("PC file support utility (PRPQ 5799-BNY/BNZ)", "a PRPQ, not installed through CNFIGSSP"),
-        };
-        // 6.0 takes codes on Release 1: main storage 4 = 512K, disk 3 = 200Mb.
-        // Release 1 does not stop for the IPL: after "System configuration
-        // complete ... Press the ENTER key - then IPL from disk" it returns to
-        // the MAIN menu, and the operator IPLs.
-        installPrograms(d, "QSECOFR", "Ready for option number or command",
-                        {{"Main storage size", "4"}, {"Disk storage size", "3"}}, false);
-        checkWithStatusSession(d);
-        addOlderProgramChecks(d, {});
-        powerDown(d);
-        all.push_back(d);
-    }
-
-    // ---- Release 2 (8-inch, 5727-SS1 R2 M0, 1984)
-    {
-        ReleaseDefinition d;
-        d.id = "r2";
-        d.title = "System/36 SSP Release 2 (5727-SS1 R2 M0, 8-inch)";
-        d.release = "2";
-        d.modification = "0";
-        // R2's microcode diskette is DSKT02, the 5362's 8F set (ModelTable.cpp:
-        // R2 links with 0F 42 8F), so R2 runs as a 5362.  On a System/36 a
-        // changed diskette is not ready until a recalibrate, which is how
-        // SSP sees the next volume of a continued data set or a feature
-        // diskette (see the R1 note).
-        d.model = "5362";
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Works;
-        d.files = {bits("System/S36_R02.zip", "c9afd088ecc8428effb76aaad9255832f9d92efb81c5cdab45b9f60155214ba3", 6069959),
-                   bits("System/DSKT/S36_1013.IMD", "4c5626ff4649cca35b8303e5768ef718d48f4aca9d766c1209f65b2a4cf38ef7", 989014)};
-        d.volumes = {
-            {"1", "S36_R02.zip", "S36_R02/S36_077.IMD", ""},
-            {"2", "S36_R02.zip", "S36_R02/S36_078.IMD", ""},
-            {"7", "S36_R02.zip", "S36_R02/S36_083.IMD", ""},
-            {"8", "S36_R02.zip", "S36_R02/S36_084.IMD", ""},
-            {"DSKT02", "S36_1013.IMD", "", ""},
-        };
-        d.iplVolume = "1";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
-        // As R1: "Load functional microcode?" stays Y, the generation asks
-        // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
-        d.responders = {{"SYS-3913", "Enter"}};
-        d.steps = generationStart(true, "Y");
-        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        // SSP volumes 1-11 (077-087), the utilities and RPG II, and the two
-        // feature diskettes.  Every one of them carries the deleted labels
-        // the diskette drive must not read with D1 (see
-        // VirtualDiskette::readToDeletedLabel).
-        addRange(d, "5727-SS1", "S36_R02.zip", "S36_R02", 77, 87);
-        addRange(d, "5727-UT1", "S36_R02.zip", "S36_R02", 93, 93);
-        addRange(d, "5727-RG1", "S36_R02.zip", "S36_R02", 92, 92);
-        addRange(d, "5727-SS1/FEAT-6000", "S36_R02.zip", "S36_R02", 88, 88);
-        addRange(d, "5727-SS1/FEAT-6001", "S36_R02.zip", "S36_R02", 89, 89);
-        d.programs = {
-            // HELPMRI runs on from SSP volume 2 onto 3 and WSUMRI from 5 onto 6:
-            // SSP sees the next volume because the drive reports the change.
-            program("Additional help text", {"Additional help text"}, {}),
-            program("Utilities: DFU, WSU, SEU, SDA (5727-UT1)", {"(DFU)", "(WSU)", "(SEU)", "(SDA)"}, {}),
-            program("RPG II (5727-RG1)", {"RPG II"}, {}),
-            program("Extended SSP and tape support (feature 6000)", {"Extended SSP"}, {}),
-            // Release 2's 21.0 panel calls base communications "Communications
-            // feature".
-            program("Communications, X.25 and extended communications (feature 6001)",
-                    {"Communications feature", "X.25", "Extended communications"}, {}),
-            skipped("COBOL, BASIC, FORTRAN, Assembler", "no Release 2 diskettes on bitsavers"),
-            skipped("SSP-ICF (S36_090)", "Release 2's CNFIGSSP panels offer no SSP-ICF item"),
-        };
-        // As on Release 1, SSP returns to the MAIN menu after "IPL from disk"
-        // instead of stopping.
-        installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
-        checkWithStatusSession(d);
-        addOlderProgramChecks(d, {});
-        powerDown(d);
-        all.push_back(d);
-    }
-
-    // ---- Release 3 (8-inch, 5727-SS1 R3 M0, February 1985)
-    {
-        ReleaseDefinition d;
-        d.id = "r3";
-        d.title = "System/36 SSP Release 3 (5727-SS1 R3 M0, 8-inch)";
-        d.release = "3";
-        d.modification = "0";
-        d.model = "5360";   // the 5360 identity asks for this set's DSKT24
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Works;
-        d.files = {bits("System/S36_R03.zip", "11c69e5b1a228fcb86b32348738a7c5115922db917cbcd77f6e7e3e167351c1d", 24567700),
-                   bits("System/R03M00_Features/S36_MCODE_DISKT24.IMD",
-                        "05629ca2ad7d24e627580c7bcfb4975b5337f1440267ba78b81e016a9c0fd7ee", 1147935)};
-        d.volumes = {
-            {"01", "S36_R03.zip", "S36_R03/S36_031.IMD", ""},
-            {"02", "S36_R03.zip", "S36_R03/S36_032.IMD", ""},
-            {"03", "S36_R03.zip", "S36_R03/S36_033.IMD", ""},
-            {"09", "S36_R03.zip", "S36_R03/S36_039.IMD", ""},
-            {"10", "S36_R03.zip", "S36_R03/S36_040.IMD", ""},
-            {"11", "S36_R03.zip", "S36_R03/S36_041.IMD", ""},
-            {"DSKT24", "S36_MCODE_DISKT24.IMD", "", ""},
-        };
-        d.iplVolume = "01";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-3913"};
-        // As R1: "Load functional microcode?" stays Y, the generation asks
-        // for DSKT02 and lists the modules the virtual CSP leaves unresolved.
-        d.responders = {{"SYS-3913", "Enter"}};
-        d.steps = generationStart(true, "Y");
-        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        addRange(d, "5727-SS1", "S36_R03.zip", "S36_R03", 31, 44);
-        addRange(d, "5727-UT1", "S36_R03.zip", "S36_R03", 26, 26);
-        addRange(d, "5727-RG1", "S36_R03.zip", "S36_R03", 8, 8);
-        addRange(d, "5727-CB1", "S36_R03.zip", "S36_R03", 1, 1);
-        addRange(d, "5727-WP1", "S36_R03.zip", "S36_R03", 48, 50);
-        addRange(d, "5727-WP2/FEAT-6038", "S36_R03.zip", "S36_R03", 3, 4);
-        addRange(d, "5727-QU1", "S36_R03.zip", "S36_R03", 55, 57);
-        addRange(d, "5727-SS1/FEAT-6001", "S36_R03.zip", "S36_R03", 47, 47);
-        d.programs = {
-            program("Additional SSP help text", {"Additional SSP help text"}, {}),
-            program("Online information support (viewing and printing)", {"Support for viewing", "Support for printing"},
-                    {}),
-            program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
-                    {}),
-            program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
-                    {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
-                     "Screen design aid"},
-                    {}),
-            program("RPG II (5727-RG1)", {"RPG II"}, {}),
-            program("COBOL (5727-CB1)", {"COBOL"}, {}),
-            program("DisplayWrite/36 (5727-WP1)", {"DisplayWrite/36 (DW/36)"}, {}),
-            program("DW/36 English dictionary (feature 6038)", {"Feature 6038 - English"}, {}),
-            program("Query/36 (5727-QU1)", {"Query/36 ."}, {}),
-            program("Communications: base, X.25, extended (feature 6001)",
-                    {"Base communications support", "X.25 support", "Extended communications support"}, {}),
-            skipped("Extended SSP and tape support (feature 6000)", "no Release 3 feature 6000 diskette on bitsavers"),
-            skipped("BASIC, FORTRAN, Assembler, Personal Services/36, PC Support/36",
-                    "no Release 3 diskettes on bitsavers"),
-            skipped("3270 device emulation (feature 6003)", "Release 3's CNFIGSSP panels offer no item for it"),
-        };
-        // 6.0's main storage size takes 0128-1024 on Release 3; the 5360's
-        // 7168K is refused.  As on R1 and R2, SSP returns to the MAIN menu
-        // after "IPL from disk" instead of stopping.
-        installPrograms(d, "QSECOFR", "Ready for option number or command", {{"main storage size", "1024"}});
-        checkWithStatusUsers(d);
-        OlderChecks r3;
-        r3.cobol = r3.query = r3.iddu = r3.dw36 = true;
-        addOlderProgramChecks(d, r3);
-        powerDown(d);
-        all.push_back(d);
-    }
-
-    // ---- Release 4 (8-inch, 5727-SS1 R4 M0, November 1985)
-    {
-        ReleaseDefinition d;
-        d.id = "r4";
-        d.title = "System/36 SSP Release 4 (5727-SS1 R4 M0, 8-inch)";
-        d.release = "4";
-        d.modification = "0";
-        d.model = "5362";   // this set's microcode is the 5362 DSKT01-03
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.status = ReleaseStatus::Works;
-        d.files = {bits("System/S36_R04.zip", "e1e0fceaf341c5cdadd8f6f11ab7dcc1a80fb74b2c4b0550c713487ed8e2fd14", 17793726)};
-        d.volumes = {
-            {"01", "S36_R04.zip", "S36_R04/S36_109.IMD", ""},
-            {"02", "S36_R04.zip", "S36_R04/S36_110.IMD", ""},
-            {"03", "S36_R04.zip", "S36_R04/S36_111.IMD", ""},
-            {"07", "S36_R04.zip", "S36_R04/S36_115.IMD", ""},
-            {"08", "S36_R04.zip", "S36_R04/S36_116.IMD", ""},
-            {"09", "S36_R04.zip", "S36_R04/S36_117.IMD", ""},
-            {"DSKT02", "S36_R04.zip", "S36_R04/S36_095.IMD", ""},
-        };
-        d.iplVolume = "01";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922",
-                              "SYS-3913", "SYS-5518", "SYS-5519", "SYS-5590"};
-        // The sign-on keeps the volume's own date and says so: Enter goes on.
-        d.responders = {{"SYS-3913", "Enter"}, {"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
-        d.steps = generationStart(true);
-        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        addRange(d, "5727-SS1", "S36_R04.zip", "S36_R04", 109, 121);
-        // Volume 13 (S36_121) holds online problem determination, which the
-        // first CNFIGSSP apply installs whatever is marked (the apply procedure's
-        // "IF ?L'71,1'?/Y INSTNCOP #ONLPD,OLPDILOD,5727-SS1,...,03").  Its
-        // only capture has 30 unreadable sectors inside #ONLPD and PD3.COMM:
-        // SSP reports SYS-2520 "#ONLPD --Invalid directory entry in this
-        // file" and option 2 ends that step, after which the apply goes on
-        // with the next program.
-        d.volumes.back().allowBadReason =
-            "the only capture of SSP volume 13 (S36_121) has 30 unreadable sectors, inside #ONLPD and PD3.COMM";
-        d.knownDamage = {{"5727-SS1, 13", "SYS-2520", "#ONLPD  --Invalid directory entry",
-                          "online problem determination (#ONLPD) is not installed"}};
-        d.responders.push_back({"#ONLPD  --Invalid directory entry", "Enter", "2"});
-        addRange(d, "5727-UT1", "S36_R04.zip", "S36_R04", 24, 25);
-        addRange(d, "5727-RG1", "S36_R04.zip", "S36_R04", 100, 100);
-        addRange(d, "5727-WS1", "S36_R04.zip", "S36_R04", 99, 99);
-        d.programs = {
-            program("Additional SSP help text", {"Additional SSP help text"}, {}),
-            program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
-                    {}),
-            program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
-                    {}),
-            program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
-                    {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
-                     "Screen design aid"},
-                    {}),
-            program("RPG II (5727-RG1)", {"RPG II"}, {}),
-            program("PC Support/36 (5727-WS1)", {"PC Support/36  ."}, {}),
-            skipped("Communications (feature 6001)",
-                    "needs PD3.COMM from SSP volume 13 (S36_121), which has unreadable sectors"),
-            skipped("COBOL, BASIC, FORTRAN, Assembler, DisplayWrite/36, Personal Services/36, Query/36, DSU, BGU/36",
-                    "no Release 4 diskettes on bitsavers"),
-            skipped("Additional SSP support and tape support (features 6101, 6102)",
-                    "no Release 4 feature diskettes on bitsavers"),
-        };
-        // At "Press the ENTER key in order to IPL from disk" R4's #MSIPL
-        // reads the control processor's task table (transient 03, +0 = 88)
-        // and finds no other task, as R5 does, so it goes on to the IPL.
-        installPrograms(d, "QSECOFR", "IPL from disk");
-        checkWithStatusUsers(d);
-        OlderChecks r4;
-        r4.iddu = true;
-        addOlderProgramChecks(d, r4);
-        powerDown(d);
-        all.push_back(d);
-    }
-
-    // ---- Release 5.0 and 5.1 (8-inch, S36_R05.zip holds both base sets)
-    const MediaFile r05 =
-        bits("System/S36_R05.zip", "32ce0567d00d189019a19ada142af2ac7f82e704ee741e9c07c19c09537b7a75", 58855535);
-    {
-        ReleaseDefinition d;
-        d.id = "r5";
-        d.title = "System/36 SSP Release 5 (5727-SS1 R5 M0, 8-inch)";
-        d.release = "5";
-        d.modification = "0";
-        // An 8-inch release for the 5360 and 5362.  On those models (and the
-        // A/36) the generation ends at "MSIPL from disk required" and waits
-        // for the operator; only on a 5364 does SSP IPL itself.  A 5364
-        // identity would also make this SS1 media report SS6 features.
-        d.model = "5360";
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
-        d.iplDate = "121687";
-        d.status = ReleaseStatus::Works;
-        d.files = {r05};
-        d.volumes = {
-            {"01", "S36_R05.zip", "S36_R05/S36_158.IMD", ""},
-            {"02", "S36_R05.zip", "S36_R05/S36_159.IMD", ""},
-            {"03", "S36_R05.zip", "S36_R05/S36_160.IMD", ""},
-            {"08", "S36_R05.zip", "S36_R05/S36_165.IMD", ""},
-            {"09", "S36_R05.zip", "S36_R05/S36_166.IMD", ""},
-            {"10", "S36_R05.zip", "S36_R05/S36_167.IMD", ""},
-        };
-        d.iplVolume = "01";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
-        d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
-        d.steps = generationStart(true);
-        finishInstallation(d, "QSECOFR", "MSIPL from disk required");
-        const ReleaseDefinition base = d;
-        // The licensed programs of the R5 M0 set (5727-xx1 R590 labels).
-        const std::string z = "S36_R05.zip";
-        addSet(d, "5727-SS1", z,
-               {"S36_R05/S36_158.IMD", "S36_R05/S36_159.IMD", "S36_R05/S36_160.IMD", "S36_R05/S36_161.IMD",
-                "S36_R05/S36_162.IMD", "S36_R05/S36_163.IMD", "S36_R05/S36_164.IMD", "S36_R05/S36_165.IMD",
-                "S36_R05/S36_166.IMD", "S36_R05/S36_167.IMD", "S36_R05/S36_168.IMD", "S36_R05/S36_169.IMD",
-                "S36_R05/S36_170.IMD", "S36_R05/S36_171.IMD"});
-        addSet(d, "5727-UT1", z, {"S36_R05/S36_180.IMD", "S36_R05/S36_181.IMD"});
-        addSet(d, "5727-RG1", z, {"S36_R05/S36_182.IMD"});
-        addSet(d, "5727-CB1", z, {"S36_R05/S36_183.IMD"});
-        addSet(d, "5727-WP1", z,
-               {"S36_R05/S36_184.IMD", "S36_R05/S36_185.IMD", "S36_R05/S36_186.IMD", "S36_R05/S36_187.IMD"});
-        addSet(d, "5727-WP2/FEAT-6038", z, {"S36_R05/S36_188.IMD", "S36_R05/S36_189.IMD"});
-        addSet(d, "5727-QU1", z, {"S36_R05/S36_192_QUERY.IMD", "S36_R05/S36_193.IMD", "S36_R05/S36_194.IMD"});
-        addSet(d, "5727-WS1", z, {"S36_R05/S36_218.IMD", "S36_R05/S36_219.IMD", "S36_R05/S36_220.IMD"});
-        addSet(d, "5727-SS1/FEAT-6001", z, {"S36_R05/S36_190.IMD", "S36_R05/S36_191.IMD"});
-        addSet(d, "5727-SS1/FEAT-6079", z, {"S36_R05/S36_195_DSPT.IMD"});
-        addSet(d, "5727-SS1/FEAT-6004", z, {"S36_R05/S36_196_MSRJE.IMD"});
-        d.files.push_back(bits("5360_stage_3/ssp_r5/ADDSSP.IMD",
-                               "6d39387fba05f4cd2e863542e21bf0ace936f43315c9d54ebcfa94f1890d55a2", 173172));
-        d.files.push_back(bits("5360_stage_3/ssp_r5/TAPESUP.IMD",
-                               "e4d617fdb2935f373f32dbb1f040cce9bf273b77c3d53df4a1039c329847c79b", 295930));
-        d.volumes.push_back({"5727-SS1/FEAT-6101, 1", "ADDSSP.IMD", "", ""});
-        d.volumes.push_back({"5727-SS1/FEAT-6102, 1", "TAPESUP.IMD", "", ""});
-        d.programs = {
-            program("Additional SSP help text", {"Additional SSP help text"}, {"Additional SSP help text has been installed"}),
-            program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
-                    {"Read online information support has been installed",
-                     "Print online information support has been installed"}),
-            program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
-                    {"IDDU has been installed", "IDDU online information has been installed"}),
-            program("External disk support", {"External disk support"}, {}),
-            program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)",
-                    {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
-                     "Screen design aid"},
-                    {"DFU has been installed", "WSU has been installed", "SEU has been installed",
-                     "Source formats for SEU have been installed", "SDA has been installed"}),
-            program("RPG II (5727-RG1)", {"RPG II"}, {"RPG has been installed"}),
-            program("COBOL (5727-CB1)", {"COBOL"}, {"COBOL has been installed"}),
-            program("DisplayWrite/36 and its online information (5727-WP1)",
-                    {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
-                    {"DW/36 has been installed", "DW/36 online information has been installed"}),
-            program("DW/36 English dictionary (feature 6038)", {"Feature 6038 - English"}, {}),
-            program("Query/36 and its online information (5727-QU1)", {"Query/36 .", "Online information for Query/36"},
-                    {}),
-            program("PC Support/36: shared folders, their online information, organizer (5727-WS1)",
-                    {"PC Support/36  .", "Shared folders", "Online information for shared", "PC Support/36 organizer"},
-                    {}),
-            program("Additional SSP support and the multinational character set help (feature 6101)",
-                    {"Additional SSP support", "Multinational character set conversion"}, {}),
-            program("Tape support (feature 6102)", {"Tape support"}, {}),
-            program("Communications: base, X.25, extended, asynchronous (feature 6001), with OLPD",
-                    {"Base communications support", "X.25 support", "Extended communications support",
-                     "Asynchronous communications support"},
-                    {"OLPD for communications has been installed"}),
-            program("Display station pass-through (feature 6079)", {"Display Station Pass-Through"}, {}),
-            program("MSRJE (feature 6004)", {"MSRJE"}, {}),
-            skipped("3270 device emulation (feature 6003)",
-                    "the only capture (5360_stage_3/ssp_r5/3270EM.IMD) has an unreadable sector inside EMBSC"),
-            skipped("BASIC", "no 8-inch Release 5 BASIC diskette on bitsavers"),
-            skipped("FORTRAN, Assembler, DSU, BGU/36, Personal Services/36", "no Release 5 diskettes on bitsavers"),
-            skipped("SSP-ICF (features 6266-6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
-            skipped("PC Support/36 expansion and 5250 emulation (EEMUL), POP (5799-BRJ), DW/36 Getting Acquainted",
-                    "not installed through CNFIGSSP, or no product label to install from"),
-        };
-        installPrograms(d, "QSECOFR", "IPL from disk");
-        checkWithStatusUsers(d);
-        addProgramChecks(d, false, true, false, true);
-        powerDown(d);
-        all.push_back(d);
-
-    }
-    // ---- SSP 5.1 (5727-SS6 R5 M1, on a 5364), with every 5.1 licensed
-    // program bitsavers has: docs/autoinstall.md
-    {
-        ReleaseDefinition d;
-        d.id = "r5.1";
-        d.title = "System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch)";
-        d.release = "5";
-        d.modification = "1";
-        // 5.1's MSPID refuses any identity but 5363 (8B) or 5364 (8D).
-        d.model = "5364";
-        d.minimumDiskBytes = 200 * kMegabyte;
-        d.stations = {{"0.1", "printer", "CATALOG and the other listings print on the system printer"}};
-        // SSP 5.1 reads two-digit years as 19xx and its own date is 031687.
-        d.iplDate = "121687";
-        d.status = ReleaseStatus::Works;
-        d.files = {bits("5363/S36-5.25.zip", "cd78333bc930c5fb1f8d3b2273a9733d725fd38809d3172adf2d90a52d14c8e5", 10278755),
-                   bits("5_inch/IBM_System_36_5.1_Software1.zip",
-                        "5b693eeb37f111a6bf0be88af8055001f744570d0854340d074a2ea89304351b", 7858022),
-                   bits("5_inch/IBM_System_36_5.1_Software2.zip",
-                        "6f59ddf3b80c3a15a0b67f41a88085b1423274128a79f00cb08f22984fb52869", 6382105)};
-        d.volumes = {
-            {"01", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-01.IMD", ""},
-            {"02", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-02.IMD", ""},
-            {"05", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-05.IMD", ""},
-            {"06", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-06.IMD", ""},
-            {"07", "S36-5.25.zip", "S36-5.25/SSP-5.1/SSP51-07.IMD", ""},
-            // Only asked for when "Load functional microcode?" is Y.
-            {"DSKT12", "S36-5.25.zip", "S36-5.25/MCODE12.IMD", ""},
-        };
-        // The licensed programs, by the label and volume SSP asks for.  The
-        // optional SSP volumes come from the second 5.25-inch set, whose
-        // volume 11 reads cleanly (S36-5.25's copy has one unreadable label
-        // sector).
-        const std::string sw1 = "IBM_System_36_5.1_Software1.zip", sw2 = "IBM_System_36_5.1_Software2.zip";
-        for (int v : {2, 3, 4, 7, 8, 9, 10, 11})
-            d.volumes.push_back({"5727-SS6, " + std::to_string(v), sw1,
-                                 fmt::format("5727-SS1_R05M01_FEAT_6006_SSP_{:02}_OF_11.IMD", v), ""});
-        const std::vector<VolumeSource> programs = {
-            {"5727-UT6, 1", sw2, "5727-UT6_R05M01_FEAT_9049_UTILITIES_01_OF_02.IMD", ""},
-            {"5727-UT6, 2", sw2, "5727-UT6_R05M01_FEAT_9049_UTILITIES_02_OF_02.IMD", ""},
-            {"5727-RG6, 1", sw1, "5727-RG6_R05M01_RPG_II_01_OF_01.IMD", ""},
-            // SSP 5.1 asks for 5727-CB6; the only 5.25-inch COBOL on
-            // bitsavers is 5727-CB1 R5 M0, which SSP accepts and installs.
-            {"5727-CB6, 1", sw1, "5727-CB1_R05M01_COBOL_01_OF_01.IMD", ""},
-            // The copy with BASMRI; Software1's BASIC diskette lacks it.
-            {"5727-BA6, 1", "S36-5.25.zip", "S36-5.25/PPBASC.IMD", ""},
-            {"5727-WP6, 1", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_01_OF_04.IMD", ""},
-            {"5727-WP6, 2", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_02_OF_04.IMD", ""},
-            {"5727-WP6, 3", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_03_OF_04.IMD", ""},
-            {"5727-WP6, 4", sw2, "5727-WP1_R05M01_FEAT_9049_DISPLAYWRITE36_04_OF_04.IMD", ""},
-            {"5727-WP7/FEAT-6067, 1", sw2, "5727-WP1_R05M01_FEAT_6067_ENGLISH_DICT_01_OF_02.IMD", ""},
-            {"5727-WP7/FEAT-6067, 2", sw2, "5727-WP1_R05M01_FEAT_6067_ENGLISH_DICT_02_OF_02.IMD", ""},
-            {"5727-QU6, 1", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_01_OF_03.IMD", ""},
-            {"5727-QU6, 2", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_02_OF_03.IMD", ""},
-            {"5727-QU6, 3", sw1, "5727-QU6_R05M01_FEAT_9049_QUERY_36_03_OF_03.IMD", ""},
-            {"5727-WS6, 1", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_01_OF_03.IMD", ""},
-            {"5727-WS6, 2", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_02_OF_03.IMD", ""},
-            {"5727-WS6, 3", sw2, "5727-SS6_R05M01_FEAT_9049_PC_SUPPORT_03_OF_03.IMD", ""},
-            {"5727-SS6/FEAT-6144, 1", sw2, "5727-SS1_R05M01_FEAT_6144_TAPE_SUPPORT_01_OF_01.IMD", ""},
-            {"5727-SS6/FEAT-6047, 1", sw1, "5727-SS1_R05M01_FEAT_6001_BASE_COMM_01_OF_02.IMD", ""},
-            {"5727-SS6/FEAT-6047, 2", sw1, "5727-SS1_R05M01_FEAT_6001_BASE_COMM_02_OF_02.IMD", ""},
-        };
-        d.volumes.insert(d.volumes.end(), programs.begin(), programs.end());
-        // Features with no 5.25-inch diskette, from the 8-inch R5 M0 set.
-        // SSP reads both formats; CNFIGSSP checks the volume ID and the
-        // files, not the owner field that names the set.
-        const std::string z = "S36_R05.zip";
-        d.files.push_back(bits("System/S36_R05.zip", "32ce0567d00d189019a19ada142af2ac7f82e704ee741e9c07c19c09537b7a75", 58855535));
-        d.volumes.push_back({"5727-SS6/FEAT-6090, 1", z, "S36_R05/S36_195_DSPT.IMD", ""});
-        d.volumes.push_back({"5727-SS6/FEAT-6050, 1", z, "S36_R05/S36_196_MSRJE.IMD", ""});
-        const std::string m0 = "the 8-inch R5 M0 diskette";
-        d.programs = {
-            program("Additional SSP help text", {"Additional SSP help text"}, {}),
-            program("Online information support (reading and printing)", {"Support for reading", "Support for printing"},
-                    {"Read online information support has been installed",
-                     "Print online information support has been installed"}),
-            program("IDDU and its online information", {"Interactive data definition", "Online information for IDDU"},
-                    {"IDDU has been installed", "IDDU online information has been installed"}),
-            program("External disk support", {"External disk support"}, {}),
-            program("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT6)",
-                    {"Data file utility", "Work station utility", "Source entry utility", "Source formats for SEU",
-                     "Screen design aid"},
-                    {"DFU has been installed", "WSU has been installed", "SEU has been installed",
-                     "Source formats for SEU have been installed", "SDA has been installed"}),
-            program("RPG II (5727-RG6)", {"RPG II"}, {"RPG has been installed"}),
-            substituted(program("COBOL", {"COBOL"}, {"COBOL has been installed"}),
-                        "5727-CB1 R5 M0 (owner 5727CB1R590, a 5.25-inch copy in Software1): no R5 M1 COBOL is on bitsavers"),
-            program("BASIC and its help facility", {"BASIC  .", "BASIC help facility"},
-                    {"BASIC has been installed", "BASIC help facility has been installed"}),
-            program("DisplayWrite/36 and its online information", {"DisplayWrite/36 (DW/36)", "Online information for DW/36"},
-                    {"DW/36 has been installed", "DW/36 online information has been installed"}),
-            program("DW/36 English dictionary (feature 6067)", {"Feature 6067 - English"}, {}),
-            program("Query/36 and its online information (5727-QU6)", {"Query/36 .", "Online information for Query/36"},
-                    {}),
-            program("PC Support/36: shared folders, their online information, organizer (5727-WS6)",
-                    {"PC Support/36  .", "Shared folders", "Online information for shared", "PC Support/36 organizer"},
-                    {}),
-            program("Tape support (feature 6144)", {"Feature 6144 - Tape support"}, {}),
-            program("Communications: base, X.25, extended, asynchronous (feature 6047), with OLPD",
-                    {"Base communications support", "X.25 support", "Extended communications support",
-                     "Asynchronous communications support"},
-                    {"OLPD for communications has been installed"}),
-            substituted(program("MSRJE (feature 6050)", {"MSRJE"}, {}),
-                        m0 + " (feature 6004, owner 6004SS1R590): no 5.25-inch copy exists"),
-            substituted(program("Display station pass-through (feature 6090)", {"Display Station Pass-Through"}, {}),
-                        m0 + " (feature 6079, owner 6079SS1R590): no 5.25-inch copy exists"),
-            skipped("Additional SSP support and the multinational character set help (feature 6101)",
-                    "no 5.25-inch copy; SSP 5.1 does not install the 8-inch R5 M0 one (5360_stage_3/ssp_r5/ADDSSP.IMD)"),
-            skipped("3270 device emulation (feature 6003)",
-                    "no 5.25-inch copy, and the only 8-inch capture (5360_stage_3/ssp_r5/3270EM.IMD) has an "
-                    "unreadable sector inside EMBSC"),
-            skipped("FORTRAN, Assembler, DSU", "bitsavers has them only at Release 7.5, for SSP 7.5"),
-            skipped("Business Graphics Utilities/36 (5727-BG1)",
-                    "bitsavers has only the 1984 8-inch PRPQ 5799-BNW; its MENU BGU fails with SYS-2704"),
-            skipped("Personal Services/36", "no bitsavers set holds it"),
-            skipped("SSP-ICF (features 6268, 6270, 6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
-            skipped("C&SM, DDM, LAN, PC Support token-ring, Software Distribution Support",
-                    "no bitsavers set holds them"),
-            skipped("POP (5799-BRJ), VASP (feature 6095), 5250 emulation (EEMUL), DW/36 Getting Acquainted",
-                    "not installed through CNFIGSSP, or no product label to install from"),
-        };
-        d.iplVolume = "01";
-        d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
-        d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
-        d.steps = generationStart(true);
-        // SSP asks for 02, 05, 06 and 07, then stops the machine itself to
-        // ask for the IPL from disk.
-        finishInstallation(d, "OPER");
-        installPrograms(d, "OPER");
-        addSnusnuMembers(d, "OPER");
-        addApingMember(d);
-        checkWithStatusUsers(d);
-        addProgramChecks(d, true, true, true, true);
-        addLineTypeCheck(d);
-        powerDown(d);
-        all.push_back(d);
-    }
-    return all;
+    return {release1(),
+            release2(),
+            release3(),
+            release4(),
+            release5(),
+            release51(),
+            withCsp(release2(), unconfirmedRoute()),
+            withCsp(release3(), unconfirmedRoute()),
+            withCsp(release4(), unconfirmedRoute()),
+            withCsp(release5(), unconfirmedRoute()),
+            withCsp(release51EightInch(), release51Route())};
 }
 
 std::string lower(std::string s)
@@ -1206,6 +1346,55 @@ bool allDigits(const std::string& s)
 }
 
 }  // namespace
+
+ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
+{
+    d.id += "-csp";
+    d.title += ", microcode 5362";
+    d.model = "5362";
+    d.cspType = "microcode";
+    d.firmware = {"5362"};
+    d.diskSizes = route.diskSizes;
+    if (!route.diskSizes.empty())
+        d.minimumDiskBytes = *std::min_element(route.diskSizes.begin(), route.diskSizes.end());
+    d.setup = route.setup;
+    d.status = route.status;
+    d.blockedBy = route.blockedBy;
+    // A file or volume the base has already is shared.  One that only has the
+    // same name is added, and checkDefinition reports it.
+    for (const MediaFile& f : route.files) {
+        const MediaFile* have = d.file(f.name);
+        if (have == nullptr || have->url != f.url || have->sha256 != f.sha256 || have->bytes != f.bytes)
+            d.files.push_back(f);
+    }
+    for (const VolumeSource& v : route.volumes) {
+        const VolumeSource* have = d.volume(v.key);
+        if (have == nullptr || have->file != v.file || have->member != v.member) d.volumes.push_back(v);
+    }
+    if (!route.microcodeAnswer.empty())
+        for (Step& s : d.steps)
+            if (s.kind == StepKind::Answer && s.text == "functional microcode") s.value = route.microcodeAnswer;
+    for (const auto& skip : route.skips) {
+        const auto p = std::find_if(d.programs.begin(), d.programs.end(),
+                                    [&skip](const LicensedProgram& l) { return l.name == skip.first; });
+        if (p != d.programs.end()) *p = skipped(skip.first, skip.second);
+        else d.programs.push_back(skipped(skip.first, skip.second));
+    }
+    // The microcode CSP runs SSP several times slower than the native one.
+    for (std::vector<Step>* steps : {&d.steps, &d.signOn, &d.successCheck, &d.programChecks, &d.shutdown})
+        for (Step& s : *steps) s.timeoutSeconds *= 3;
+    return d;
+}
+
+std::vector<MediaFile> requiredFiles(const ReleaseDefinition& d)
+{
+    std::vector<MediaFile> files = d.files;
+    for (const std::string& item : d.firmware) {
+        const firmware::RosImage* image = firmware::findFirmwareItem(item);
+        if (image != nullptr && d.file(image->download.name) == nullptr) files.push_back(image->download);
+    }
+    return files;
+}
 
 const std::vector<ReleaseDefinition>& releases()
 {
@@ -1311,8 +1500,11 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
     }
     if (microcode) {
         if (d.diskSizes.empty()) problem("the microcode CSP needs exact disk sizes");
+        for (const long long size : d.diskSizes)
+            if (size != 30 * kMegabyte && size != 60 * kMegabyte && size != 120 * kMegabyte)
+                problem(fmt::format("disk size {} is not 30M, 60M or 120M, the 5362's", size));
         if (d.firmware.empty()) problem("the microcode CSP needs a firmware item");
-        if (d.setup.empty()) problem("the microcode CSP needs a setup");
+        if (d.setup.empty() && d.status != ReleaseStatus::Blocked) problem("the microcode CSP needs a setup");
     } else {
         if (!d.firmware.empty()) problem("firmware is for the microcode CSP only");
         if (!d.setup.empty()) problem("a setup is for the microcode CSP only");
