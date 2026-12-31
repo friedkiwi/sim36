@@ -1243,7 +1243,7 @@ void addEightInch51Programs(ReleaseDefinition& d)
     dw36->items = {"DisplayWrite/36 (DW/36)"};
     dw36->installedMessages = {"DW/36 has been installed"};
     d.programs.push_back(skipped("DW/36 online information",
-                                 "with the R5 M0 diskettes SSP 5.1 stops at SYS-1305: procedure WPOPMRI not found"));
+                                 "installing it with DW/36 stops at SYS-1305 on SSP 5.1: procedure WPOPMRI not found"));
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
