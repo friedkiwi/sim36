@@ -1462,6 +1462,30 @@ TEST_CASE("dlc 6: a checkpoint keeps a diskette change the CSP has not seen")
     CHECK(b.get(0x4) == 0x08);
 }
 
+TEST_CASE("dlc 6: restoring a checkpoint is no diskette change")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    CHECK(a.get(0x4) == 0x08);
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    // The restore puts the diskette in a drive that may turn already, and
+    // the change is not a new one afterwards.
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(b.get(0x4) == 0x08);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CHECK(b.get(0x4) == 0x04);
+}
+
 // ---- the configured machine ----------------------------------------------------
 
 namespace {
