@@ -105,10 +105,11 @@ std::optional<std::vector<WorkStationConfiguration::Station>> WorkStationConfigu
         if (!v.readSector(*table + slot / kRecordsPerSector, data.data())) break;
         const uint8_t* rec = data.data() + (slot % kRecordsPerSector) * kRecordBytes;
         if (std::all_of(rec, rec + 4, [](uint8_t b) { return b == 0; })) break;   // the terminator
-        if (rec[4] == 0x80) continue;
+        if (rec[4] == 0x80 || (rec[5] & 0x88) != 0) continue;
         Station s;
         s.id = Ebcdic::toAscii(rec + 1, 2);
-        s.display = rec[3] == 0xC0;
+        if ((rec[3] & 0x30) == 0x20) s.kind = Kind::Printer;
+        else if (rec[3] == 0xC0 && (rec[0x14] & 0x80) != 0) s.kind = Kind::Display;
         s.port = rec[5] >> 4;
         s.address = rec[5] & 0x0F;
         found.push_back(std::move(s));

@@ -6,7 +6,7 @@ reads those objects from a save file and makes one of them a SIM/36 machine.
 | Command | What it does |
 |---|---|
 | `savf list <file>` | the save file (size, date, release, system) and its machines |
-| `savf inspect <file> <machine>` | one machine's disk, devices and lines, and what an import takes over |
+| `savf inspect <file> <machine>` | one machine's disk and stations |
 | `savf import <file> <machine> [image] [--yes]` | makes the machine this session's |
 
 ```text
@@ -29,21 +29,16 @@ existing image as it was.
 ## What is imported
 
 - the fixed disk;
-- the stations of the first work station controller: those that have a device
-  in the machine's configuration and a record in SSP's own work station table,
-  which says whether each one is a display or a printer;
-- whether each display is signed on at IPL;
-- communications lines 1 and 2, as SDLC lines that are not connected
-  (`docs/snusnu-link.md` connects them).
+- which stations are printers.
 
-The configuration is the one the machine last ran with, which the `*M36`
-object holds. A `*M36CFG` in the same save file is not used.
+Everything else has SIM/36's defaults. A printer prints on the console until
+`set station <address> output` says otherwise.
 
-`savf inspect` and `savf import` list the settings that are left out, each with
-its reason: more work station controllers, lines 3 to 10, the IPL type and
-automatic sign-on, device models, and everything that only means something to
-OS/400. Without a configuration or an SSP work station table the default
-stations are used.
+What a station is comes from SSP's own work station table on the disk. A
+printer or display identifies itself when SSP starts, and SSP keeps the answer.
+`savf inspect` shows a `-` for a station whose type SSP never recorded, and for
+one SSP does not use. Such a station keeps SIM/36's default; set it with
+`set station <address> role printer` before the IPL.
 
 ## Which save files work
 

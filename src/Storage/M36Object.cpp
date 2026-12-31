@@ -1,6 +1,7 @@
 #include "Storage/M36Object.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 
 #include <fmt/format.h>
@@ -35,14 +36,13 @@ constexpr long long kTrailerBase = 0x20;
 constexpr uint32_t kConfigurationBytes = 0x2BF0;
 
 // Inside the configuration.
-constexpr std::size_t kUserProfile = 0x04;
+constexpr int kControllers = 4;
+constexpr int kPorts = 8;
+constexpr int kAddresses = 7;
 constexpr std::size_t kControllerNames = 0x30;
-constexpr std::size_t kDeviceRecords = 0x70;
-constexpr std::size_t kDeviceRecordBytes = 0x30;
-constexpr std::size_t kSignOnAtIpl = 0x0A;   // in a device record: 00 yes, 01 no
-constexpr std::size_t kTapes = 0x2A70;       // T1, T2, TC, then the diskette
-constexpr std::size_t kLineNames = 0x2AB0;
 constexpr std::size_t kNameStride = 0x10;
+constexpr std::size_t kDeviceRecords = 0x70;   // by controller, port and address
+constexpr std::size_t kDeviceRecordBytes = 0x30;
 
 std::string upper(std::string s)
 {
@@ -70,13 +70,6 @@ SavedObject find(const SaveFile& file, const std::string& name)
 }
 
 }  // namespace
-
-const M36Configuration::Device* M36Configuration::find(int controller, int port, int address) const
-{
-    for (const Device& d : devices)
-        if (d.controller == controller && d.port == port && d.address == address) return &d;
-    return nullptr;
-}
 
 std::vector<SavedObject> M36Object::list(const SaveFile& file)
 {
@@ -169,42 +162,27 @@ void M36Object::readDisk(const std::function<void(const uint8_t*, std::size_t)>&
     }
 }
 
-std::optional<M36Configuration> M36Object::configuration() const
+std::vector<M36Device> M36Object::devices() const
 {
     const long long trailer = segments_.back().offset;
     std::array<uint8_t, 8> entry{};
     reader_.read(trailer + kTrailerDirectory, entry.data(), entry.size());
     const long long offset = kTrailerBase + be32(entry.data());
-    if (be32(entry.data() + 4) != kConfigurationBytes || offset + kConfigurationBytes > kTrailerBytes)
-        return std::nullopt;
+    if (be32(entry.data() + 4) != kConfigurationBytes || offset + kConfigurationBytes > kTrailerBytes) return {};
     std::vector<uint8_t> b(kConfigurationBytes);
     reader_.read(trailer + offset, b.data(), b.size());
 
-    M36Configuration c;
-    c.userProfile = nameAt(b, kUserProfile);
-    for (std::size_t i = 0; i < c.controllers.size(); ++i)
-        c.controllers[i] = nameAt(b, kControllerNames + i * kNameStride);
+    std::vector<M36Device> out;
     std::size_t at = kDeviceRecords;
-    for (int controller = 1; controller <= M36Configuration::kControllers; ++controller)
-        for (int port = 0; port < M36Configuration::kPorts; ++port)
-            for (int address = 0; address < M36Configuration::kAddresses; ++address, at += kDeviceRecordBytes) {
-                M36Configuration::Device d;
-                d.controller = controller;
-                d.port = port;
-                d.address = address;
-                d.name = nameAt(b, at);
-                d.signOnAtIpl = b[at + kSignOnAtIpl] == 0;
-                if (!d.name.empty()) c.devices.push_back(std::move(d));
+    for (int controller = 0; controller < kControllers; ++controller) {
+        const bool byDevice = nameAt(b, kControllerNames + static_cast<std::size_t>(controller) * kNameStride) == "*DEV";
+        for (int port = 0; port < kPorts; ++port)
+            for (int address = 0; address < kAddresses; ++address, at += kDeviceRecordBytes) {
+                std::string name = byDevice ? nameAt(b, at) : std::string();
+                if (!name.empty()) out.push_back({controller + 1, port, address, std::move(name)});
             }
-    c.tape1 = nameAt(b, kTapes);
-    c.tape2 = nameAt(b, kTapes + kNameStride);
-    c.cartridge = nameAt(b, kTapes + 2 * kNameStride);
-    c.diskette = nameAt(b, kTapes + 3 * kNameStride);
-    for (std::size_t i = 0; i < c.lines.size(); ++i) c.lines[i] = nameAt(b, kLineNames + i * kNameStride);
-    const bool any = !c.devices.empty() ||
-                     std::any_of(c.controllers.begin(), c.controllers.end(), [](const std::string& s) { return !s.empty(); });
-    if (!any) return std::nullopt;
-    return c;
+    }
+    return out;
 }
 
 }  // namespace sim36::storage

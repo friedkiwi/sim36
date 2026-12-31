@@ -5,8 +5,9 @@
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
-#include <optional>
+#include <map>
 #include <set>
+#include <tuple>
 #include <vector>
 
 #include <fmt/format.h>
@@ -27,14 +28,13 @@ namespace sim36::monitor {
 
 namespace fs = std::filesystem;
 
-using configuration::CommLineConfig;
 using configuration::EmulatorConfig;
 using configuration::StationConfig;
-using storage::M36Configuration;
 using storage::M36Object;
 using storage::SaveFile;
 using storage::SaveFileError;
 using SspStation = storage::WorkStationConfiguration::Station;
+using Kind = storage::WorkStationConfiguration::Kind;
 
 namespace {
 
@@ -45,13 +45,6 @@ std::string fullPath(const std::string& path) { return fs::absolute(fs::u8path(p
 MonitorError fileError(const std::string& path, const std::string& problem)
 {
     return MonitorError(fmt::format("savf: {}: {}", path, problem), problem);
-}
-
-std::string joined(const std::vector<std::string>& words)
-{
-    std::string s;
-    for (const std::string& w : words) s += (s.empty() ? "" : ", ") + w;
-    return s;
 }
 
 std::string diskSize(long long bytes)
@@ -97,161 +90,53 @@ SaveFileMachine describe(const storage::SavedObject& o)
     return m;
 }
 
-// ---- the machine's configuration as SIM/36 has it
-
-struct Mapping {
-    std::vector<StationConfig> stations;
-    std::vector<CommLineConfig> lines;
-    std::vector<std::string> imported;
-    std::vector<SaveFileInspection::Skipped> skipped;
-};
-
-StationConfig stationFor(const SspStation& ssp, bool signOnAtIpl)
+// SIM/36's default stations, with the printers where SSP has them.
+std::vector<StationConfig> mapStations(const std::vector<SspStation>& ssp)
 {
-    StationConfig s;
-    s.port = ssp.port;
-    s.address = ssp.address;
-    if (s.isConsole()) {
-        s.role = "console";
-    } else if (!ssp.display) {
-        s.changeRole("printer");
-        s.changeOutput("console", "");
-        return s;
-    } else {
-        // As the default stations have it, 2302 for 0.2, and on from there.
-        s.listenPort = 2300 + 10 * s.port + s.address;
-    }
-    s.signOnAtIpl = signOnAtIpl;
-    return s;
-}
-
-// The configuration says which addresses have a device and SSP's table what
-// each one is.  A station needs both.
-void mapStations(const M36Configuration& c, const std::optional<std::vector<SspStation>>& ssp, Mapping& out)
-{
-    const std::string& controller = c.controllers[0];
-    if (!ssp) {
-        out.skipped.push_back({"stations", "SSP's work station table is not on the disk; defaults are used"});
-        return;
-    }
-    const bool mapped = controller == M36Configuration::kDevices;
-    std::set<std::pair<int, int>> seen;
-    std::vector<StationConfig> stations;
-    std::vector<std::string> ids, unmapped, signOn;
-    for (const SspStation& s : *ssp) {
-        if (s.port >= M36Configuration::kPorts || s.address >= M36Configuration::kAddresses ||
-            !seen.insert({s.port, s.address}).second)
-            continue;
-        const M36Configuration::Device* device = c.find(1, s.port, s.address);
-        if (controller.empty() || (mapped && device == nullptr)) {
-            unmapped.push_back(fmt::format("{}.{}", s.port, s.address));
-            continue;
-        }
-        stations.push_back(stationFor(s, mapped && device->signOnAtIpl));
-        ids.push_back(stations.back().id());
-        if (stations.back().signOnAtIpl) signOn.push_back(stations.back().id());
-    }
-    if (stations.empty()) {
-        out.skipped.push_back({"stations", "none is both in the configuration and in SSP; defaults are used"});
-        return;
-    }
-    if (std::none_of(stations.begin(), stations.end(), [](const StationConfig& s) { return s.isConsole(); })) {
-        StationConfig console;
-        console.role = "console";
-        stations.insert(stations.begin(), console);
-    }
-    out.stations = std::move(stations);
-    out.imported.push_back("stations " + joined(ids));
-    if (!signOn.empty()) out.imported.push_back("sign-on at IPL on " + joined(signOn));
-    if (!unmapped.empty()) out.skipped.push_back({"stations " + joined(unmapped), "no device is mapped to them"});
-    if (mapped) {
-        const auto others = std::count_if(c.devices.begin(), c.devices.end(), [&](const M36Configuration::Device& d) {
-            return d.controller == 1 && seen.count({d.port, d.address}) == 0;
-        });
-        if (others > 0) out.skipped.push_back({fmt::format("{} other device addresses", others), "not configured in SSP"});
-    }
-}
-
-Mapping mapConfiguration(const std::optional<M36Configuration>& c, const std::optional<std::vector<SspStation>>& ssp)
-{
-    Mapping out;
-    out.stations = EmulatorConfig::defaultStations();
-    out.lines = CommLineConfig::defaults();
-    if (!c) {
-        out.skipped.push_back({"stations and lines", "no configuration of a known layout; defaults are used"});
-        return out;
-    }
-    mapStations(*c, ssp, out);
-    for (std::size_t i = 1; i < c->controllers.size(); ++i)
-        if (!c->controllers[i].empty())
-            out.skipped.push_back({fmt::format("work station controller {}", i + 1), "SIM/36 has one"});
-
-    out.lines.clear();
-    std::vector<std::string> lines;
-    for (std::size_t i = 0; i < c->lines.size(); ++i) {
-        if (c->lines[i].empty()) continue;
-        const int number = static_cast<int>(i) + 1;
-        if (number <= 2) {
-            CommLineConfig line;
-            line.line = number;
-            out.lines.push_back(line);
-            lines.push_back(line.id());
-        } else if (number <= CommLineConfig::kLastLine) {
-            out.skipped.push_back({fmt::format("line{}", number), "its place in the file is not confirmed"});
-        } else {
-            out.skipped.push_back({fmt::format("line {}", number), "token ring is not supported"});
+    std::vector<StationConfig> stations = EmulatorConfig::defaultStations();
+    for (const SspStation& s : ssp) {
+        auto at = std::find_if(stations.begin(), stations.end(),
+                               [&](const StationConfig& c) { return c.port == s.port && c.address == s.address; });
+        if (at != stations.end() && at->isConsole()) continue;
+        if (s.kind == Kind::Printer) {
+            if (at == stations.end()) {
+                StationConfig added;
+                added.port = s.port;
+                added.address = s.address;
+                at = stations.insert(stations.end(), added);
+            }
+            at->changeRole("printer");
+            at->changeOutput("console", "");
+        } else if (s.kind == Kind::Display && at != stations.end() && at->isPrinter()) {
+            at->changeRole("display");
+            at->listenPort = 2300 + s.address;   // as the other default displays
         }
     }
-    if (!lines.empty()) out.imported.push_back("communications " + joined(lines) + ", not connected");
-
-    if (!c->tape1.empty() || !c->tape2.empty() || !c->cartridge.empty() || !c->diskette.empty())
-        out.skipped.push_back({"tape and diskette devices", "SIM/36 always has tape0 and diskette0"});
-    out.skipped.push_back({"display and printer models", "not in the configuration; defaults are used"});
-    out.skipped.push_back({"IPL type and automatic sign-on", "not located in the file"});
-    out.skipped.push_back({"user profile, device names and spooling", "OS/400 settings"});
-    return out;
+    return stations;
 }
 
-SaveFileInspection inspectionOf(const M36Object& machine, const std::optional<M36Configuration>& c,
-                                const std::optional<std::vector<SspStation>>& ssp, const Mapping& mapping)
+SaveFileInspection inspectionOf(const M36Object& machine, const std::vector<SspStation>& ssp)
 {
     SaveFileInspection r;
     r.machine = describe(machine.object());
     r.machine.diskBytes = machine.diskBytes();
     r.machine.problem = diskProblem(machine.diskBytes());
-    auto add = [&](const std::string& name, const std::string& value) {
-        r.properties.push_back({name, value.empty() ? "none" : value});
-    };
-    add("library", r.machine.library);
-    add("owner", r.machine.owner);
-    add("compression", storage::saveCompressionName(machine.object().compression));
-    add("disk", fmt::format("{}, {} sectors", diskSize(machine.diskBytes()), machine.sectorCount()));
-    if (c) {
-        add("user profile", c->userProfile);
-        for (std::size_t i = 0; i < c->controllers.size(); ++i)
-            add(fmt::format("controller {}", i + 1),
-                c->controllers[i] == M36Configuration::kDevices ? "mapped by device" : c->controllers[i]);
-        // With a whole controller mapped the names say nothing.
-        for (const M36Configuration::Device& d : c->devices) {
-            if (c->controllers[static_cast<std::size_t>(d.controller - 1)] != M36Configuration::kDevices) continue;
-            std::string value = d.name;
-            if (d.controller == 1 && ssp)
-                for (const SspStation& s : *ssp)
-                    if (s.port == d.port && s.address == d.address)
-                        value += fmt::format(", SSP {} {}", s.display ? "display" : "printer", s.id);
-            if (d.signOnAtIpl) value += ", sign-on at IPL";
-            add(fmt::format("station {}{}", d.controller == 1 ? "" : fmt::format("{}/", d.controller), d.id()), value);
-        }
-        add("tape T1", c->tape1);
-        add("tape T2", c->tape2);
-        add("tape TC", c->cartridge);
-        add("diskette I1", c->diskette);
-        for (std::size_t i = 0; i < c->lines.size(); ++i)
-            if (!c->lines[i].empty()) add(fmt::format("line {}", i + 1), c->lines[i]);
+
+    // SSP's stations are on controller 1.
+    std::map<std::tuple<int, int, int>, SaveFileInspection::Station> stations;
+    for (const SspStation& s : ssp) {
+        auto& station = stations[{1, s.port, s.address}];
+        station.ssp = s.id;
+        const bool console = s.port == 0 && s.address == 0;
+        station.type = console ? "console" : s.kind == Kind::Printer ? "printer" : s.kind == Kind::Display ? "display" : "";
+        if (station.type == "printer") r.printers.push_back(fmt::format("{}.{}", s.port, s.address));
     }
-    r.imported.push_back("disk0, " + diskSize(machine.diskBytes()));
-    r.imported.insert(r.imported.end(), mapping.imported.begin(), mapping.imported.end());
-    r.skipped = mapping.skipped;
+    for (const storage::M36Device& d : machine.devices()) stations[{d.controller, d.port, d.address}].device = d.name;
+    for (auto& [at, station] : stations) {
+        const auto [controller, port, address] = at;
+        station.address = fmt::format("{}{}.{}", controller == 1 ? "" : std::to_string(controller) + "/", port, address);
+        r.stations.push_back(station);
+    }
     return r;
 }
 
@@ -259,15 +144,12 @@ SaveFileInspection inspectionOf(const M36Object& machine, const std::optional<M3
 struct Source {
     SaveFile file;
     M36Object machine;
-    Mapping mapping;
-    SaveFileInspection inspection;
+    std::vector<SspStation> ssp;   // none on a disk without SSP
 
-    Source(const std::string& path, const std::string& name) : file(path), machine(file, name)
+    Source(const std::string& path, const std::string& name)
+        : file(path), machine(file, name),
+          ssp(storage::WorkStationConfiguration::stations(machine).value_or(std::vector<SspStation>()))
     {
-        const auto ssp = storage::WorkStationConfiguration::stations(machine);
-        const auto configuration = machine.configuration();
-        mapping = mapConfiguration(configuration, ssp);
-        inspection = inspectionOf(machine, configuration, ssp, mapping);
     }
 };
 
@@ -378,7 +260,10 @@ SaveFileContents SimulatorSession::listSaveFile(const std::string& path) const
 SaveFileInspection SimulatorSession::inspectSaveFile(const std::string& path, const std::string& machine) const
 {
     const std::string resolved = resolvePath(path);
-    return withFile(resolved, [&] { return Source(resolved, machine).inspection; });
+    return withFile(resolved, [&] {
+        const Source source(resolved, machine);
+        return inspectionOf(source.machine, source.ssp);
+    });
 }
 
 SaveFileImportPlan SimulatorSession::planSaveFileImport(const std::string& path, const std::string& machine,
@@ -454,7 +339,7 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
     host::runTask(host::TaskKind::Import, name, [&] {
         // Everything that can fail in the file fails before anything changes.
         NewImage image(fs::u8path(plan.image));
-        const Mapping mapping = withFile(path, [&] {
+        const std::vector<SspStation> ssp = withFile(path, [&] {
             Source source(path, request.machine);
             host::TaskProgress progress;
             progress.done = 0;
@@ -466,7 +351,7 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
                 progress.done += static_cast<long long>(n);
                 host::OperatorIo::current().taskAdvanced(progress);
             });
-            return source.mapping;
+            return source.ssp;
         });
         image.finish();
         host::OperatorIo::current().cancellation().check();
@@ -480,14 +365,17 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
         if (fs::exists(fs::u8path(plan.image), ec) && storage::BlankMedia::inUse(plan.image, why))
             throw fileError(path, plan.image + " is in use by another emulator (" + why + ")");
         image.commit();
+        host::print("imported: disk0, {}\n", diskSize(plan.inspection.machine.diskBytes));
+        if (plan.inspection.printers.empty()) host::print("imported: no printers\n");
+        for (const std::string& printer : plan.inspection.printers) host::print("imported: printer {}\n", printer);
 
         // Media of the configuration being replaced.
         if (!definition_.diskettePath.empty()) executeTokens({"detach", "diskette0"});
         if (definition_.tape && !definition_.tape->path.empty()) executeTokens({"detach", "tape0"});
         EmulatorConfig machine;
         machine.volumePath = plan.image;
-        machine.stations = mapping.stations;
-        machine.commLines = mapping.lines;
+        machine.stations = mapStations(ssp);
+        definition_.volumePath = plan.image;   // it need not be opened and described again
         for (const configuration::ConfigProblem& p : applyConfiguration(std::move(machine)))
             result.warnings.push_back(p.message);
         writeConfig(plan.config);
@@ -524,20 +412,14 @@ void SimulatorSession::saveFileCommand(const Args& a)
                         m.problem.empty() ? diskSize(m.diskBytes) : m.problem);
         return;
     }
-    auto showSkipped = [](const SaveFileInspection& r) {
-        for (const SaveFileInspection::Skipped& s : r.skipped)
-            host::print("not imported: {}: {}\n", s.setting, s.reason);
-    };
     if (words.size() == 3 && eq(words[0], "inspect")) {
         const SaveFileInspection r = inspectSaveFile(words[1], words[2]);
-        host::print("machine {}\n", r.machine.name);
-        for (const SaveFileInspection::Property& p : r.properties) host::print("  {:<14}  {}\n", p.name, p.value);
-        if (!r.machine.problem.empty()) {
-            host::print("cannot be imported: {}\n", r.machine.problem);
-            return;
-        }
-        for (const std::string& s : r.imported) host::print("imported: {}\n", s);
-        showSkipped(r);
+        host::print("machine {}, disk {}\n", r.machine.name, diskSize(r.machine.diskBytes));
+        if (!r.stations.empty()) host::print("{:<8} | {:<10} | {:<3} | {}\n", "station", "device", "SSP", "type");
+        auto orDash = [](const std::string& t) { return t.empty() ? std::string("-") : t; };
+        for (const SaveFileInspection::Station& t : r.stations)
+            host::print("{:<8} | {:<10} | {:<3} | {}\n", t.address, orDash(t.device), orDash(t.ssp), orDash(t.type));
+        if (!r.machine.problem.empty()) host::print("cannot be imported: {}\n", r.machine.problem);
         return;
     }
     if (words.size() < 3 || words.size() > 4 || !eq(words[0], "import")) throw MonitorError(usage);
@@ -567,10 +449,7 @@ void SimulatorSession::saveFileCommand(const Args& a)
             return;
         }
     }
-    const SaveFileImportResult result = importSaveFile(request);
-    for (const std::string& s : plan.inspection.imported) host::print("imported: {}\n", s);
-    showSkipped(plan.inspection);
-    host::print("{} is imported: disk {}; 'ipl' starts it\n", plan.inspection.machine.name, result.image);
+    importSaveFile(request);
 }
 
 }  // namespace sim36::monitor

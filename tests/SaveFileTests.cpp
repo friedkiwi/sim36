@@ -113,22 +113,19 @@ struct Machine {
     long long sectors = 32760;
     bool swapSegments = false;
     bool configuration = true;
-    // Device names by record, and sign-on at IPL.
-    struct Device {
-        int record;
-        std::string name;
-        bool signOn;
-    };
-    std::vector<std::string> controllers = {"*DEV"};
-    std::vector<Device> devices = {{0, "TSTDSP1", true}, {1, "TSTDSP2", false}, {2, "TSTPRT1", false}, {8, "TSTDSP3", true}, {9, "SPARE", false}};
-    std::vector<std::string> lines = {"TSTLIN1", "", "TSTLIN3"};
-    // SSP's table: ID, class, unit address.
+    // Device names by record.
+    std::vector<std::string> controllers = {"*DEV", "*DEV"};
+    std::vector<std::pair<int, std::string>> devices = {{0, "TSTDSP1"}, {1, "TSTPRT1"}, {2, "TSTDSP2"}, {57, "SPARE"}};
+    // SSP's table: ID, class, whether it identified itself, unit address.  A
+    // name says nothing: TSTPRT1 is a display and TSTDSP2 a printer.
     struct Station {
         std::string id;
         uint8_t kind;
+        bool identified;
         uint8_t unit;
     };
-    std::vector<Station> ssp = {{"W1", 0xC0, 0x00}, {"W2", 0xC0, 0x01}, {"P1", 0x00, 0x02}, {"W3", 0xC0, 0x11}, {"W9", 0xC0, 0x05}};
+    std::vector<Station> ssp = {{"W1", 0xC0, true, 0x00}, {"W2", 0xC0, true, 0x01},  {"P1", 0xE1, false, 0x02},
+                                {"W3", 0xC0, false, 0x05}, {"P2", 0xEB, true, 0x11}, {"W4", 0xC0, true, 0x12}};
 };
 
 constexpr long long kSegmentData = 0x800000;
@@ -156,6 +153,7 @@ Bytes diskOf(const Machine& m)
         r[3] = s.kind;
         r[4] = 0xC0;
         r[5] = s.unit;
+        r[0x14] = s.identified ? 0x80 : 0;
     }
     return d;
 }
@@ -286,8 +284,8 @@ public:
         for (int i = 0; i < m.segments; ++i) {
             Bytes s(0x1000 + kSegmentData, 0);
             const auto from = static_cast<long long>(i) * kSegmentData;
-            const auto n = std::min<long long>(kSegmentData, static_cast<long long>(disk.size()) - from);
-            std::copy_n(disk.begin() + from, n, s.begin() + 0x1000);
+            const auto n = std::clamp<long long>(static_cast<long long>(disk.size()) - from, 0, kSegmentData);
+            if (n > 0) std::copy_n(disk.begin() + from, n, s.begin() + 0x1000);
             segments.push_back(std::move(s));
         }
         if (m.swapSegments) {
@@ -298,16 +296,8 @@ public:
         if (m.configuration) {
             putBe32(trailer.data() + 0xD8, 0xE0);
             putBe32(trailer.data() + 0xDC, 0x2BF0);
-            put(trailer, 0x104, "TESTUSER", 10);
             for (std::size_t i = 0; i < m.controllers.size(); ++i) put(trailer, 0x130 + i * 16, m.controllers[i], 10);
-            for (const Machine::Device& d : m.devices) {
-                const std::size_t at = 0x170 + static_cast<std::size_t>(d.record) * 0x30;
-                put(trailer, at, d.name, 10);
-                trailer[at + 10] = d.signOn ? 0 : 1;
-            }
-            put(trailer, 0x2B90, "TSTTAP1", 10);
-            put(trailer, 0x2BA0, "TSTDKT1", 10);
-            for (std::size_t i = 0; i < m.lines.size(); ++i) put(trailer, 0x2BB0 + i * 16, m.lines[i], 10);
+            for (const auto& [record, name] : m.devices) put(trailer, 0x170 + static_cast<std::size_t>(record) * 0x30, name, 10);
         }
         segments.push_back(std::move(trailer));
         add(m.name, SaveFile::kTypeM36, segments, ids);
@@ -374,12 +364,6 @@ std::string saved(const Scratch& dir, const Machine& m, const std::string& name 
 }
 
 std::string text(const Bytes& b) { return {b.begin(), b.end()}; }
-
-bool skips(const monitor::SaveFileInspection& r, const std::string& setting)
-{
-    return std::any_of(r.skipped.begin(), r.skipped.end(),
-                       [&](const auto& s) { return s.setting.find(setting) != std::string::npos; });
-}
 
 std::string problemOf(monitor::SimulatorSession& s, const std::string& file, const std::string& name = "TESTM36")
 {
@@ -520,66 +504,78 @@ TEST_CASE("savf import: disk, configuration and session")
 
     const auto& d = s.definition();
     CHECK(fs::equivalent(fs::u8path(d.volumePath), fs::u8path(result.image)));
-    // 0.0, 0.1, 0.2 and 1.1 are mapped and in SSP's table; 0.5 is not mapped.
-    REQUIRE(d.stations.size() == 4);
-    REQUIRE(d.findStation(0, 0) != nullptr);
-    CHECK(d.findStation(0, 0)->role == "console");
-    CHECK(d.findStation(0, 0)->signOnAtIpl);
-    REQUIRE(d.findStation(0, 1) != nullptr);
-    CHECK(d.findStation(0, 1)->role == "display");
-    CHECK(d.findStation(0, 1)->listenPort == 2301);
-    CHECK_FALSE(d.findStation(0, 1)->signOnAtIpl);
-    REQUIRE(d.findStation(0, 2) != nullptr);
-    CHECK(d.findStation(0, 2)->isPrinter());
-    REQUIRE(d.findStation(1, 1) != nullptr);
-    CHECK(d.findStation(1, 1)->listenPort == 2311);
-    CHECK(d.findStation(1, 1)->signOnAtIpl);
-    REQUIRE(d.commLines.size() == 1);
-    CHECK(d.commLines[0].line == 1);
-    CHECK_FALSE(d.commLines[0].snusnu);
-    CHECK(skips(plan.inspection, "stations 0.5"));
-    CHECK(skips(plan.inspection, "1 other device addresses"));
-    CHECK(skips(plan.inspection, "line3"));
-    CHECK(skips(plan.inspection, "IPL type"));
+    // The default stations, with 0.1 a display and 0.2 and 1.1 printers.
+    auto expected = configuration::EmulatorConfig::defaultStations();
+    expected[1].changeRole("display");
+    expected[1].listenPort = 2301;
+    expected[2].changeRole("printer");
+    expected[2].changeOutput("console", "");
+    expected.push_back(expected[2]);
+    expected.back().port = expected.back().address = 1;
+    CHECK(d.stations == expected);
+    CHECK(d.commLines.size() == configuration::EmulatorConfig().commLines.size());
 
     // The written file gives the same machine.
     monitor::SimulatorSession again;
     again.execute("do \"" + result.config + "\"");
     CHECK(again.definition().stations == d.stations);
     CHECK(again.definition().volumePath == d.volumePath);
-    CHECK(again.definition().commLines.size() == 1);
 }
 
-TEST_CASE("savf import: settings that do not map")
+TEST_CASE("savf import: stations of an unknown type keep the default")
 {
     Scratch dir;
     monitor::SimulatorSession s;
     Machine m;
-    SUBCASE("other controllers, and a controller mapped whole")
-    {
-        m.controllers = {"TSTCTL1", "TSTCTL2"};
-        const auto r = s.inspectSaveFile(saved(dir, m), m.name);
-        CHECK(skips(r, "work station controller 2"));
-        CHECK(std::find(r.imported.begin(), r.imported.end(), "stations 0.0, 0.1, 0.2, 1.1, 0.5") != r.imported.end());
-        for (const auto& p : r.properties) CHECK(p.value.find("TSTDSP1") == std::string::npos);
-    }
-    SUBCASE("a disk without SSP")
-    {
-        m.ssp.clear();
-        CHECK(skips(s.inspectSaveFile(saved(dir, m), m.name), "stations"));
-    }
-    SUBCASE("no configuration")
-    {
-        m.configuration = false;
-        const auto r = s.inspectSaveFile(saved(dir, m), m.name);
-        CHECK(skips(r, "stations and lines"));
-        CHECK(r.imported.size() == 1);
-    }
-    SUBCASE("lines past the eighth")
-    {
-        m.lines = {"", "", "", "", "", "", "", "", "TSTTRN9"};
-        CHECK(skips(s.inspectSaveFile(saved(dir, m), m.name), "line 9"));
-    }
+    SUBCASE("a disk without SSP") { m.ssp.clear(); }
+    SUBCASE("nothing answered") { m.ssp = {{"W1", 0xC0, false, 0x00}, {"W2", 0xC0, false, 0x01}, {"W3", 0xC0, false, 0x02}}; }
+    SUBCASE("a printer of another controller") { m.ssp = {{"P1", 0xE1, true, 0x82}, {"P2", 0xE1, true, 0x0A}}; }
+    monitor::SaveFileImportRequest request;
+    request.file = saved(dir, m);
+    request.machine = m.name;
+    request.image = dir.file("m.img");
+    s.importSaveFile(request);
+    CHECK(s.definition().stations == configuration::EmulatorConfig::defaultStations());
+}
+
+TEST_CASE("savf inspect and import: the output")
+{
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    Machine m;
+    const std::string file = saved(dir, m);
+    const std::string head = "machine TESTM36, disk 8386560 bytes\nstation  | device     | SSP | type\n";
+    s.execute("savf inspect \"" + file + "\" testm36");
+    CHECK(io.text == head +
+          "0.0      | TSTDSP1    | W1  | console\n"
+          "0.1      | TSTPRT1    | W2  | display\n"
+          "0.2      | TSTDSP2    | P1  | printer\n"
+          "0.5      | -          | W3  | -\n"
+          "1.1      | -          | P2  | printer\n"
+          "1.2      | -          | W4  | display\n"
+          "2/0.1    | SPARE      | -   | -\n");
+    io.text.clear();
+    s.execute("savf import \"" + file + "\" testm36 \"" + dir.file("m.img") + "\"");
+    const std::string imported = "imported: disk0, 8386560 bytes\nimported: printer 0.2\nimported: printer 1.1\n";
+    CHECK(io.text.compare(0, imported.size(), imported) == 0);
+    CHECK(io.text.find("m.sim\n", io.text.find("configuration saved to ")) == io.text.size() - 6);
+
+    // Whole controllers mapped, whose old names say nothing; no printers.
+    m.controllers = {"TSTCTL1", "TSTCTL2"};
+    m.ssp = {{"W1", 0xC0, true, 0x00}};
+    io.text.clear();
+    s.execute("savf inspect \"" + saved(dir, m) + "\" testm36");
+    CHECK(io.text == head + "0.0      | -          | W1  | console\n");
+    io.text.clear();
+    s.execute("savf import \"" + file + "\" testm36 \"" + dir.file("m.img") + "\" --yes");
+    CHECK(io.text.find("imported: no printers\n") != std::string::npos);
+
+    // A layout that is not known names no devices.
+    m.configuration = false;
+    io.text.clear();
+    s.execute("savf inspect \"" + saved(dir, m) + "\" testm36");
+    CHECK(io.text == head + "0.0      | -          | W1  | console\n");
 }
 
 TEST_CASE("savf import: compressed machines")

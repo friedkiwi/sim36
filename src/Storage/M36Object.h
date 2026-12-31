@@ -7,9 +7,7 @@
 // configuration, laid out as in the *M36CFG object it came from.
 #pragma once
 
-#include <array>
 #include <functional>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -18,29 +16,12 @@
 
 namespace sim36::storage {
 
-struct M36Configuration {
-    static constexpr int kControllers = 4;
-    static constexpr int kPorts = 8;
-    static constexpr int kAddresses = 7;
-    static constexpr int kLines = 10;
-    // A controller entry that maps single devices, not a whole controller.
-    static constexpr const char* kDevices = "*DEV";
-
-    struct Device {
-        int controller = 1;
-        int port = 0;
-        int address = 0;
-        std::string name;
-        bool signOnAtIpl = false;
-        std::string id() const { return std::to_string(port) + "." + std::to_string(address); }
-    };
-    std::string userProfile;
-    std::array<std::string, kControllers> controllers;   // *DEV, a controller, or empty
-    std::vector<Device> devices;                         // those with a name
-    std::string tape1, tape2, cartridge, diskette;
-    std::array<std::string, kLines> lines;
-
-    const Device* find(int controller, int port, int address) const;
+// A display or printer of OS/400 that the machine's configuration names.
+struct M36Device {
+    int controller = 1;   // 1-4
+    int port = 0;
+    int address = 0;
+    std::string name;
 };
 
 class M36Object final : public SectorReader {
@@ -57,8 +38,9 @@ public:
     bool readSector(long long sector, uint8_t* dst) const override;
     // The disk in order, in pieces; the callback gets each one.
     void readDisk(const std::function<void(const uint8_t*, std::size_t)>& piece) const;
-    // nullopt when the machine has none, or one of a layout not known here.
-    std::optional<M36Configuration> configuration() const;
+    // Empty when whole controllers are mapped, which names no devices, or
+    // when the configuration has a layout not known here.
+    std::vector<M36Device> devices() const;
 
 private:
     struct Segment {

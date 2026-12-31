@@ -50,13 +50,15 @@ public:
     // matched as EBCDIC, a one-character ID padded with a blank).
     static std::optional<Location> findRecord(const SectorReader& v, const std::string& id, std::string* why = nullptr);
 
-    // A station on the local controller.  Record +3 is C0 for a display and
-    // anything else for a printer, and +5 is the unit address, the port in
-    // its high digit.  Records with +4 = 80 are found by another key and are
-    // left out.
+    // A station on the first controller.  Record +3 is its class: C0 until a
+    // printer answers at the address, then the printer's own, whose bits 30
+    // are 20.  Bit 80 at +14 marks a display that has identified itself.
+    // Record +5 is the unit address, the port in its high digit.  Records
+    // with +4 = 80 are found by another key and are left out.
+    enum class Kind { Unknown, Display, Printer };
     struct Station {
         std::string id;
-        bool display = true;
+        Kind kind = Kind::Unknown;
         int port = 0;
         int address = 0;
     };

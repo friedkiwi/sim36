@@ -28,19 +28,16 @@ struct SaveFileContents {
 };
 
 struct SaveFileInspection {
-    struct Property {
-        std::string name;
-        std::string value;
-    };
-    // A setting that an import leaves out.
-    struct Skipped {
-        std::string setting;
-        std::string reason;
+    struct Station {
+        std::string address;   // "0.1", or "2/0.1" on controller 2
+        std::string device;    // the OS/400 device; empty: not named
+        std::string ssp;       // the work station ID; empty: SSP does not use it
+        // "console", "display" or "printer"; empty: the file does not say.
+        std::string type;
     };
     SaveFileMachine machine;
-    std::vector<Property> properties;
-    std::vector<std::string> imported;
-    std::vector<Skipped> skipped;
+    std::vector<Station> stations;
+    std::vector<std::string> printers;   // the addresses the import makes printers
 };
 
 struct SaveFileImportPlan {
