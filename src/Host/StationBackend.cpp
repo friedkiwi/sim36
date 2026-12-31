@@ -1058,8 +1058,10 @@ bool WorkstationBackend::askForScreen(TerminalSession& session)
 // The first key locked its keyboard, so nothing typed can cross the answer.
 void WorkstationBackend::askClient()
 {
+    // Called for a record of the client's: a send to a terminal in this program
+    // takes its locks in the other order.
     const auto s = session();
-    if (s == nullptr || !s->ready() || s->answersInSend()) return;
+    if (s == nullptr || s->local() || !s->ready()) return;
     {
         std::lock_guard<std::mutex> lock(gate_);
         if (clientAsked_) return;

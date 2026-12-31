@@ -7,6 +7,8 @@
 #include <fstream>
 #include <functional>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <thread>
 #include <vector>
@@ -634,6 +636,45 @@ TEST_CASE("station backend: the console's Save Screen has what is typed on a ter
     CHECK(reads == 2);
     CHECK(c.terminal.pendingSaveScreens() == 1);
     session->dispose();
+}
+
+TEST_CASE("station backend: keys and Save Screens at the same time do not lock up")
+{
+    SavedConsole c;
+    auto session = std::make_shared<host::LocalTerminalSession>("test", &c.trace);
+    REQUIRE(c.terminal.adoptSession(session));
+    const std::vector<uint8_t> cells = c.screenWith("NEWNAME");
+    session->attachTerminal({[&](const WorkstationRecord& r) {
+                                 if (r.opcode == WorkstationOpcode::ReadScreen)
+                                     session->submit(WorkstationRecord(WorkstationOpcode::ReadScreen,
+                                                                       WorkstationRecordFlags::None, cells));
+                             },
+                             nullptr});
+    constexpr int kRounds = 3000;
+    std::atomic<int> left{2};
+    std::atomic<int> saved{0};
+    std::thread keys([&] {
+        for (int n = 0; n < kRounds; n++) session->submit(keystroke(4, 13, 0xF3));
+        left--;
+    });
+    std::thread guest([&] {
+        std::vector<uint8_t> body;
+        for (int n = 0; n < kRounds; n++) {
+            if (c.station->beginSaveScreen() && c.station->tryTakeSaveScreen(body)) saved++;
+            c.terminal.tryTakeInput(body);
+        }
+        left--;
+    });
+    // Threads that wait for each other cannot be joined.
+    if (!waitFor([&] { return left == 0; }, 60000)) {
+        std::fprintf(stderr, "keys and Save Screens wait for each other\n");
+        std::abort();
+    }
+    keys.join();
+    guest.join();
+    CHECK(saved == kRounds);
+    session->dispose();
+    session->waitForReader();
 }
 
 TEST_CASE("station backend: the console asks a TN5250 client that answers, and does not wait long")
