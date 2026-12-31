@@ -61,6 +61,14 @@ public:
     // Console, Program, Processor, Output Display.
     std::array<bool, 4> lights() const;
     bool lampTest() const { return lampTest_; }
+    // Diskette In Use: on from the guest's first request to the drive until
+    // kDisketteHold after its last.  On a 5362 the light is on while the
+    // system has the drive reserved (SA21-9436 2-11), also between requests;
+    // the machine here sees only the requests, so when it ends is our choice.
+    static constexpr uint64_t kDisketteHold = 2000;   // milliseconds
+    // `requests` is SessionStatus::disketteRequests, `now` any clock in ms.
+    void noteDiskette(uint32_t requests, uint64_t now);
+    bool disketteInUse() const { return powered_ && (lampTest_ || disketteUsed_); }
     // The IPL option on the panel's own display, which its Start Function
     // uses; empty when it shows none.
     std::string option() const;
@@ -81,6 +89,9 @@ private:
     bool keepPower_ = false;
     bool lampTest_ = false;
     bool keyed_ = false;       // the digits show, not the reference code
+    bool disketteUsed_ = false;
+    uint32_t disketteRequests_ = 0;
+    uint64_t disketteUntil_ = 0;
     int function_ = 0;
     unsigned digits_ = 0;
 };

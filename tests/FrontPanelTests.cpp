@@ -1,6 +1,8 @@
 // The Operator Panel tab's panel: the 5362's power-on and IPL sequence.
 #include <doctest/doctest.h>
 
+#include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -335,6 +337,82 @@ TEST_CASE("front panel: a running microcode CSP's codes show, but for what the o
     core.display = "DC36";
     p.follow(s, core);
     CHECK(p.display() == "DC36");   // the panel's program shows a stop's code
+}
+
+TEST_CASE("front panel: Diskette In Use from the first request until shortly after the last")
+{
+    constexpr uint64_t kHold = FrontPanel::kDisketteHold;
+    FrontPanel p;
+    monitor::SessionStatus s = session(true, true);
+    p.follow(s, {});
+    p.noteDiskette(0, 1000);
+    CHECK_FALSE(p.disketteInUse());
+    p.noteDiskette(1, 1250);   // a single request, over long before the next look
+    CHECK(p.disketteInUse());
+    p.noteDiskette(1, 1250 + kHold - 1);
+    CHECK(p.disketteInUse());
+    p.noteDiskette(1, 1250 + kHold);
+    CHECK_FALSE(p.disketteInUse());
+    // Steady through a series, with pauses shorter than the hold.
+    uint64_t now = 10000;
+    for (uint32_t n = 2; n < 12; ++n, now += kHold - 500) {
+        p.noteDiskette(n, now);
+        CHECK(p.disketteInUse());
+        p.noteDiskette(n, now + kHold - 501);
+        CHECK(p.disketteInUse());
+    }
+    // A new machine counts from 0; that is no request, its first one is.
+    p.noteDiskette(0, now);
+    CHECK_FALSE(p.disketteInUse());
+    p.noteDiskette(1, now);
+    CHECK(p.disketteInUse());
+    // The power off darkens the panel.
+    s.running = false;
+    s.poweredOff = true;
+    p.follow(s, {});
+    CHECK_FALSE(p.disketteInUse());
+}
+
+TEST_CASE("front panel: the lamp test lights Diskette In Use")
+{
+    FrontPanel p;
+    p.follow(session(), {});
+    p.power();
+    while (p.function() != 8) p.select();
+    CHECK_FALSE(p.disketteInUse());
+    p.start();
+    CHECK(p.disketteInUse());
+    p.select();
+    CHECK_FALSE(p.disketteInUse());
+}
+
+TEST_CASE("front panel: Program and Processor of a machine without a panel in the core")
+{
+    FrontPanel p;
+    monitor::SessionStatus s = session(true, true);
+    using Lights = std::array<bool, 4>;   // Console, Program, Processor, Output Display
+    p.follow(s, {});
+    CHECK(p.lights() == Lights{});
+    s.running = false;
+    s.programCheck = true;
+    p.follow(s, {});
+    CHECK(p.lights() == Lights{false, true, false, false});
+    s.programCheck = false;
+    s.processorCheck = true;
+    p.follow(s, {});
+    CHECK(p.lights() == Lights{false, false, true, false});
+    s.poweredOff = true;
+    p.follow(s, {});
+    CHECK(p.lights() == Lights{});
+
+    // A panel in the core has its own.
+    s.poweredOff = false;
+    s.microcodeCsp = true;
+    monitor::PanelState core;
+    core.key = "service";
+    core.lights = {true, false, false, true};
+    p.follow(s, core);
+    CHECK(p.lights() == core.lights);
 }
 
 TEST_CASE("IPL completion: SSP's own record of it, and not the previous IPL's")

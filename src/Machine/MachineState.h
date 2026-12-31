@@ -212,6 +212,11 @@ public:
     // microcode CSP's own; -1 is dark.
     int displayedSrc() const { return displayedSrc_.load(std::memory_order_relaxed); }
     void displaySrc(int code) { displayedSrc_.store(code, std::memory_order_relaxed); }
+    // The check the native machine is stopped at, for any thread to read: a
+    // program error, or an error of the control processor.
+    enum class CheckStop : uint8_t { None, Program, Processor };
+    CheckStop checkStop() const { return checkStop_.load(std::memory_order_relaxed); }
+    void noteCheckStop(CheckStop check) { checkStop_.store(check, std::memory_order_relaxed); }
     // Surface a check condition without inventing the four-digit value.
     void reportCheck(const std::string& kind, int classCode, const std::string& detail);
     std::vector<std::string> copyCheckHistory() const { return checkHistory_; }
@@ -245,6 +250,7 @@ private:
     monitor::Tracer* srcTrace_ = nullptr;
     int m36Src_ = -1;
     std::atomic<int> displayedSrc_{-1};
+    std::atomic<CheckStop> checkStop_{CheckStop::None};
     std::vector<std::string> checkHistory_;
     static constexpr int kCheckHistoryLimit = 16;
 };

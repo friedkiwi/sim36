@@ -63,7 +63,7 @@ void As36ControlStorageProcessor::stopForCorruptQueue(const std::string& what)
     }
     m_.reportCheck("machine check: corrupt guest queue", 0x1000, reason);
     ownerCheckStopped_ = true;
-    if (msp_ != nullptr) msp_->halt(reason);
+    if (msp_ != nullptr) msp_->haltAtCheck(reason);
 }
 
 // =============================================================================
@@ -330,9 +330,9 @@ bool As36ControlStorageProcessor::dispatch(const std::string& call)
     // that called the dispatcher closes, after this.
     if (!reacquireSystemTransient(rb, call, fmt::format("dispatched task {:04X}'s", next))) {
         if (msp_ != nullptr)
-            msp_->halt(fmt::format("{}: task block {:04X} cannot resume: system transient program block {:04X} "
-                                   "could not be reloaded",
-                                   call, next, m_.readAddr24(rb + RequestBlock::kOffProgramBlock)));
+            msp_->haltAtCheck(fmt::format("{}: task block {:04X} cannot resume: system transient program block {:04X} "
+                                          "could not be reloaded",
+                                          call, next, m_.readAddr24(rb + RequestBlock::kOffProgramBlock)));
         return false;
     }
 

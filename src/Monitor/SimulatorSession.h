@@ -79,8 +79,7 @@ struct PanelState {
     std::string key;         // normal, service or manual
     std::string display;
     bool asked = false;      // keyed, or a function's answer, since the last start
-    // With the card: console, program, processor, output display; without
-    // it: program check, system in use, console check, power off.
+    // Console, program, processor, output display.
     std::array<bool, 4> lights{};
 };
 
@@ -92,6 +91,10 @@ struct SessionStatus {
     bool poweredOff = false;           // SSP or the panel switched the machine off
     bool iplComplete = false;          // SSP has ended its IPL
     int src = -1;                      // the system reference code; -1 when dark
+    // The native CSP's machine is stopped at a check of this kind.
+    bool programCheck = false;
+    bool processorCheck = false;
+    uint32_t disketteRequests = 0;     // counts up as the guest uses the drive
     std::string model;
     std::string cspType;
     bool microcodeCsp = false;

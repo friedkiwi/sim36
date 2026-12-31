@@ -29,6 +29,7 @@
 // only tell their one listener that it happened.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -71,6 +72,11 @@ public:
     };
     Traffic& controllerTraffic() { return traffic_; }
     const Traffic& controllerTraffic() const { return traffic_; }
+    // How often the guest has asked the drive for something: a seek, a read,
+    // a write or a format, by either control storage processor.  Only the
+    // guest's thread counts; any thread may read.  Not part of a checkpoint.
+    void noteRequest() { requests_.store(requests_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
+    uint32_t requests() const { return requests_.load(std::memory_order_relaxed); }
     // False when the drive was already empty; nothing changes then.
     bool eject();
 
@@ -84,6 +90,7 @@ private:
     std::unique_ptr<storage::DisketteBackend> medium_;
     ChangeListener listener_;
     Traffic traffic_;
+    std::atomic<uint32_t> requests_{0};
 };
 
 class TapeDrive {

@@ -58,6 +58,10 @@ public:
     bool executionActive() const { return liveRunning_.load(); }
     // The system reference code on the panel, -1 when dark.  Any thread.
     int displayedSrc() const { return m_.state.displayedSrc(); }
+    // Any thread, both: the check the native machine is stopped at, and how
+    // often the guest has used the diskette drive.
+    machine::MachineState::CheckStop checkStop() const { return m_.state.checkStop(); }
+    uint32_t disketteRequests() const { return m_.media().diskette.requests(); }
     // Any thread: SSP or the panel switched the machine off.
     bool poweredOff() const { return poweredOff_.load(); }
     // While no guest runs, or on its thread.

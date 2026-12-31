@@ -163,11 +163,20 @@ std::array<bool, 4> FrontPanel::lights() const
 {
     if (!powered_) return {};
     if (lampTest_) return {true, true, true, true};
-    if (!core() || !core_) return {};
-    const std::array<bool, 4>& on = core_->lights;
-    if (core_->card) return on;
-    // The modelled panel: program check, system in use, console check, power off.
-    return {on[2], on[0], false, false};
+    if (core()) return core_ ? core_->lights : std::array<bool, 4>{};
+    return {false, status_.programCheck, status_.processorCheck, false};
+}
+
+void FrontPanel::noteDiskette(uint32_t requests, uint64_t now)
+{
+    // A new machine counts from 0 again.
+    if (requests != disketteRequests_ && requests != 0) {
+        disketteUsed_ = true;
+        disketteUntil_ = now + kDisketteHold;
+    } else if (requests == 0 || now >= disketteUntil_) {
+        disketteUsed_ = false;
+    }
+    disketteRequests_ = requests;
 }
 
 }  // namespace sim36::gui
