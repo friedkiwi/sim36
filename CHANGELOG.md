@@ -9,6 +9,866 @@ fragments in `changelog.d/` by `scripts/changelog.sh`; see
 Changes merged since the last release live as fragments in `changelog.d/`
 until the next release gathers them here.
 
+## 0.6.0 (2026-12-31)
+
+SIM/36 has a Windows program, imports Advanced/36 machines from OS/400 save
+files, and can run IBM's own microcode on a 5362.
+
+- **`sim36w.exe`**, in the Windows archive, has the display stations, the
+  operator panel, the configuration and a wizard for new machines (RUNNING.md,
+  section 3b).
+- **`savf import`** makes a machine from an `*M36` object in a save file
+  (docs/savf.md).
+- **`autoinstall` releases ending in `-csp`** (SSP 2, 3, 4, 5 and 5.1) install
+  on a 5362 that runs IBM's microcode (docs/autoinstall.md).
+
+Before upgrading:
+
+- **Command files need changing.** Every monitor command is now a verb, then a
+  device, then its parameters. The old forms are gone; each gives an error that
+  names the new one. The table is under Changes.
+- **Checkpoints from 0.5 do not load.** The format moved from version 40 to 59.
+  Finish or discard saved sessions first. Disks are not affected.
+- **Messages are shorter.** Scripts that match on their text need a look.
+- **Installing SSP 1 by hand**: press Enter on the MESSAGES panel (SYS-3908).
+  `autoinstall r1` does it for you.
+
+Known problems:
+
+- DisplayWrite/36 on the console: text typed in the editor can be lost when you
+  press Attn and resume.
+- `r3-csp`: the COBOL compiler has stopped once with SRC 0083, and not in 225
+  runs after that. IPL and compile again.
+
+### Features
+
+- `autoinstall r2-csp` and `r3-csp` install SSP Release 2 and 3 on the 5362 with IBM's own microcode, with the licensed programs of `r2` and `r3`.
+- `autoinstall r4-csp` installs SSP Release 4 and the licensed programs of `r4` on a 5362 that runs IBM's own CSP
+  microcode. It needs a 60M or 120M disk.
+- `autoinstall r5-csp` and `r5.1-csp` install SSP 5.0 and 5.1 on a 5362 that runs
+  IBM's own CSP microcode: each runs the customer setup, reloads SSP from the 8-inch
+  diskettes, adds the licensed programs and stops SSP. They
+  need a 60M or 120M disk.
+- `autoinstall list` shows only releases that install, and no longer has a
+  status column.
+- `set station <port.address> output tray <folder>` keeps each print job in a
+  folder of its own, with the guest's data stream unchanged and a description
+  (station, times, title, pages, paper). A job that is cut short is kept too.
+- `set station <port.address> access gui|multiplex|listener|default` chooses how
+  one display station is reached, and `set terminal gui on|off|default` the
+  same for all others. The command line has no GUI terminals and serves `gui`
+  stations through the multiplexer.
+- `disconnect station <port.address>` hangs up on a station's client, and
+  `reset station <port.address>` switches a display off and on with its client
+  connected. On the microcode CSP the display is then silent for 6 seconds, as a real one
+  testing itself, and SSP asks the system console about a signed-on display
+  (SYS-7300): 3 brings a new sign-on panel, 1 the old screen.
+- `show terminal` lists the connected TN5250 clients, including those on the
+  multiplexer's menu.
+- File > New Machine in the Windows program offers the SSP installations on the
+  5362's own CSP, as "SSP Release 5.1 (Model 5362 CSP)".
+- The Operator Panel tab lights Diskette in Use while SSP uses the diskette
+  drive.
+- On the advanced36 CSP the Operator Panel tab lights Program or Processor when
+  the machine stops at a check.
+- File > New Machine in the Windows program makes a machine from an OS/400 save
+  file with an Advanced/36 machine (`*M36`). `savf import` typed in its monitor
+  opens the new machine in the window in the same way.
+- A 5362 can run IBM's own control storage microcode instead of SIM/36's
+  native control storage processor: `set machine csp-type microcode`. The
+  native one stays the default. The microcode machine has the 5362's control
+  panel, its 30, 60 or 120 MB fixed disks, the diskette drive, a 6157 tape and
+  a twinax system console. IBM's ROS and diskettes are not part of SIM/36; you
+  supply them. See docs/hardware-csp.md.
+- On the microcode machine, the 5362's customer setup diskettes run from
+  power-on through the whole Configure-Customize program, with or without the
+  tape checkout. `images/selftest-5362.sim` is a template, and
+  docs/hardware-csp.md section 19 says how to run it.
+- SSP 5.1 installs on the microcode machine from its 8-inch volumes (5727-SS1
+  R5 M1): the customer setup, a Reload from the SSP diskettes (panel function
+  2), then an IPL from the disk (function 1) and sign-on to SSP's main menu.
+  `images/ssp-install-5362.sim` is the command file, and docs/hardware-csp.md
+  section 21 gives the route.
+- The microcode machine's console shows SSP's 24 x 80 and 27 x 132 screens, in
+  `show console screen` and on a TN5250 client. Connect the client with a 27 x 132
+  terminal type (`IBM-3477-FG`, for example) to see the wide ones.
+- New firmware commands for the IPL ROS files: `8264791.bin` (5362),
+  `92X7338.bin` (5363) and `S36ROS.CSP` (5364); only the 5362 runs so far.
+  `show firmware` shows what was found where and whether it is the bitsavers
+  copy, `fetch firmware <model>` downloads the file into the current folder,
+  and `extract firmware <model> <file>` takes it from a copy you hold. `set
+  firmware <model> <path>` configures its path. Nothing is downloaded unless
+  you ask. See docs/firmware.md.
+- `set panel data <hex>` before `press panel load` keys the IPL option on the
+  modelled 5362 panel, and `set machine ipl-option <hex4>` sets the one used at
+  power-on. `set tape0 wrap on|off` plugs the 6157's wrap connector in place of the
+  drive, as the tape checkout asks.
+- The monitor's debugging tools work on control storage through the verbs main
+  storage already has, with a leading `cs`: `dis cs`, `dump cs`, `poke cs`,
+  `findmem cs`, `watch cs`, `break cs`, `save cs` and `load cs`. `show
+  csp` shows the microcode processor's registers and `set csp` changes them;
+  `trace ws` logs the console's twinax messages. The native machine refuses the
+  `cs` forms with a message that says why.
+- Media can be inspected without a machine: `vtoc diskette0`, `show diskette0 files`,
+  `show diskette0 map`, `show diskette0 modules` and `extract diskette0`, `show lib cs [id]` for
+  the fixed disk's control storage library, and `dis cs module <name|id>`.
+  `vtoc`, `show lib`, `show disk0 sector`, `vtoc tape0` and `show tape0 files` also work before IPL now. See
+  docs/microcode.md, "Inspecting the media".
+- `show snapshot <file>` and `dump snapshot <file>` inspect a checkpoint without restoring it,
+  and `extract snapshot <file> disk0|diskette0|tape0|tape0.file <out> [--yes]`
+  writes one of its media to a host file. Both work on native and microcode
+  checkpoints.
+- ImageDisk captures attach directly as diskettes, with their deleted-data
+  marks. Attached read-write, one changes only in memory.
+- On the microcode CSP every configured display works, not only the console:
+  each is a twinax terminal that IBM's work station controller code finds and
+  drives, on ports 0 to 3, and a TN5250 client reaches it through the
+  multiplexer or the station's own listener. The terminals are switched on
+  from power-on, so the 5362 customer setup diskettes find them too;
+  `remove station` takes one away. A station on port 4 to 7, which the 5362
+  does not have, is named at IPL and not offered to clients. A TWX1 cable there
+  is named too and not plugged in.
+- The configured printers are twinax printers on the microcode CSP: the setup
+  diskettes find them, SSP prints on them, and the output goes to the console,
+  a file, text or PDF jobs or a TN5250 printer client. A TN5250 printer
+  without a client is switched on and not ready.
+- `savf import <file> <machine>` turns an Advanced/36 machine (`*M36`) in an OS/400 save file, compressed or not, into a disk image and a configuration, and loads it. `savf list` shows the machines in a save file and `savf inspect` the disk and stations of one. See `docs/savf.md`.
+- **5362: a communications line over snusnu on the microcode CSP.** With `set machine csp-attachments slca-e` and line 1 configured (`set line1 snusnu ...`), IBM's own line microcode talks to the partner, as a primary or a secondary station; SIM/36 finds out which from what SSP does. While the line is open and the link is not down the machine runs in real time. Loading a snapshot ends a call, as a dropped line does ([docs/snusnu-link.md](docs/snusnu-link.md)).
+- `set machine csp-attachments slca-e` gives the 5362 on the microcode CSP its communications line card (SLCA-E). The setup diskette tests the card and lists the line. Nothing can be connected to the line yet. Machines without the setting are unchanged.
+- `show comm` marks the control-point name of a snusnu line `(autodetected)` when it came from the System/36's XID3. A name set with `snusnu-cp` has no label.
+- With the microcode CSP the console prints each system reference code as it changes, so an IPL shows its progress. `trace off` turns it off.
+- TWX1 buses work on the Advanced/36 CSP too. SIM/36 has its own twinax work station controller there: it polls the bus, finds displays and printers by their answers, and does the field editing, error line, save and restore, 24 x 80 and 27 x 132 screens itself. An IPL waits for a console terminal, and terminals can be unplugged and plugged in again. `show stations` shows what is on the cable. See `docs/twinax-controller.md`.
+- Real twinax terminals, or emulators that run their firmware, can be plugged into the microcode CSP's work station controller over TCP. `set terminal twx1 <bus> listen <host>:<port>` gives a twinax bus to a TWX1 client, which can hold any number of the bus's seven addresses, displays and printers alike. The controller's own code finds and drives the terminals, and guest time keeps to real time while one is connected. A bus given to TWX1 has no built-in stations, so with bus 0 the client is the system console.
+- `sim36w.exe`, SIM/36 with a Windows user interface: the display stations as
+  tabs, a toolbar, the connected network terminals, a print job manager, the
+  machine configuration, SSP installation, and the monitor's command line. It
+  uses the same command files as `sim36`.
+- The Operator Panel tab works like a 5362's panel: at Service, Power waits for
+  Select Function and Start Function; at Normal it IPLs from the disk.
+- The digits of the panel and the toolbar follow the reference codes of an IPL,
+  and show `----` when SSP has completed it.
+- Station Configuration: the font, colours, cursor and keys of the station tabs.
+- Each station tab has buttons for Attn, SysRq, Reset, Field Exit and Cancel.
+- The Printers tab has the jobs of a printer that has no other output.
+- A panic dump has one dialog, and is saved where you choose.
+- The Diskette and Tape menus have the images last used.
+- `export diskette0 <file.imd> [--yes]` writes the diskette in the drive to an
+  ImageDisk file, with its deleted-data marks and the changes a mounted `.IMD`
+  keeps in memory. Before IPL it exports the attached diskette.
+- The panic dump holds the microcode CSP's registers and control storage, its recorded instructions, and the last connects and hang-ups of each TWX1 terminal.
+- The Windows GUI has a Configuration tab. Edits go to a draft that is checked as
+  it is typed and applied in one step, and Show Commands lists it as commands.
+- The Windows GUI finds or downloads the firmware files of a microcode CSP, with
+  a progress bar and Cancel.
+- File > New Machine in the Windows GUI installs SSP, uses an existing disk image
+  or starts empty.
+- File > Save in the Windows GUI asks before it drops comments or commands from a
+  file, and before it saves without the changes on the Configuration tab.
+- The choices on the Windows GUI's Configuration tab have one short label each,
+  and a snusnu line needs only its token.
+- The Windows GUI's Stations page has the station multiplexer, and the TWX1
+  listeners under Advanced settings. A station shows only the settings it uses.
+- Machine > Network Terminals in the Windows GUI lists the multiplexer sessions,
+  direct listeners and TWX1 buses, and disconnects or resets a terminal.
+- The Windows GUI has a Printers tab: it keeps, previews, prints and saves the
+  jobs of printers with `output tray`.
+- Diskette and Tape in the Windows GUI have New, which creates a blank medium and
+  puts it in the drive.
+- `disconnect client <address:port>` disconnects a client that is still on the
+  station menu.
+- `autoinstall check <release>` runs the licensed-program checks of `autoinstall --check` on a system that release
+  already installed, without installing anything: it IPLs disk0 (an overlay is fine), answers the IPL sign-on, and
+  runs the success check, the program checks and STOP SYSTEM.
+
+### Fixes
+
+- On the microcode CSP the display station carries out Read Field Immediate, which SSP Release 3 and 4 read their input fields with.
+- On the microcode CSP the display station answers two polls busy after it is sent data, instead of one. The customer setup and SSP of Release 3 stopped with SRC A1C2 or A1C1 before.
+- On the microcode CSP a 256-byte read ID of the 21ED fixed disk no longer ends clean, as a test in the microcode of SSP Release 2 wants. Release 2 stopped at the IPL from a 60M disk with C927 and SYS-0019.
+- On the microcode CSP the deleted labels of a flat 8-inch diskette image read back with their deleted-data mark, as on the native CSP. SSP Release 2 refused its own program diskettes with SYS-2038 before.
+- On the microcode CSP SSP notices a changed diskette. Before, it could go on with the label of the one before and stop with
+  SYS-1494, even with the right diskette in the drive.
+- `autoinstall` no longer stops now and then at a message it knows, when the message came up a moment before its text.
+- A TN5250 client that reconnects while SSP is still ending the previous
+  session gets its sign-on instead of a blank screen.
+- Without the panel's own program, the Operator Panel tab lights Processor at a
+  processor check, and Output Display with the code of a stop.
+- Snapshots now carry a tape that is one image file (`.tap`, `.aws`). Before,
+  only folder tapes were archived, and a restored machine had an empty drive.
+- `vtoc` finds the volume label wherever the volume has it, not only where a
+  native volume keeps it.
+- `save main` resolves a relative path against the command file's folder, as
+  `load main` and `load snapshot` do. `watch off` ignores case, and `watch list`
+  lists the watchpoints, as `help` already said it did.
+- `show stations` works on the microcode CSP.
+- A printer's `file` output works again after a failed write, such as a full
+  disk that has space again, and a stream sent again writes only what is
+  missing. The monitor names the failure once, and `show stations` shows
+  `cannot write`. This and the next three hold for both CSP types.
+- `load snapshot` of a machine in the middle of a `txtout` or `pdfout` job no
+  longer writes a job file with the unfinished output.
+- A TN5250 printer client always gets its startup response before print data.
+- A print job ends also when the stream that ends it was refused at first.
+- On the microcode CSP the customer setup's work station checkout prints each
+  printer's address instead of ending in CSU-5200: a 2-byte write to the
+  control mode register no longer changes the program mode register.
+- On Linux, `create` and `autoinstall` overwrote a disk image that another emulator had attached. They refuse it now.
+- `type console` on the microcode 5362 types the characters in upper shift (`+`, `#`, `?` and the rest of the US digit row), which CNFIGSSP needs.
+- The microcode 5362's diskette controller honours the read command's skip flag. Without it SSP hung when it looked for a file on some diskettes, such as the one CNFIGSSP needs for the communications feature.
+- **5362: SSP features install.** A disk search over more than 255 sectors told SSP a place twice as far into the directory as the one it had found, so installing the communications feature put modules out of order and stopped with SYS-0334. Libraries changed that way on the microcode 5362 by an earlier version stay out of order; install SSP again.
+- `trace src` printed nothing with the microcode CSP.
+- A display station that powers on at the wrong moment of a machine's event check is no longer ignored until the next power-on.
+- Without the panel's own program, `press panel select` and `press panel input`
+  follow the switch as the real panel does: at Normal only function 1, no digits.
+- After `load snapshot` on a microcode CSP the session status has the system
+  reference code before the machine runs.
+- `save snapshot` names a command that exists when a display is connected.
+- `autoinstall r1` without `--check` no longer stops at its last steps with a storage protection check. Sys Req on an
+  idle console now opens console mode at once on every release; it used to do nothing until the next key, and on
+  Release 1 it ended the machine.
+- DisplayWrite/36 documents can be typed, edited and saved on the terminals
+  of the Windows application and on the twinax displays of an
+  Advanced/36. The cursor stayed in the top left corner and every key was
+  refused.
+- `put console` in the DisplayWrite/36 editor no longer makes it ask what to
+  move.
+- DisplayWrite/36 on the terminals: center, half a line up and down, the next
+  stop code, and bold with underline.
+- DisplayWrite/36: a character typed while a block is marked moves the cursor
+  to the next one like it. It was refused.
+- DisplayWrite/36: the functions of Cmd and a letter work on the keyboards of
+  twinax displays.
+- Windows GUI: Alt+T shows the codes in a DisplayWrite/36 text.
+- DisplayWrite/36 on the console: Help keeps the text typed since the last key.
+  A change to an existing line was lost.
+- Console: what is typed in a field stays when a program saves the screen and
+  shows it again, as for Help in DisplayWrite/36.
+- DisplayWrite/36: no KBD-0099 when Help is closed.
+- A display request waits although its block still has the last request's
+  completion. SSP R1's reload went past a message without Enter; autoinstall
+  of r1 presses it.
+- Microcode CSP: an IPL from a running system no longer stops now and then with SRC 1111 or 1C00. A reset of the work station controller now resets its twinax adapter too, so a poll in flight cannot interrupt the controller's start-up.
+- `wait idle` no longer reports the guest idle while a station has just taken
+  a key (or another host event has woken the machine) and the guest has not
+  yet run: a command file that waits for idle after typing now sees the
+  result of the key, not the screen from before it.
+- On the microcode CSP, text typed into the console's fields with `put console` reaches the machine. Only the key sent after it did.
+- With `set machine csp-type microcode`, the machine could stop with SRC 1C01
+  while a display was being updated, most likely with several displays busy at
+  once. The work station controller's answer was signalled to the system twice
+  when the controller was held up by other displays.
+- BASIC programs run on the microcode CSP (`set machine csp-type microcode`).
+  Before, even a one-line program could stop the machine at `RUN` with
+  SRC 0090.
+- On the System/36 models (5360, 5362, 5363, 5364; SSP R1 to 5.1), a privileged
+  SVC from a task that is not privileged now ends the task with error 06, as the
+  CSP microcode does, rather than being serviced. SVC 50 stays open to any task,
+  but a request from an unprivileged task now gets error 37 (MIC 0055) unless it
+  is for transient 0A.
+- On the System/36 models, SVC 53 is now refused as an invalid R byte, as it is
+  in every microcode release.
+- On the System/36 models, every device SVC now starts its action control element
+  with the microcode's event type (40: 8000, 41: 4000, 42: 2000, 43: 1000,
+  44: 0800, 46: 0200; zero for the others), or with WR6 when Q bit 5 is on.
+  Before, only 42, 43 and 44 were typed, and only 44 took WR6.
+- SSP's `INIT` with `FORMAT` or `FORMAT2` works on the microcode machine
+  (`set machine csp-type microcode`). It stopped with SYS-1684 and SYS-1671
+  and called a good diskette defective, because reading a track back wrote it
+  over main storage.
+- The labels `INIT` writes on the microcode machine fill their whole track.
+  Every label after the first was a copy of main storage, so SSP refused the
+  diskette with SYS-2038 on the next use.
+- A diskette formatted on the microcode machine stays formatted: the new
+  layout is written to the image file. Before, it was gone at eject.
+- Formatting a write-protected diskette on the microcode machine fails as it
+  should, instead of seeming to work until the diskette is ejected.
+- `show diskette0` shows the volume ID and owner that are on the diskette now, not
+  the ones it had when it was inserted.
+- The console's media list gives a diskette's size in K (1232K, not 1M), and for an ImageDisk capture it is the diskette's size, not the file's.
+- On the microcode CSP a TN5250 client of the console could stay locked (X) with its cursor outside the input field, since no screen it got unlocked the keyboard. A 27x132 screen was sent without the parameter byte of Clear Unit Alternate, which a client refuses.
+- Powering off or replacing a machine with a connected communications line no
+  longer risks a crash or hang when the link reports an event during the
+  shutdown.
+- `autoinstall --check` and `autoinstall check` no longer type a command
+  while the guest is still busy with the previous one.  A step that types
+  or presses a key now waits until W1 invites input, not only until the
+  screen has stopped changing.  On a slow host the old wait could type
+  `// LOAD` while RPGC was still compiling, which lost it and ended the check
+  with SYS-1158 "RUN statement must be preceded by a LOAD statement".
+- Two jobs can hold a resource at extended level 1 together (SVC 21, SA21-9436 3-107). The second was refused, so
+  printing a document from DisplayWrite/36's Work with Documents stopped at TXT-0019, folder in use.
+- `save config` writes `set firmware 5362-panel none` as it was given. It wrote
+  a path ending in `none`, which failed when the file was run.
+- `autoinstall` no longer waits in vain for SYS-5677 at the end when a job is still ending during STOP SYSTEM. It now
+  presses Enter when the console's message-waiting indicator is on, not at a fixed moment.
+- On the System/36 models, the load-module directory now lives at disk
+  sector 65 (hex 41), where the control storage microcode keeps it, instead
+  of the Advanced/36's sector 48. Generating R2, R3 or R5 as a `5362`, R5 as
+  a `5360` or SSP 5.1 as a `5363` with the functional microcode no longer
+  overwrites the directory: SSP's own allocation now ends just below it. A
+  disk generated with the microcode by an earlier SIM/36 still IPLs, without
+  the directory's answers; generate it again to get them. The Advanced/36
+  models (SSP 7.5) are unchanged.
+- On the microcode CSP the SSP install wrote wrong data into library space that
+  it should have cleared. CNFIGSSP then showed wrong work stations, and no
+  system printer was assigned. A disk installed on the microcode CSP before this
+  fix keeps the wrong data: install SSP again.
+- Commands typed at the monitor while another command was still running (a long
+  `save snapshot`, for example) now run in turn.  They used to pile up as extra
+  lines in the prompt's edit line, and only the first of them ran, at the next
+  Enter.
+- An instruction that crosses a 2K page boundary in a translated program is
+  now read correctly when the two pages are not next to each other in real
+  storage. SIM/36 used to take the end of the instruction from whatever
+  followed the first page.
+- Three main storage processor instructions now follow the System/36 Functions
+  Reference: `LA` with a Q-byte of 00 loads XR2 instead of nothing; `AZ`, `SZ`
+  and `ZAZ` leave decimal overflow on until a program tests it; and a decimal
+  sum that is zero as stored, such as 999 + 1 in three digits, reports Equal.
+- A program that is not privileged can no longer use the instructions IBM
+  reserves for privileged programs: `LPMR`, and `A`, `LA`, `L`, `ST` and `S`
+  on the PACT registers (Q-bytes A0 to A3). SIM/36 ends that task and carries on
+  with the next one. Until now `LPMR` stopped the whole machine and the others ran.
+- `LPMR` with a Q-byte other than 00 or 80 is handled as an unassigned op code
+  instead of stopping the machine.
+- Resetting the main storage processor leaves the program status register
+  Equal (hex 01), as on the hardware, instead of hex 00. SSP does not see the
+  difference, because its first request block loads the same value.
+- Decimal instructions treat a B zone as minus, as they already treated a D
+  zone, and `ZAZ` gives a zero a plus sign whatever its sign was. `ED` sets
+  its status byte the way the System/36 Functions Reference describes when the
+  edit pattern has no replaceable byte or ends in a fixed character.
+- With the 5362's panel program (2462239.bin) loaded, `press panel load` uses the
+  option keyed with `set panel data`. It keyed the machine's `ipl-option` again,
+  so an IPL from the disk after the customer setup stopped with SRC 2414.
+- After a display station pass-through session ended, the next command typed
+  on that display was refused with `SYS-5538`, and the display kept running
+  the pass-through program.  SSP's pass-through program registers a task
+  termination exit, #WPAS, that takes the display out of pass-through mode,
+  and SIM/36 ended the task without running it.  Task termination now saves
+  the task's registers in the exit block and transfers to the exit program,
+  as the Advanced/36 does.  When the exit program ends the task again, the
+  block is freed and the task ends normally.
+- Bit 0 of the program mode register now disables task dispatching when it is
+  on, as the System/36 Functions Reference says. SIM/36 had it the other way
+  round, so another task could take over in the middle of a section that SSP
+  had protected. Each task now also keeps its own setting while another task
+  runs.
+- `POWER OFF` on SSP 7.5 with the advanced36 CSP switches the machine off. It used to stop with "SVC not serviced", because SSP's power-off call (`SVC 50`, transient 22) was not supported.
+- A printer that writes to `txtout` or `pdfout` now publishes each report as soon as SSP has finished printing it. Before, the last report printed stayed open until something else printed, or until `end <printer>`. The emulator now also ends a job at the spool writer's end-of-queue sequence, a form feed followed by AVPP to line 1 sent on its own. A TN5250 printer client gets its end-of-job record at the same point.
+- No more empty `job-NNNNNN.txt` files. SSP's spool writer positions the paper before its first Clear Printer, and that was written out as an empty first job. A job that prints nothing now makes no file, no PDF, no TN5250 end-of-job record and no console `[end of job]`.
+- Store Register, Add to Register and Subtract from Register with a Q-byte of
+  00 are now ignored, as the principles of operation say.  Store Register used
+  to store XR1, and the other two changed the program status register.
+- Store Register, Add to Register and Subtract from Register now see the
+  address of the next instruction when they name the instruction address
+  register.  They used the address of the instruction itself.
+- `savf import` with a configuration file that cannot be written replaced the
+  disk image and stopped the machine before it failed. It changes nothing now.
+- When an SDLC primary station becomes inoperative while a write is outstanding, the write now ends with the timeout
+  (21) and no timeout read follows, as on an Advanced/36.  SIM/36 used to post the timeout read as well, and to end the
+  write that found the circuit gone with 42.  A station that goes inoperative with no write pending still posts the
+  timeout read.
+- On the native CSP a second `ipl` in the same session reaches the sign-on
+  display. It stopped with a storage protection check, also after SSP's POWER
+  OFF and after `load snapshot`, because main storage kept what the last run
+  had left there. An IPL now starts from the state of a new machine.
+- `ipl` with a print job open ends that job, as `reset` does.
+- When a partner ends an SDLC call on purpose (OS/400 drops the connection
+  after its last session ends), SSP no longer gives up a primary's line and
+  its SSP-ICF subsystem (`SYS-5649`).  The guest's disconnect after the RD
+  is now good, and so is its next open station, as on the Advanced/36; SSP
+  then calls the partner back at once and keeps the line when the partner
+  answers.  Before, they were answered "line not available" (42) and
+  "station in use" (23).
+- A snusnu line now survives a lost concentrator connection (a concentrator
+  restart, a network outage) the way a leased line survives a modem drop.
+  Before, SSP was told the partner had disconnected, ended the line and
+  disabled the APPC subsystem (`SYS-5649 No SSP-ICF subsystems enabled`), so
+  the operator had to `ENABLE` and `STRTGRP` again.  Now the station hears
+  nothing more: after the IOP's retries (a primary, 24 s) or its inactivity
+  timer (a secondary, 30 s) the line is reported inoperative, SSP posts
+  `SYS-8457` "Connection failure" with its retry option, and the subsystem
+  stays enabled.  The link reconnects meanwhile, and answering 0 places the
+  call again; `STRTGRP` then restarts the session group.
+- `ENABLE` while the concentrator is unreachable no longer leaves a primary's
+  XID waiting for a connection: the XID is retried every 3 s like an IOP
+  retry, places the call as soon as the link is back, and otherwise ends in
+  the same recoverable `SYS-8457`, not a silent detach.
+- A primary System/36 (SSP 7.5) calling an LLC partner over snusnu, such as
+  OS/400 behind a router, no longer loses its link 24 seconds after contact.
+  The partner's own XID command reached SSP as a second XID, so SSP sent two
+  XIDs at once; the partner answered only one, and the other timed out and
+  disconnected the station.  The line now answers the partner's XID command
+  itself and gives it to SSP as the answer to its next XID.
+- The console no longer fills with system reference codes that change faster than they can be read (microcode CSP). `break csp src change report` still shows every one.
+- A TN5250 client that negotiates the 27x132 terminal types `IBM-3477-FC` or
+  `IBM-3477-FG` is now recognised as a display.  These types are in RFC 1205's
+  list but were missing from SIM/36's, so a printer endpoint accepted them as
+  an unknown type instead of refusing them as a display.
+- Display station pass-through from a System/36 to an IBM i now carries typed
+  input.  Toward an IBM i, SSP reads the local display with work station
+  command 22 (Read modified fields), which SIM/36 left pending for ever: OS/400
+  got only the cursor and the AID key, typed sign-on was refused
+  (`CPF1296`), and the console wedged on the next read.  Command 22 now
+  returns the cursor and each modified field behind its address, both as
+  screen offsets (80 or 132 columns), followed by X'04', as the Advanced/36
+  microcode does.
+- Pressing Print on a display station now prints the screen on the system
+  printer.  SSP reads the screen with work station command 62 (Read Screen),
+  which SIM/36 knew but did not carry out, so the processor stopped with a
+  CHECK.  The controller now asks the terminal for its screen (the 5250 Read
+  Screen command, RFC 1205 opcode 08) and hands SSP the image, as the
+  Advanced/36 microcode does; the system console answers from its own screen.
+- BLDLIBR and FROMLIBR from tape work on SSP Release 5. R5 opens the tape
+  with commands 13, 14 and 16 carrying modifier 00 where SSP 7.5 uses 03;
+  the tape model refused those and posted a processor CHECK. The tape
+  commands whose control-storage routines never read the modifier (01, 13,
+  14, 16, 19, 1B and 27) now accept any value, as the hardware does.
+- On the microcode CSP a TN5250 client of the console gets every input field of the panel, so Tab moves between them. It was given only the field the cursor was in.
+- On the microcode CSP a key the controller refuses shows its error code at a TN5250 client, and the client's Reset clears it. The console took no input after such an error until `send console reset`.
+- On Windows, a trace line that cannot be written, to a full disk or a closed pipe, no longer ends the program. Only that line is lost.
+- A TWX1 terminal that answered more than half a second late was unplugged, which halted the 5362 customer setup with SRC A1C2. It now has 5 seconds.
+- With a twinax bus given to TWX1, the bus's own stations no longer report "per-station listener disabled", and no longer open their TN5250 ports when the terminal multiplex is off.
+- `ipl` names the TWX1 endpoint as the console, not W1, when bus 0 is given to TWX1.
+- On Windows, `autoinstall` can be run again after it failed or was stopped
+  midway. It ended with "cannot rename ...: Permission denied" while the
+  machine of the first try still held a diskette.
+- A Windows program built with MinGW creates new disk and diskette images and
+  exports print jobs again; both ended with "Invalid argument".
+- A printer that SSP's configuration names but the machine does not have (for
+  example CNFIGSSP's printer at 1.0 on a machine whose printer is at 0.1) no
+  longer stops the processor with a CHECK ("SVC 42 refused") when SSP prints
+  to it.  The request now completes as "device not attached", as the work
+  station controller reports a device address with nothing on it, and SSP
+  tells the system operator, as it does for a printer that is switched off.
+
+### Changes
+
+- A `5362` with a 30 MB or 60 MB disk now describes its disk and diskette the way a
+  running 5362 with that drive does, and a `5364`
+  with a Solar II-sized disk describes its 5.25-inch diskette drive.
+- Breaking: every monitor command is now a verb, then a device or object, then
+  its parameters. The forms that put the object first are removed, not kept as
+  aliases; each gives an error that names the new form (`diskette eject: use
+  'eject diskette0'`). Change your command files as in the table below.
+  `docs/command-syntax.md` is the reference.
+- `eject` is another name for `detach`: `eject diskette0`, `eject tape0`.
+- `attach diskette0` and `attach tape0` replace `diskette insert` and `tape
+  load` on a running machine. A medium that cannot be used is now an error,
+  so a command file stops there. `ro` or `rw` counts for that medium only: a
+  later `attach` without a mode is read-write, unless `set diskette0 readonly`
+  or `set tape0 readonly` says otherwise.
+- `create tape0 <path> <volid> [owner]` replaces `tape init`. It also attaches
+  the tape, and asks before it overwrites one.
+- `vtoc disk0|diskette0|tape0` refuses a word it does not know.
+- `help` has one line for each form, and a list of what `show` takes.
+  | Old | New |
+  |---|---|
+  | `diskette` | `show diskette0` |
+  | `diskette insert` | `attach diskette0 <image> [ro\|rw]` |
+  | `diskette eject` | `eject diskette0` |
+  | `diskette vtoc` | `vtoc diskette0` |
+  | `diskette files` | `show diskette0 files` |
+  | `diskette map` | `show diskette0 map` |
+  | `diskette modules` | `show diskette0 modules [name\|id]` |
+  | `diskette extract` | `extract diskette0 <name\|id> <file> [text]` |
+  | `dsktread` | `read diskette0 <c> <h> <r> [count]` |
+  | `dsktwrite` | `write diskette0 <c> <h> <r> <hex>` |
+  | `tape` | `show tape0` |
+  | `tape load` | `attach tape0 <path> [ro\|rw\|new]` |
+  | `tape unload` | `eject tape0` |
+  | `tape init` | `create tape0 <path> <volid>` |
+  | `tape position` | `show tape0 position` |
+  | `tape files` | `show tape0 files` |
+  | `tape vtoc` | `vtoc tape0` |
+  | `tape rewind` | `rewind tape0` |
+  | `tape space` | `space tape0 block\|file <n>` |
+  | `tape mark` | `mark tape0 [n]` |
+  | `tape wrap` | `set tape0 wrap on\|off` |
+  | `sector` | `show disk0 sector <n> [count]` |
+  | `sector <n> <offset> <hex>` | `write disk0 sector <n> <offset> <hex>` |
+  | `sector map` | `show disk0 map` |
+  | `diskread` | `read disk0 <sector> [count]` |
+  | `lib` | `show lib <name> [count]` |
+  | `lib cs` | `show lib cs [id]` |
+  | `panel` | `show panel` |
+  | `panel function` | `set panel function <1-E>` |
+  | `panel key` | `set panel key normal\|service\|manual` |
+  | `panel enter` | `set panel data <hex>` |
+  | `panel clear` | `clear panel` |
+  | `panel press` | `press panel load\|start\|stop\|enter` |
+  | `console` | `show console` |
+  | `console screen` | `show console screen [blocks]` |
+  | `console fields` | `show console fields` |
+  | `console clear` | `clear console` |
+  | `console type` | `type console <text>` |
+  | `console put` | `put console <row> <col> <text>` |
+  | `console send` | `send console <key>` |
+  | `console sysreq` | `send console sysreq` |
+  | `console attn` | `send console attn` |
+  | `snapshot` | `show snapshot <file>` |
+  | `snapshot save` | `save snapshot <file>` |
+  | `snapshot load` | `load snapshot <file>` |
+  | `snapshot dump` | `dump snapshot <file> [cs] <address> [length]` |
+  | `snapshot extract` | `extract snapshot <file> <section> <out>` |
+  | `firmware` | `show firmware [<model>]` |
+  | `firmware fetch` | `fetch firmware <model>\|all` |
+  | `firmware load` | `load firmware <model>` |
+  | `firmware extract` | `extract firmware <model> <file>` |
+  | `loadfile` | `load main <file> <address>` |
+  | `loadfile cs` | `load cs <file> <address>` |
+  | `savemain` | `save main <file>` |
+  | `savemain cs` | `save cs <file>` |
+  | `listener-auto-signon` | `set machine listener-auto-signon on\|off` |
+  | `load <library> <member>` | `load member <library> <member>` |
+  | `stations` | `show stations` |
+  | `addrmap` | `show addrmap <path> [disp] [read\|write]` |
+  | `ace` | `show ace <address>\|queue <n>` |
+  | `iob` | `show iob <address>` |
+  | `tu` | `show tu <address>` |
+  | `tub` | `show tu <address>` |
+  | `sched` | `show sched` |
+  | `timers` | `show timers` |
+  | `comm` | `show comm` |
+  | `actions` | `show actions` |
+  | `tasklist` | `show tasklist [current\|id\|address]` |
+  | `mapstate` | `show mapstate [current\|id\|address]` |
+  | `sqsstate` | `show sqsstate [all\|address]` |
+  | `residency` | `show residency program\|transient ...` |
+  | `wddqstate` | `show wddqstate` |
+  | `allocchain` | `show allocchain <id\|address>` |
+  | `modules` | `show modules [active\|loaded\|name]` |
+  | `modstorage` | `show modstorage` |
+  | `tutopology` | `show tutopology` |
+  | `cptcstate` | `show cptcstate <id\|address> [classify]` |
+  | `svtubstate` | `show svtubstate` |
+  | `wsscan` | `show wsscan` |
+  | `wsstate` | `show wsstate` |
+  | `wscontract` | `show wscontract [station]` |
+  | `wsconfig` | `show wsconfig` |
+  | `smf` | `show smf [id\|address]` |
+  | `timers service` | `service timers` |
+  | `wsstate watch` | `watch wsstate` |
+  | `wsstate clear` | `watch off` |
+  | `wscontract watch` | `watch wscontract [station]` |
+  | `wscontract trace` | `trace wscontract <station> on\|off` |
+  | `wscontract clear` | `watch off` |
+  | `wsconfig set` | `set wsconfig <id> message-session\|physical` |
+  | `wsoutput` | `set station <station> render\|invite-read <mode>` |
+  | `wswrite` | `write <station> <data>` |
+  | `wsformat` | `write <station> format [sector] [count]` |
+  | `wsread` | `read <station>` |
+  | `wsinput` | `send <station> input <opcode> [hex]` |
+  | `wsinvite` | `invite <station>` |
+  | `wsioch` | `call svc 42\|43 <cmd> [len] [unit]` |
+  | `prtwrite` | `write <printer> <data>` |
+  | `prtend` | `end <printer>` |
+  | `smf size1` | `post smf size1` |
+  | `smf size5` | `post smf size5` |
+  | `smf start` | `post smf start` |
+  | `smf retrieve` | `post smf retrieve` |
+  | `smf stop` | `post smf stop` |
+  | `wspost` | `post event <task> <type> [ublk]` |
+  | `postrk` | `post router-key <task> <key> [ublk]` |
+  | `wspresent` | `post present-task <task> [ublk]` |
+  | `wspresentst` | `post present-station <station>` |
+  | `wspresentws` | `post present-unit <ublk>` |
+  | `wshri` | `post hri <station>` |
+  | `wsaid` | `post aid [station] [both\|byte\|interrupt]` |
+  | `wsaid configure` | `set wsaid exact\|configured\|deferred\|off` |
+  | `wsoc` | `set wsoc <station> active\|inactive` |
+  | `wsuser` | `set wsuser <station> <name>` |
+  | `wsattach` | `attach tu [address]` |
+  | `signonstmt` | `post signon-statement [address]` |
+  | `signoncmd` | `post signon-command [address]` |
+  | `consoleelem` | `post console-element [address]` |
+  | `consolemsg` | `post console-message <task> <type>` |
+  | `callssp` | `call ssp ...` |
+  | `xferid` | `call svc 04 <id>` |
+  | `selftest` | `test cpu` |
+  | `conformance` | `test ipl` |
+  | `tapetest` | `test tape [dir]` |
+  | `tapesvc` | `test tape-svc [dir]` |
+- The core can check a whole configuration, naming the field of each problem,
+  and apply it in one step, for the coming GUI. The command line's messages
+  are unchanged.
+- `set machine csp-type microcode` now sets the model to `5362`, with 2048K of
+  main storage, so `set machine model 5362` is no longer needed. A model you
+  set yourself is kept, and `set machine csp-type advanced36` goes back.
+- On the microcode CSP `save snapshot` no longer asks to detach the clients of
+  the displays first; a snapshot carries every display's screen. It refuses
+  while a client's input has not reached its terminal, and while a TN5250
+  printer client is in the middle of a job.
+- **A snusnu line calls `SNUSNU.PING` unless told otherwise.** `snusnu-partner` now defaults to the concentrator's APING service, and `default` returns to it. A line configured without a partner used to answer calls only; if the System/36 is its primary station it now calls `SNUSNU.PING`, and is busy to other callers meanwhile. `set line<n> snusnu-partner none` keeps a line that only answers, and `save config` now saves it. Secondary stations are unaffected ([docs/snusnu-link.md](docs/snusnu-link.md)).
+- The documentation says what `SNUSNU.SVC`, snusnu's network node server, does for a System/36.
+- With a TWX1 terminal connected, the 5362 on the microcode CSP runs at full speed between the terminal's messages; only the messages keep real time. The storage test of an IPL no longer takes over four minutes.
+- On the System/36 models, the SVC dispatch class shown in traces and by the
+  monitor follows the microcode's table: SVC 09 is overlapped, 0F and 3F are
+  immediate. The Advanced/36 keeps its own classes and none of its behaviour changes.
+- On the System/36 models, an SVC 0F direct-area word outside the modelled area
+  now stops with a message saying the control storage there is not modelled. The
+  old message named an Advanced/36 error.
+- `eject diskette0`, `reset`, `quit` and attaching another diskette print a line
+  when they discard formatted tracks or changes to a mounted `.IMD` that are
+  only in memory, and `show diskette0` lists them as `unsaved`.
+- Checkpoints of this version (55) do not load in older builds, nor older
+  checkpoints in this one.
+- `show diskette0` and `attach diskette0` list the image type (`raw` or `ImageDisk`) and the access (`read-only` or `read-write`) as rows of the table. The explanations after the path are gone.
+- Messages, tables and trace lines throughout the emulator no longer carry explanations in parentheses or after a dash. Scripts that match on the old wording need the new one.
+- Checkpoints saved by earlier builds cannot be restored, because the saved
+  program mode register now means something different.
+- `end <printer>` says "nothing printed since the last job; no job to end" when there is nothing to end. The end-of-job trace now says what ended the job: Clear Printer, the spool writer's end of queue, or `end`.
+- A secondary's station is inactive after a DISC, an inoperative station or
+  its own disconnect until the next enable, and a disconnect on it is
+  rejected (41), as on the Advanced/36.  Writes after a partner's RD, and
+  writes pending at a DISC or at the guest's own disconnect, end with 41.
+- A circuit the concentrator resets because the partner's link went (local
+  link, remote link, route gone) is treated as a lost carrier too, not as the
+  partner's disconnect.  A partner that closes its circuit is still a
+  disconnect (DISC or RD).
+- When SSP switches a display station to 27x132 (Clear Unit Alternate) and the
+  client negotiated a 24x80 terminal type such as `IBM-3179-2`, the monitor now
+  says so once per session and names the fixes: connect with a 27x132 type, or
+  give the station a 24x80 device code in CNFIGSSP.  The data stream still goes
+  to the client unchanged.  `show stations` shows each client's screen size and
+  counts these requests.  RUNNING.md explains how SSP picks the screen size.
+- The controller now remembers whether a display is in 27x132 mode (an output
+  that begins with Clear Unit Alternate) and reports it in the read status.
+- `tools/build-startrek-tape.py --without-recl` writes the STARTREK library
+  without RECL on its `// COPY` statements, for SSP releases before 6.
+- A TWX1 terminal that connects or hangs up is reported on the console with the reason, without `trace ws`.
+- `show diskette0` and `attach diskette0` describe the diskette only. The read and write counts of the microcode CSP's diskette card are now in `trace disk`, on a line after each command; the native CSP already traces each transfer there.
+- Stop reasons and traces for the Advanced/36 host's own error codes now say "error stop N" instead of "machine check N"; on the System/36 a machine check is a hardware condition, and these codes are the emulator's software error stop. "I/O error stop" is now "error stop" too. SIM/36's own integrity stops (register ownership, a corrupt guest queue, a storage fault) still say "machine check".
+- Several trace and comment descriptions of the host's internal steps were corrected: the work-station request entry is not printer-specific, SVC 0A is Set Task Privileged, the set-action arm 6B is the deferred program load, the SVC 2F use count is a use-count increment, and the printer ideographic-capability check is no longer called a checkpoint. The work-station action for code 22 is now named `AllowHostSystemUse`.
+- Shorter, plainer messages in the As36 task-creation and storage SVCs (docs/messages.md).
+- Shorter, plainer messages in the As36 dispatcher, transfer and timer SVCs (docs/messages.md).
+- Shorter, plainer messages in the As36 control-storage processor, work station, live owner, low storage and transient area (docs/messages.md).
+- Shorter, plainer messages in the devices and storage media (docs/messages.md).
+- Shorter, plainer messages in the monitor and the host back ends (docs/messages.md).
+- Shorter, plainer messages in the configuration, autoinstall, machine and microcode CSP code (docs/messages.md).
+- Every message in `src/` now follows docs/messages.md.
+- Messages follow a written style (docs/messages.md): one short line naming the object and the problem, plus what to do. These messages are shorter now: the 27x132 screen warning, the terminal-type refusal, the disk image lock and size errors, the missing firmware error, the removed `security` setting, the panel-card checkpoint error, `press panel display`, `csp program`, the `attach diskette0` and `show tape0` refusals (`REFUSED` became the command's name), and the `autoinstall` disk and finish messages.
+- The control storage processor contract is split in two: `processors::MspServiceHost`, the calls the main storage processor makes while it executes, and `processors::IControlProcessor`, the machine-level duties together with the processor's kind. The machine now holds the latter. The run loop picks its loop by that kind, and the monitor commands that need the native model reach it through a checked accessor. This prepares for a control processor that runs CSP microcode. Nothing the guest or the operator sees changes.
+- The diskette and tape drives now sit in a machine-owned media layer (`devices::MediaSet`), which also refers to the fixed-disk volume and the station host backends. The native control storage processor's devices borrow from it, so a later device layer can drive the same media without the SVC-level request code. Nothing the guest or the operator sees changes.
+- `start`, `step` and `ipl`, the machine's power-on reset, its trace and dump describers and its main-storage backing size now go through the control processor's own contract instead of the native model's, so a control processor of another kind can run a machine without falling back to native-only paths. The machine's media layer now also owns the fixed-disk volume and the station host backends the machine creates. Nothing the guest or the operator sees changes on the native model.
+- On a control processor other than the native model, the panic dump writes its generic sections (main storage, registers, check history, device state, media, stations) and one line naming what it leaves out, and the monitor commands that issue a supervisor call themselves (`read disk0`, `read diskette0`, `write diskette0`, `test tape-svc`, `write`, `wsformat`, `call svc`, `call svc 04`) refuse by name before writing anything.
+- `set wsconfig` finds the work station's configuration record through the
+  volume's own system configuration record, so it works on volumes built by
+  `autoinstall` (R1 through SSP 5.1) as well as on SSP 7.5, and it takes any
+  configured display station ID rather than only W1 to W7.  It reports where
+  the record is, refuses a station the volume does not configure, and says so
+  when the volume cannot be written.
+- `autoinstall r5 --check` and `autoinstall r5.1 --check` now also compile and run a COBOL member with COBOLC, and on
+  `r5` open a new DisplayWrite/36 document, as `r5.1` already did.  The check library SIM36CHK gets 40 blocks there.
+
+### Build
+
+- The SonarQube workflow runs the gates that still need the licensed SSP 7.5 volume (`ctest -L volume -LE autoinstall`) in a separate job, on pushes to main only. The main coverage job runs on autoinstall volumes alone. The licensed job prints no test output, deletes the image when it ends and hands over only its line counts, which are merged into the coverage report before the scan.
+- On Linux, CI fetches the licensed AS/36 test volume only once per push to
+  main, in the SonarQube workflow's `licensed` job, which already runs every
+  gate that needs it (`ctest -L volume -LE autoinstall`). The ci workflow's
+  Linux job no longer fetches or attaches it. Its Windows job still does, as
+  the only Windows run of those gates, now also limited to this repository,
+  and it deletes the media checkout as soon as the image is expanded.
+- The emulator core is the library `sim36core`, which has no terminal or user
+  interface; the command line is `sim36cli` and the `sim36` program on top of
+  it. The command line's output is unchanged.
+- Coverage builds count the multi-threaded host code (`src/Host`) with atomic
+  gcov counters, so a long run such as the autoinstall that builds a gate
+  volume no longer produces negative branch counts that stop the coverage
+  report and the SonarQube analysis.
+- A nightly workflow builds the r3, r4, r5 and r5.1 volumes from the cached bitsavers media and runs the end-to-end
+  gates pull requests leave out.  Pull requests run the `e2e-pr` tier, pushes to main also `e2e-main`.
+
+### Testing
+
+- The end-to-end gates no longer send `end <printer>`: they rely on the printer ending each job when SSP's spool writer runs out of files.
+- The unit tests that read back a trace (comm lines, MLCA, snusnu, diskette and microcode) now share `tests/TraceFile.h`. The tracer writes through a write-only stream and the test reads the file back through a separate one. Reading back through the same stream lost later lines on macOS.
+- `docs/autoinstall.md`, "Volume gates", lists every gate with the releases it runs on, the `r5p` variant, the sign-on and content helpers, the end-to-end tiers, the nightly workflow, and the gates that still need the licensed volume, with the reason for each.
+- `list_all_regression` lists on W2 again, now through a 27x132 client (`IBM-3477-FC`), instead of on the console.
+- macOS builds and tests run as a workflow of their own, started and watched by the CI run. A CI run no longer fails when
+  GitHub has no macOS machine for it; it warns that macOS was not tested. A macOS build or test failure still fails it.
+- The autoinstall workflow installs the `-csp` releases too, one of them on
+  pull requests, and the new gate `autoinstall_csp_offline` installs `r5.1-csp`
+  from a local copy of the media and IPLs it again in a new process.
+- `tests/CommandSyntaxTests.cpp` checks every command against the rule, and
+  that the error for each removed form names a command that exists.
+- The 5362 install gate gives each of its parallel emulators its own network
+  namespace. They could meet on port 2300 and fail the gate.
+- The message of every refused `set` value, and of every problem the IPL
+  reports in a definition, is now checked word for word.
+- Downloads are tested against a local server: cancelled while connecting and
+  while stalled, continued afterwards, and refused when damaged. The
+  installation's step engine is tested for cancellation in every kind of wait.
+- New gates for the microcode machine: `csp_ros_5362`, `selftest_5362`,
+  `selftest_5362_setup`, `selftest_5362_tape` and `ssp_install_5362` (label
+  `firmware`), and `firmware_local`. They are skipped without the
+  5362 ROS and the diskettes they need, and check machine state only.
+- New gate `slca_link_5362`: SSP on the microcode 5362 over a local QA concentrator, as primary and as secondary. It is skipped without its disk image (`SIM36_SLCA_DISK`).
+- The model of the line card passes all of IBM's own wrap tests that need no connector, and IBM's SDLC primary and secondary modules exchange data with an SDLC station over it, with lost and damaged frames. The gate reads the modules from a DSKT02 diskette (`SIM36_DSKT02`) and is skipped without one.
+- `selftest_5362_line` IPLs the 5362's setup diskette with the line card fitted, and `selftest_5362_line_setup` runs the whole setup with it.
+- Unit tests drive the display station model through the new controller. The gates `twx1_as36_signon` and `twx1_as36_devices` sign on at twinax terminals, list on 27 x 132 and print the screen.
+- The nightly run also installs Releases 1 and 2 without `--check`, the way a user does.
+- The STOP SYSTEM part of `compress_condense_regression` waits for console mode before it types the command.
+- The `comm_enable` gate no longer fails now and then when another test run on
+  the same machine also runs it.  Its snusnu QA concentrator listens on the
+  fixed port 18082, so the gate now runs in a private network namespace (or on
+  the shared port lock where namespaces are not available), and it checks that
+  the concentrator it talks to is its own.
+- The `config_volume` gate opens the station ports when it reloads its saved
+  configuration, so it now runs isolated like the other gates that use them.
+  It used to fail when another SIM/36 on the same host had one of the ports.
+- The diskette round-trip and write-protect gates wait after each Enter until
+  SSP has taken the input (the host's next read) before reading the screen,
+  so they no longer read a stale screen on a slow or loaded host.  The round
+  trip runs in the SonarQube coverage run again.
+- Unit tests for the System/36 SVC table (privilege, validity, class and device
+  event types), with the Advanced/36 behaviour pinned beside it.
+- New unit tests format diskettes track by track: same and new layouts,
+  unfinished formats, blank and protected diskettes, checkpoints and export.
+- The 5362 install gate formats two diskettes, saves a library to each, ejects
+  them and restores it.
+- The TN5250 test driver's `type_into`, `type_at` and `type_field` calls,
+  the new `type_at_cursor`, and the e2e gates' command line now wait until
+  their field is an input field and the guest invites input.  SEU paints its
+  prompt before its entry line, so `e2e_compile_run_print` and
+  `e2e_panic_under_load` could fail on slow (coverage) builds by typing into
+  SEU's status line.
+- `resource_svcs` checks which levels share with a level 1 and an extended level 1 owner.
+- `tools/check-messages.py` checks every string in `src/`, not only the first argument of a message call, and refuses explanatory asides and ordinary words in capitals. The new test `message_style_tool` checks that a bad string is found wherever it stands.
+- Unit tests cover an armed termination exit, a disarmed exit block being
+  freed, an exit limited to abnormal termination, and a task that ends again
+  inside its running exit.
+- New unit tests (`tests/PrinterJobTests.cpp`) replay the spool writer's sequence through the printer device. They check that the last file is published when the queue empties, that no empty file is ever written (txtout and pdfout), that a page break inside a file does not end the job, and that a TN5250 printer sends no end-of-job record for an empty job.
+- Unit tests for a primary's station inop with writes pending and with none.
+- The `snusnu_s36_pair` and `mlca_primary` gates now wait for their QA
+  concentrator the way `snusnu_qa` does: first its "QA accounts" log line,
+  then the port accepting, then the process still running with no failed
+  listen a moment later, trying another free port if it lost the one it
+  picked.  Before, a port that accepted was taken as ready, so another server
+  holding it could have the guests talk to the wrong concentrator.  The
+  three gates share this in `test/snusnu-qa-listen.sh`.  `snusnu_s36_pair`
+  also takes an already built QA concentrator from `SNUSNU_QA_CONCENTRATOR`,
+  so it runs without Go, and it no longer leaves its temporary directory
+  behind when the concentrator fails to start.
+- New volume gate `snusnu_partner_close` (needs `SIM36_COMMS_VOLUME` and a
+  QA concentrator) and test tool `sim36_snusnu_partner`, a scripted
+  secondary partner that hangs up and answers the next call: two hang-ups
+  each recovered by SSP's own call back, then a partner that stays away.
+- The snusnu link's ping-rate test now measures pings over the time that
+  actually passed instead of a fixed one-second window, so a starved CI
+  runner (seen on macOS) no longer fails it.
+- The `snusnu_qa` gate no longer fails with "address already in use" when
+  something else on the machine holds port 18081.  It runs on the host network,
+  so its snusnu QA concentrator now listens on a free port the gate picks
+  (`SNUSNU_QA_PORT` still fixes one), and the gate checks that the
+  concentrator listening there is its own.  It also takes an already built QA
+  concentrator from `SNUSNU_QA_CONCENTRATOR`, as `comm_enable` does, so it can
+  run without Go.
+- New volume gate `snusnu_redial` (needs `SIM36_COMMS_VOLUME` and a QA
+  concentrator): `ENABLE` with the concentrator down, a concentrator restart
+  under a started session group, and a long outage with an operator retry
+  during it; each recovers to a started group with an active session, and
+  the subsystems never leave the enabled state.
+- Unit tests for a primary that gets a partner's XID command after its own
+  XID, and before it.
+- The test client `tn5250drive` has a 27x132 mode.  With `IBM-3477-FC`,
+  `IBM-3477-FG` or `IBM-3180-2` it takes Clear Unit Alternate onto a 27x132
+  screen.  A 24x80 type refuses the command and counts it.  The new gate
+  `wide_listing_regression` (r5) lists a library on W2, a 3180 Model 2, at
+  27x132.  W3, an `IBM-3179-2`, runs the same listing, and the gate checks that
+  the operator is told.
+- Unit tests cover command 22's address conversion, its truncation to the IOB
+  length, 27x132 mode, and the console's modified-field record.
+- New gate `print_key_screen`: on the autoinstall r5 volume (or the licensed
+  volume) a display signs on, presses Print at MAIN, and the MAIN menu comes
+  out on the printer at 1.0.  The test TN5250 client now answers Read Screen
+  and sends Print as lib5250 does (cursor and AID only).
+- `startrek_acceptance` runs on the autoinstall r5 volume (falling back to
+  the licensed volume), with the machine's printer and display stations
+  matching each volume's SSP configuration. Unit tests cover R5's tape open
+  sequence and the modifier rules.
+- The gates' 5250 client, `test/tn5250drive.py`, now answers the read
+  commands the way a 5250 display does (5494 Functions Reference SC30-3533
+  15.10 and 15.11, and lib5250).  Read Input Fields gets every format-table
+  field at full length with no SBA orders and nulls sent as blanks, and only
+  while some field's MDT is on.  Read MDT Fields and Read MDT Alternate get
+  SBA plus data for each modified field with trailing nulls left off.  Only
+  Enter, Roll, auto-enter and PF keys the SOH does not mask carry field data.
+  MDT flags now stay on until a control character resets them, as on a
+  display, where before the client cleared them after every reply.  Typing
+  into a field leaves the rest of it null, as Field Exit does.  The new
+  `tn5250drive_replies` test checks these records without an emulator.
+- `twx1_as36_devices` skips on the licensed SSP 7.5 volume, whose station 0.1 is not a 27x132 display. It runs on the r5 volume as before.
+- The host-boundary gate refuses the exclusive "x" mode of `fopen`, which the
+  C runtime of a MinGW build does not have.
+- New quick gate `message_style` checks every message in `src/` against the style guide. It fails on any violation.
+- A unit test checks that the machine's control processor is the native model, and that it is reached through the checked accessors.
+- `tests/MediaSetTests.cpp` checks three things: the native devices see the machine's drives; a medium change made at the drive reaches the diskette's ready latch; and the drives outlive the devices over them.
+- `tests/MediaSetTests.cpp` checks that an owned volume is the set's disk and that releasing the station backends leaves no attachment behind; `tests/ConfigTests.cpp` checks the backing size per control processor kind.
+- The SSP 5 installation gate for the 5362 also passes with the panel card's
+  program set (`SIM36_FIRMWARE_5362_PANEL`).
+- The LISTLIBR, diskette round-trip, diskette write-protect and
+  COMPRESS/CONDENSE gates now run on the r5 volume autoinstall builds, so
+  they no longer need the licensed SSP 7.5 volume. Each gate builds its own
+  library on the guest first: a source member and a procedure entered with
+  SEU, and a disk file. COMPRESS/CONDENSE now types STOP SYSTEM the same way
+  autoinstall does, instead of at a fixed screen position.
+- Nine more volume gates run on the volumes autoinstall builds, so they no
+  longer need the licensed SSP 7.5 volume: csp_query_transient,
+  storage_svcs, udt_walk and volume_inspection (r5, r5.1, r4, r3),
+  atr_ownership and ipl_source (r5, r4, r3), cnfigssp_print_regression and
+  cnfigssp_tn5250_printer_regression (r5, r4, r3, r5.1) and
+  catalog_regression (r5).  They take the values that differ between
+  releases from the volume at run time (a #RPGLIB member, the #LIBRARY
+  extent, sector 26, the UDT walk's records, the first SVC 11 return) and
+  find CATALOG's fields by their captions.  On r5 the printer gates and
+  CATALOG give the machine its system printer at 1.0, where the r5 volume
+  configures it.  They still pass on the licensed volume.
+- New unit tests on synthetic inputs cover what only SSP 7.5 on an
+  Advanced/36 reaches: the unit definition table's LAN, storage and 3487
+  console records and the walk's other arms, transient 3E (the hosted-M36
+  TFRM36 transfer list) and transient 37's set date and time.
+- The `live_monitor`, `snapshot` and `wsc_config` gates run on autoinstall
+  volumes (r5, r5.1, r4, r3) as well as on the licensed volume.  They read
+  the SIGN ON panel's fields and the WSC record's location at run time, and
+  compare runs with each other instead of pinning instruction counts, an IAR
+  or a sector: `snapshot` checks that a checkpoint reloaded in the same
+  process and one loaded by a new process both continue exactly like a
+  machine that was never saved.
+- New unit tests cover finding the WSC table on both volume layouts and
+  refusing volumes without one.
+- The IPL and sign-on gates (machine_lifecycle, station_power_cycle,
+  station_multiplex, ipl_main_session, ipl_unattended_main_session) run on the
+  autoinstall r5 volume as well as on the licensed SSP 7.5 one.  They share
+  test/s36signon.py, which answers the system console's IPL sign-on (a fresh
+  volume asks for the date and time even on an unattended IPL), R5's IPL
+  OVERRIDES MENU and the display stations' sign-on, on r3, r4, r5, r5.1 and
+  SSP 7.5.
+- A new fixture, autoinstall_volume_r5p, reconfigures a copy of the r5 volume
+  with CNFIGSSP for the shipped printer topology (printer at 0.1, displays at
+  0.2..0.6) in about 15 seconds.  ipl_printer_rebuild (now on the usual
+  volume selection) and history_regression run on it, with a new
+  printer_topology gate: the printer at 0.1 in SSP's printer chain and spool
+  writer, and the notice a display SSP has no work station for shows.
+- New end-to-end gates on autoinstall volumes: an RPG II report program entered with SEU, compiled, run and read back
+  from the printer (and a BASIC program on 5.1); `panic` during an RPGC compile; the licensed-program checks on the
+  installed volume; sign-on, a command and STOP SYSTEM on r3, r4, r5 and r5.1; and the MLCA link-level gate on the
+  r5.1 fixture's volume.
+- `ssp75_lpp_regression` now prints its DisplayWrite/36 document to the system printer W2 and checks the printed
+  text, so the gate has no known failures left.
+- `ssp75_lpp_regression` no longer holds the job queue while it prints its DisplayWrite/36 document, so the print job
+  starts at once. It also prints with option 6 from inside Work with documents, and checks that the print job opens
+  the folder the DW/36 session still has open: the job stops at TXT-0802 (printer P1 not supported), never at
+  TXT-0019 (folder in use). The gate then cancels that job, so none is left waiting.
+- A new volume gate, `ssp75_lpp_regression` (labels `volume` and `lpp75`), drives the licensed programs on the
+  licensed SSP 7.5 volume as an operator would, with our own programs and text. It runs SEU, RPG II and COBOL compiles
+  and runs, POP's library list, browse and full-screen editor, and a BASIC program run, saved and loaded back. It
+  starts Query/36, IDDU, SDA, DFU and WSU, and on the console a DisplayWrite/36 document is created, saved and revised.
+- `compress_condense_regression` again checks on the licensed SSP 7.5 volume that STOP SYSTEM completes without another
+  key. Since the gate learned to run on autoinstall volumes it pressed Enter first, which hid that failure.
+
 ## 0.5.0 (2026-12-17)
 
 Autoinstall release: `autoinstall <release>` installs SSP from the bitsavers

@@ -1,2 +1,0 @@
-### Features
-- Real twinax terminals, or emulators that run their firmware, can be plugged into the microcode CSP's work station controller over TCP. `set terminal twx1 <bus> listen <host>:<port>` gives a twinax bus to a TWX1 client, which can hold any number of the bus's seven addresses, displays and printers alike. The controller's own code finds and drives the terminals, and guest time keeps to real time while one is connected. A bus given to TWX1 has no built-in stations, so with bus 0 the client is the system console.
