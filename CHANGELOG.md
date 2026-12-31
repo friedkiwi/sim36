@@ -71,6 +71,8 @@ Known problems:
   drive.
 - On the advanced36 CSP the Operator Panel tab lights Program or Processor when
   the machine stops at a check.
+- Without the panel's own program, the Operator Panel tab lights Processor at a
+  processor check, and Output Display with the code of a stop.
 - File > New Machine in the Windows program makes a machine from an OS/400 save
   file with an Advanced/36 machine (`*M36`). `savf import` typed in its monitor
   opens the new machine in the window in the same way.
@@ -78,8 +80,7 @@ Known problems:
   native control storage processor: `set machine csp-type microcode`. The
   native one stays the default. The microcode machine has the 5362's control
   panel, its 30, 60 or 120 MB fixed disks, the diskette drive, a 6157 tape and
-  a twinax system console. IBM's ROS and diskettes are not part of SIM/36; you
-  supply them. See docs/hardware-csp.md.
+  a twinax system console. IBM's ROS and diskettes are not part of SIM/36: `autoinstall` and `fetch firmware` download them from bitsavers, or you supply them. See docs/hardware-csp.md.
 - On the microcode machine, the 5362's customer setup diskettes run from
   power-on through the whole Configure-Customize program, with or without the
   tape checkout. `images/selftest-5362.sim` is a template, and
@@ -134,7 +135,7 @@ Known problems:
   without a client is switched on and not ready.
 - `savf import <file> <machine>` turns an Advanced/36 machine (`*M36`) in an OS/400 save file, compressed or not, into a disk image and a configuration, and loads it. `savf list` shows the machines in a save file and `savf inspect` the disk and stations of one. See `docs/savf.md`.
 - **5362: a communications line over snusnu on the microcode CSP.** With `set machine csp-attachments slca-e` and line 1 configured (`set line1 snusnu ...`), IBM's own line microcode talks to the partner, as a primary or a secondary station; SIM/36 finds out which from what SSP does. While the line is open and the link is not down the machine runs in real time. Loading a snapshot ends a call, as a dropped line does ([docs/snusnu-link.md](docs/snusnu-link.md)).
-- `set machine csp-attachments slca-e` gives the 5362 on the microcode CSP its communications line card (SLCA-E). The setup diskette tests the card and lists the line. Nothing can be connected to the line yet. Machines without the setting are unchanged.
+- `set machine csp-attachments slca-e` gives the 5362 on the microcode CSP its communications line card (SLCA-E). The setup diskette tests the card and lists the line. Machines without the setting are unchanged.
 - `show comm` marks the control-point name of a snusnu line `(autodetected)` when it came from the System/36's XID3. A name set with `snusnu-cp` has no label.
 - With the microcode CSP the console prints each system reference code as it changes, so an IPL shows its progress. `trace off` turns it off.
 - TWX1 buses work on the Advanced/36 CSP too. SIM/36 has its own twinax work station controller there: it polls the bus, finds displays and printers by their answers, and does the field editing, error line, save and restore, 24 x 80 and 27 x 132 screens itself. An IPL waits for a console terminal, and terminals can be unplugged and plugged in again. `show stations` shows what is on the cable. See `docs/twinax-controller.md`.
@@ -160,8 +161,8 @@ Known problems:
   it is typed and applied in one step, and Show Commands lists it as commands.
 - The Windows GUI finds or downloads the firmware files of a microcode CSP, with
   a progress bar and Cancel.
-- File > New Machine in the Windows GUI installs SSP, uses an existing disk image
-  or starts empty.
+- File > New Machine in the Windows GUI installs SSP, uses an existing
+  disk image, imports from an OS/400 save file, or starts empty.
 - File > Save in the Windows GUI asks before it drops comments or commands from a
   file, and before it saves without the changes on the Configuration tab.
 - The choices on the Windows GUI's Configuration tab have one short label each,
@@ -191,8 +192,6 @@ Known problems:
 - `autoinstall` no longer stops now and then at a message it knows, when the message came up a moment before its text.
 - A TN5250 client that reconnects while SSP is still ending the previous
   session gets its sign-on instead of a blank screen.
-- Without the panel's own program, the Operator Panel tab lights Processor at a
-  processor check, and Output Display with the code of a stop.
 - Snapshots now carry a tape that is one image file (`.tap`, `.aws`). Before,
   only folder tapes were archived, and a restored machine had an empty drive.
 - `vtoc` finds the volume label wherever the volume has it, not only where a
@@ -363,8 +362,6 @@ Known problems:
 - Store Register, Add to Register and Subtract from Register now see the
   address of the next instruction when they name the instruction address
   register.  They used the address of the instruction itself.
-- `savf import` with a configuration file that cannot be written replaced the
-  disk image and stopped the machine before it failed. It changes nothing now.
 - When an SDLC primary station becomes inoperative while a write is outstanding, the write now ends with the timeout
   (21) and no timeout read follows, as on an Advanced/36.  SIM/36 used to post the timeout read as well, and to end the
   write that found the circuit gone with 42.  A station that goes inoperative with no write pending still posts the
@@ -591,7 +588,8 @@ Known problems:
   | `tapetest` | `test tape [dir]` |
   | `tapesvc` | `test tape-svc [dir]` |
 - The core can check a whole configuration, naming the field of each problem,
-  and apply it in one step, for the coming GUI. The command line's messages
+  and apply it in one step, as the Windows GUI's
+  Configuration tab does. The command line's messages
   are unchanged.
 - `set machine csp-type microcode` now sets the model to `5362`, with 2048K of
   main storage, so `set machine model 5362` is no longer needed. A model you
@@ -612,12 +610,8 @@ Known problems:
 - `eject diskette0`, `reset`, `quit` and attaching another diskette print a line
   when they discard formatted tracks or changes to a mounted `.IMD` that are
   only in memory, and `show diskette0` lists them as `unsaved`.
-- Checkpoints of this version (55) do not load in older builds, nor older
-  checkpoints in this one.
 - `show diskette0` and `attach diskette0` list the image type (`raw` or `ImageDisk`) and the access (`read-only` or `read-write`) as rows of the table. The explanations after the path are gone.
 - Messages, tables and trace lines throughout the emulator no longer carry explanations in parentheses or after a dash. Scripts that match on the old wording need the new one.
-- Checkpoints saved by earlier builds cannot be restored, because the saved
-  program mode register now means something different.
 - `end <printer>` says "nothing printed since the last job; no job to end" when there is nothing to end. The end-of-job trace now says what ended the job: Clear Printer, the spool writer's end of queue, or `end`.
 - A secondary's station is inactive after a DISC, an inoperative station or
   its own disconnect until the next enable, and a disconnect on it is
@@ -649,7 +643,7 @@ Known problems:
 - Shorter, plainer messages in the configuration, autoinstall, machine and microcode CSP code (docs/messages.md).
 - Every message in `src/` now follows docs/messages.md.
 - Messages follow a written style (docs/messages.md): one short line naming the object and the problem, plus what to do. These messages are shorter now: the 27x132 screen warning, the terminal-type refusal, the disk image lock and size errors, the missing firmware error, the removed `security` setting, the panel-card checkpoint error, `press panel display`, `csp program`, the `attach diskette0` and `show tape0` refusals (`REFUSED` became the command's name), and the `autoinstall` disk and finish messages.
-- The control storage processor contract is split in two: `processors::MspServiceHost`, the calls the main storage processor makes while it executes, and `processors::IControlProcessor`, the machine-level duties together with the processor's kind. The machine now holds the latter. The run loop picks its loop by that kind, and the monitor commands that need the native model reach it through a checked accessor. This prepares for a control processor that runs CSP microcode. Nothing the guest or the operator sees changes.
+- The control storage processor contract is split in two: `processors::MspServiceHost`, the calls the main storage processor makes while it executes, and `processors::IControlProcessor`, the machine-level duties together with the processor's kind. The machine now holds the latter. The run loop picks its loop by that kind, and the monitor commands that need the native model reach it through a checked accessor. Nothing the guest or the operator sees changes.
 - The diskette and tape drives now sit in a machine-owned media layer (`devices::MediaSet`), which also refers to the fixed-disk volume and the station host backends. The native control storage processor's devices borrow from it, so a later device layer can drive the same media without the SVC-level request code. Nothing the guest or the operator sees changes.
 - `start`, `step` and `ipl`, the machine's power-on reset, its trace and dump describers and its main-storage backing size now go through the control processor's own contract instead of the native model's, so a control processor of another kind can run a machine without falling back to native-only paths. The machine's media layer now also owns the fixed-disk volume and the station host backends the machine creates. Nothing the guest or the operator sees changes on the native model.
 - On a control processor other than the native model, the panic dump writes its generic sections (main storage, registers, check history, device state, media, stations) and one line naming what it leaves out, and the monitor commands that issue a supervisor call themselves (`read disk0`, `read diskette0`, `write diskette0`, `test tape-svc`, `write`, `wsformat`, `call svc`, `call svc 04`) refuse by name before writing anything.

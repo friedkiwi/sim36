@@ -24,7 +24,7 @@ I know. Pretty much everything is still broken. If you run into a particular
 issue, use the `panic` command. This will ask you for what went wrong, and 
 how to reproduce it, and will then create a ZIP file in your temp folder which
 will contain the full internal state to help me debug it. Attach this ZIP file
-to a Github issue, together with the SIM36 output until that point/
+to a Github issue, together with the SIM36 output until that point.
 
 ## Documentation
 

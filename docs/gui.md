@@ -1,10 +1,9 @@
 # The Windows GUI: design
 
-Status: design. Nothing here is built unless a section says so.
+Status: built. This is the design the program follows.
 
 `sim36w` is a Windows program over the same emulator core as the `sim36`
-command line. The work is two pull requests: the first makes the core usable
-by either program, the second adds the GUI.
+command line.
 
 ## Structure
 
