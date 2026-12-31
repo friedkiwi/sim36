@@ -240,10 +240,6 @@ void PanelPage::act(FrontPanel::Action action, const std::string& command)
                    });
         break;
     case Action::Start: shell_.command("start"); break;
-    case Action::Unavailable:
-        monitor_->output(narrow(text(IDS_PANEL_UNAVAILABLE, std::wstring(1, L"0123456789ABCDEF"[panel_.function() & 0xF]))) +
-                         "\n");
-        break;
     case Action::Core: shell_.command(command); break;
     }
 }

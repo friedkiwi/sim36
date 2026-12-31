@@ -33,7 +33,6 @@ public:
         Load,        // function 1, 2 or 3
         Reset,       // the system reset of function 5: the power stays on
         Start,       // function 9
-        Unavailable, // a function this CSP does not have
         Core,        // the core's panel takes the key
     };
 

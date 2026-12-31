@@ -45,10 +45,10 @@ TEST_CASE("front panel: Power at Service waits for Select Function and Start Fun
     p.follow(session(), {});
     CHECK(p.powered());
 
-    for (int f = 2; f <= 0xE; ++f) {
+    for (const int f : {2, 5, 6, 8, 9}) {   // those that work without the microcode CSP
         CHECK(p.select() == Action::None);
         CHECK(p.function() == f);
-        CHECK(p.display() == (f <= 3 || f == 7 || f >= 0xD ? "0000" : ""));
+        CHECK(p.display() == (f == 2 ? "0000" : ""));
     }
     p.select();
     CHECK(p.function() == 1);
@@ -106,10 +106,6 @@ TEST_CASE("front panel: the other functions without a panel in the core")
     p.select();
     CHECK_FALSE(p.lampTest());
     CHECK(p.start() == Action::None);   // 9, and no CSP to start
-    to(4);
-    CHECK(p.start() == Action::Unavailable);
-    to(3);
-    CHECK(p.start() == Action::Unavailable);
 
     // System Reset keeps the power on; the monitor's reset does not.
     p.follow(session(true, false, 0), {});

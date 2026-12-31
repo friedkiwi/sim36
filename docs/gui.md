@@ -192,7 +192,7 @@ worked like it (SY31-9016 and SC21-9026):
 
 1. With the mode switch at Service, where it starts, Power switches the
    machine on without an IPL. Function shows 1 and the display 0000.
-2. Select Function steps through 1 to E.
+2. Select Function steps through the functions.
 3. The Input keys raise the digits of the IPL option.
 4. Start Function does the function: 1 IPLs from the disk, 2 reloads.
 
@@ -235,8 +235,9 @@ from diskette, the code stays.
 
 On the microcode CSP the keys are the `set panel` and `press panel` commands,
 answered by the panel's own program when there is one. The advanced36 CSP has
-no panel, so the tab plays it (`FrontPanel`): functions 1, 2, 5, 6, 8 and 9
-work, the others need the microcode CSP, and the IPL option has no effect.
+no panel, so the tab plays it (`FrontPanel`): Select Function has functions 1,
+2, 5, 6, 8 and 9 there, of the 1 to E of the microcode CSP, and the IPL option
+has no effect.
 
 Power On is lit while the power is on; `POWER OFF` at the console puts it out.
 Temp, Voltage, Current and Diskette in Use light only in the lamp test: SIM/36
