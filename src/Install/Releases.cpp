@@ -1370,7 +1370,8 @@ CspRoute release4Route()
 
 // The setup diskettes of Release 3.00 (S36_028-030), for Releases 3 and 2.
 // Their self-test and Release 2's run with at most 1024K.  `prefix` tells
-// them from a release's own DSKT02.
+// them from a release's own DSKT02.  With their microcode on the disk the
+// Reload does not ask about it at the sign-on.
 CspRoute release3Setup(const std::string& prefix)
 {
     CspRoute r;
@@ -1387,14 +1388,13 @@ CspRoute release3Setup(const std::string& prefix)
     r.setup = customerSetup(menus);
     r.mainStorageKb = 1024;
     r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
-    r.microcodeAnswer = "N";
+    r.microcodeQuestion = false;
     r.status = ReleaseStatus::Blocked;
     r.blockedBy = kNotConfirmed;
     return r;
 }
 
-// Release 3 on the 5362: the Reload asks for DSKT02, not the 5360's DSKT24,
-// and the setup diskettes write its own microcode, so it does not ask about it.
+// Release 3 on the 5362: the Reload asks for DSKT02, not the 5360's DSKT24.
 ReleaseDefinition release3Csp()
 {
     ReleaseDefinition d = release3();
@@ -1404,9 +1404,7 @@ ReleaseDefinition release3Csp()
     d.files.erase(std::remove_if(d.files.begin(), d.files.end(),
                                  [](const MediaFile& f) { return f.name == "S36_MCODE_DISKT24.IMD"; }),
                   d.files.end());
-    CspRoute r = release3Setup("");
-    r.microcodeQuestion = false;
-    return withCsp(d, r);
+    return withCsp(d, release3Setup(""));
 }
 
 // Release 2 on the 5362: its own setup diskettes offer no customer setup, so
@@ -1500,9 +1498,11 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
     const auto level = std::find_if(d.steps.begin(), d.steps.end(),
                                     [](const Step& s) { return s.kind == StepKind::WaitScreen && s.text == "SYS-3922"; });
     if (level != d.steps.end() && !route.levelMessage) d.steps.erase(level, level + 2);
-    // Enter at the end of CNFIGSSP IPLs the machine from the disk.
+    // Enter at the end of CNFIGSSP IPLs the machine from the disk, also where
+    // the native CSP returns to the MAIN menu instead (Releases 2 and 3).
     const auto stop = std::find_if(d.steps.begin(), d.steps.end(), [](const Step& s) {
-        return s.kind == StepKind::WaitStopped && s.text == "IPL from disk";
+        return s.kind == StepKind::WaitStopped &&
+               (s.text == "IPL from disk" || s.text == "Ready for option number or command");
     });
     if (stop != d.steps.end()) {
         d.steps.erase(std::find_if(stop, d.steps.end(), [](const Step& s) { return s.kind == StepKind::IplFromDisk; }));

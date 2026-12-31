@@ -394,8 +394,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
             // diagnostic diskette's supervisor reads the label track's
             // deleted HDR1 slots with READ DATA and takes an abnormal ST0
             // without an error bit for an unknown error (INFERRED; the
-            // uPD765 behaves so with skip off).  On a flat image every mark
-            // is normal data.
+            // uPD765 behaves so with skip off).
             if (otherMark) {
                 result(st0, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
                 return;

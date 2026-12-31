@@ -813,7 +813,8 @@ TEST_CASE("diskette: an ImageDisk capture mounts from memory, keeps its deleted-
                 REQUIRE(flat->readRecord(c, h, r, b));
                 CHECK(a == b);
                 CHECK(capture->deletedMark(c, h, r) == (marks.count({c, h, r}) != 0));
-                CHECK_FALSE(flat->deletedMark(c, h, r));
+                // The flat image's deleted labels, by their EBCDIC 'D'.
+                CHECK(flat->deletedMark(c, h, r) == (c == 0 && b.front() == 0xC4));
                 marked += capture->deletedMark(c, h, r) ? 1 : 0;
             }
     CHECK(marked == 5);

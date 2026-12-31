@@ -799,6 +799,15 @@ TEST_CASE("r3-csp and r2-csp run Release 3's customer setup and install the prog
         CHECK(operatorDid == std::vector<std::string>{"18", "21", "2", "3", "1", "1", prefix + "DSKT02",
                                                       prefix + "DSKT03", prefix + "DSKT02", prefix + "DSKT03",
                                                       prefix + "DSKT01", "2"});
+        // Their Reload does not ask about the microcode; the native ones do.
+        CHECK_FALSE(has(*d, "functional microcode"));
+        CHECK(has(*native, "functional microcode"));
+        // SSP IPLs by itself after CNFIGSSP: one IPL from disk, not two.
+        auto ipls = [](const ReleaseDefinition& r) {
+            return std::count_if(r.steps.begin(), r.steps.end(), [](const Step& s) { return s.kind == StepKind::IplFromDisk; });
+        };
+        CHECK(ipls(*d) == 1);
+        CHECK(ipls(*native) == 2);
         REQUIRE(d->programs.size() == native->programs.size());
         for (std::size_t i = 0; i < d->programs.size(); ++i) {
             CHECK(d->programs[i].name == native->programs[i].name);
@@ -806,9 +815,7 @@ TEST_CASE("r3-csp and r2-csp run Release 3's customer setup and install the prog
         }
     }
     // Only Release 2 finds another release's microcode on the disk.
-    CHECK_FALSE(has(*findRelease("r3-csp"), "functional microcode"));
     CHECK_FALSE(has(*findRelease("r3-csp"), "SYS-3922"));
-    CHECK(has(*findRelease("r2-csp"), "functional microcode"));
     CHECK(has(*findRelease("r2-csp"), "SYS-3922"));
     CHECK(findRelease("r3-csp")->volume("DSKT24") == nullptr);
     CHECK(findRelease("r2-csp")->volume("DSKT02")->file == "S36_1016.IMD");
