@@ -350,6 +350,7 @@ add_executable(sim36_tests
     tests/Advanced36OnlyTests.cpp
     tests/AssistTests.cpp
     tests/AutoInstallTests.cpp
+    tests/InstallEngineTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
     tests/CommandLineTests.cpp
