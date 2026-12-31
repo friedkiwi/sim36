@@ -12,10 +12,11 @@ constexpr int kRange = 1000;
 
 }  // namespace
 
-TaskWindow::TaskWindow(HWND owner, Form form, std::function<void()> cancel)
+TaskWindow::TaskWindow(HWND owner, Form form, std::function<void()> cancel, const std::wstring& caption)
     : owner_(owner), form_(form), cancel_(std::move(cancel))
 {
     create();
+    if (!caption.empty()) SetWindowTextW(window_, caption.c_str());
 }
 
 TaskWindow::~TaskWindow()

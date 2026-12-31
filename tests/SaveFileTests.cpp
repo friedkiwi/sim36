@@ -17,8 +17,10 @@
 #include <fmt/format.h>
 #include <zlib.h>
 
+#include "Gui/Model/ImportReview.h"
 #include "Host/HostFile.h"
 #include "Host/OperatorIo.h"
+#include "Monitor/ConfigurationRenderer.h"
 #include "Monitor/SimulatorSession.h"
 #include "Storage/ByteOrder.h"
 #include "Storage/DiskBackend.h"
@@ -60,7 +62,11 @@ class Io final : public host::OperatorIo {
 public:
     Io() { use(this); }
     ~Io() override { use(nullptr); }
-    void write(std::string_view t) override { text += t; }
+    void write(std::string_view t) override
+    {
+        text += t;
+        if (onWrite) onWrite(t);
+    }
     bool interactive() const override { return present; }
     std::optional<std::string> ask(const std::string&) override { return std::nullopt; }
     bool confirm(const std::string& q) override
@@ -72,6 +78,7 @@ public:
     {
         last = p;
         if (cancelInTask) cancellation().cancel();
+        if (onAdvance) onAdvance();
     }
     void taskEnded(host::TaskEnd end, const host::TaskFailure&) override { ended = end; }
 
@@ -80,6 +87,8 @@ public:
     bool present = true;
     bool answer = true;
     bool cancelInTask = false;
+    std::function<void(std::string_view)> onWrite;
+    std::function<void()> onAdvance;
     host::TaskProgress last;
     std::optional<host::TaskEnd> ended;
 };
@@ -897,6 +906,152 @@ TEST_CASE("savf import: nothing is overwritten without a yes")
     request.image = dir.file("n.img");
     CHECK_THROWS_WITH_AS(s.importSaveFile(request), doctest::Contains("was not replaced"), monitor::MonitorError);
     CHECK_FALSE(fs::exists(fs::u8path(request.image)));
+}
+
+TEST_CASE("savf import: the window's review and the file it has open afterwards")
+{
+    using gui::ImportStep;
+    using Steps = std::vector<ImportStep>;
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    const std::string file = saved(dir, Machine()), image = dir.file("m.img");
+    auto plan = s.planSaveFileImport(file, "testm36", image);
+    CHECK((gui::importSteps(plan, false, false) == Steps{ImportStep::CreateDisk, ImportStep::CreateConfig}));
+    CHECK((gui::importSteps(plan, true, true) == Steps{ImportStep::DiscardSettings, ImportStep::DiscardEdits,
+                                                      ImportStep::CreateDisk, ImportStep::CreateConfig}));
+
+    s.execute("savf import \"" + file + "\" testm36 \"" + image + "\"");
+    s.execute("save config \"" + dir.file("copy.sim") + "\"");
+    const auto saves = s.takeSaved();
+    REQUIRE(saves.size() == 2);
+    CHECK(saves[0].opened);
+    CHECK(saves[0].path == plan.config);
+    CHECK(saves[0].settings == s.status().settings);
+    CHECK_FALSE(saves[1].opened);
+
+    // A yes covers what the review showed and nothing that came later.
+    plan = s.planSaveFileImport(file, "TESTM36", dir.file("n.img"));
+    auto request = gui::agreedImport(file, plan);
+    CHECK(request.machine == "TESTM36");
+    CHECK(request.replaceSession);
+    writeFile(dir.file("n.img"), "since then");
+    CHECK_THROWS_WITH_AS(s.importSaveFile(request), doctest::Contains("not overwritten"), monitor::MonitorError);
+    CHECK(readFile(dir.file("n.img")) == "since then");
+    CHECK(s.takeSaved().empty());
+
+    plan = s.planSaveFileImport(file, "TESTM36", image);
+    CHECK((gui::importSteps(plan, false, false) == Steps{ImportStep::OverwriteDisk, ImportStep::OverwriteConfig}));
+    plan.machineReset = true;
+    CHECK(gui::importSteps(plan, false, false).front() == ImportStep::ResetMachine);
+    plan.machineRunning = true;
+    CHECK(gui::importSteps(plan, false, false).front() == ImportStep::StopMachine);
+    request = gui::agreedImport(file, plan);
+    CHECK(request.overwriteFiles);
+    CHECK(request.resetMachine);
+}
+
+TEST_CASE("savf import: a file that cannot be put in place changes nothing")
+{
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    const std::string file = saved(dir, Machine());
+    const std::string image = dir.file("m.img"), config = dir.file("m.sim"), own = dir.file("own.img");
+    const std::string command = "savf import \"" + file + "\" TESTM36 \"" + image + "\" --yes";
+    writeFile(image, "old disk");
+    s.execute("create disk0 \"" + own + "\" 120M");
+    s.execute("attach disk0 \"" + own + "\"");
+    s.execute("ipl pause");
+    const auto constructed = [&] { return s.planSaveFileImport(file, "TESTM36", dir.file("other.img")).machineReset; };
+    REQUIRE(constructed());
+    const auto commands = [&] { return monitor::ConfigurationRenderer::renderCommands(s.definition()); };
+    const auto before = commands();
+    // Runs `change` when the machine has been reset, with the files next.
+    const auto atReset = [&](const std::function<void()>& change) {
+        io.onWrite = [change](std::string_view t) {
+            if (t.rfind("reset complete", 0) == 0) change();
+        };
+    };
+
+    SUBCASE("the configuration is read-only")
+    {
+        writeFile(config, "# old\n");
+        const auto may = fs::status(fs::u8path(config)).permissions();
+        fs::permissions(fs::u8path(config), fs::perms::owner_read, fs::perm_options::replace);
+        CHECK(s.planSaveFileImport(file, "TESTM36", image).problem == config + " is read-only");
+        CHECK_THROWS_WITH_AS(s.execute(command), doctest::Contains("is read-only"), monitor::MonitorError);
+        CHECK_FALSE(io.ended);
+        CHECK(readFile(config) == "# old\n");
+        CHECK(readFile(image) == "old disk");
+        CHECK(constructed());
+        fs::permissions(fs::u8path(config), may, fs::perm_options::replace);
+    }
+    SUBCASE("a folder has the configuration's place")
+    {
+        fs::create_directory(fs::u8path(config));
+        CHECK_THROWS_WITH_AS(s.execute(command), doctest::Contains("is a folder"), monitor::MonitorError);
+        CHECK_FALSE(io.ended);
+        CHECK(readFile(image) == "old disk");
+        CHECK(constructed());
+    }
+    SUBCASE("a folder takes it during the copy")
+    {
+        io.onAdvance = [&] { fs::create_directories(fs::u8path(config)); };
+        CHECK_THROWS_WITH_AS(s.execute(command), doctest::Contains("is a folder"), monitor::MonitorError);
+        CHECK(io.ended == host::TaskEnd::Failed);
+        CHECK(readFile(image) == "old disk");
+        CHECK(constructed());
+    }
+    SUBCASE("a folder takes it after the check")
+    {
+        atReset([&] { fs::create_directory(fs::u8path(config)); });
+        CHECK_THROWS_WITH_AS(s.execute(command), doctest::Contains("cannot replace"), monitor::MonitorError);
+        CHECK(readFile(image) == "old disk");
+    }
+    SUBCASE("the image cannot be replaced: the configuration is the old one again")
+    {
+        writeFile(config, "# old\n");
+        const auto written = fs::last_write_time(fs::u8path(config));
+        atReset([&] {
+            fs::remove(fs::u8path(image));
+            fs::create_directory(fs::u8path(image));
+        });
+        CHECK_THROWS_WITH_AS(s.execute(command), doctest::Contains("cannot replace"), monitor::MonitorError);
+        CHECK(readFile(config) == "# old\n");
+        CHECK(fs::last_write_time(fs::u8path(config)) == written);
+        CHECK(fs::is_directory(fs::u8path(image)));
+    }
+    CHECK(dir.count() == 4);   // the save file, two images and the configuration
+    CHECK(commands() == before);
+}
+
+TEST_CASE("savf import: a new configuration goes again when the image cannot be replaced")
+{
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    const std::string file = saved(dir, Machine()), image = dir.file("m.img"), own = dir.file("own.img");
+    s.execute("create disk0 \"" + own + "\" 120M");
+    s.execute("attach disk0 \"" + own + "\"");
+    s.execute("ipl pause");
+    io.onWrite = [&](std::string_view t) {
+        if (t.rfind("reset complete", 0) == 0) fs::create_directory(fs::u8path(image));
+    };
+    CHECK_THROWS_WITH_AS(s.execute("savf import \"" + file + "\" TESTM36 \"" + image + "\" --yes"),
+                         doctest::Contains("cannot replace"), monitor::MonitorError);
+    CHECK_FALSE(fs::exists(fs::u8path(dir.file("m.sim"))));
+    CHECK(dir.count() == 3);
+}
+
+TEST_CASE("savf import: the configuration is what save config writes")
+{
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    s.execute("savf import \"" + saved(dir, Machine()) + "\" TESTM36 \"" + dir.file("m.img") + "\"");
+    s.execute("save config \"" + dir.file("again.sim") + "\"");
+    CHECK(readFile(dir.file("m.sim")) == readFile(dir.file("again.sim")));
 }
 
 TEST_CASE("savf import: a damaged disk leaves no file")

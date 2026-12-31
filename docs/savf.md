@@ -22,9 +22,9 @@ beside it. `sim36 -c PAYROLL.sim` opens the machine again later.
 
 If a file exists, a machine is constructed, or the session has a configuration
 of its own, `savf import` says what it would replace and asks. In a command
-file or on piped input it refuses instead, unless `--yes` is given. The disk is
-written under a temporary name first: a failed or cancelled import leaves an
-existing image as it was.
+file or on piped input it refuses instead, unless `--yes` is given. Both files
+are written under a temporary name first: a cancelled import, or one that cannot
+write its files, leaves existing files and the machine as they were.
 
 ## What is imported
 

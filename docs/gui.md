@@ -339,9 +339,10 @@ path in the draft. An IPL without its IPL ROS offers the same download.
 
 Built: `Gui/NewMachineWizard`, and `Gui/TaskWindow` for progress.
 
-File > New Machine: install SSP, use an existing disk, or start empty. The
-install wizard asks for the release, then the disk, then shows what will be
-downloaded, erased or reset. That page is the only confirmation.
+File > New Machine: install SSP, use an existing disk, import from an OS/400
+save file, or start empty. The install wizard asks for the release, then the
+disk, then shows what will be downloaded, erased or reset. That page is the
+only confirmation.
 
 `autoinstall` typed in the monitor installs on the machine as it is; from there
 on the two are the same.
@@ -350,6 +351,25 @@ The installation runs on the Console tab under a progress bar, with the
 keyboard locked and only Cancel active. It ends with a summary, or
 with the failed step, the reason and a hint. A cancelled installation leaves
 an incomplete disk and keeps its downloads.
+
+### Import from a save file
+
+Built: `Gui/NewMachineWizard`, `Gui/Model/ImportReview`. The commands are in
+[savf.md](savf.md).
+
+| Page | Shows |
+| --- | --- |
+| Save file | the file, with Browse |
+| Machine | the Advanced/36 machines in it; the problem of one that cannot be imported |
+| Disk | the image, first `<machine>.img` in Documents; the configuration goes beside it |
+| Summary | the files created or overwritten, the machine stopped or reset, the unsaved changes discarded |
+
+- The Summary page is the only confirmation. The other choices ask about the
+  open machine when the first page is left.
+- `savf import` typed in the monitor asks its question; from there on the two
+  are the same: `importSaveFile`, a dialog with Cancel, and the new
+  configuration open in the window.
+- A cancelled or failed copy leaves the files and the open machine as they were.
 
 ## Dialogs and messages
 

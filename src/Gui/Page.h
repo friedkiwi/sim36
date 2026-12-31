@@ -18,6 +18,8 @@ public:
 
     virtual ~Shell() = default;
     virtual HWND window() const = 0;
+    // The owner for a question while the New Machine wizard may be open.
+    virtual HWND front() const = 0;
     virtual monitor::SessionController& controller() = 0;
     // Run a monitor command; an error is also shown in a message box.
     virtual void command(const std::string& line) = 0;
@@ -72,6 +74,8 @@ public:
     // The session is about to be replaced or the program to end.  A page
     // with work that would be lost asks, and says whether to go on.
     virtual bool mayClose() { return true; }
+    // It has work that a new machine would lose.
+    virtual bool edited() const { return false; }
     // The definition is about to be used without what a page has not
     // applied.  The page asks `question` when that is so.
     virtual bool mayGoWithout(UINT /*question*/) { return true; }
