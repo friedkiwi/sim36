@@ -3,16 +3,19 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <fmt/format.h>
+#include <zlib.h>
 
 #include "Gui/Model/ImportReview.h"
 #include "Host/HostFile.h"
@@ -181,50 +184,184 @@ Bytes low(const Bytes& data, std::size_t from)
     return out;
 }
 
-// Blocks of *HIGH data, one after 100000 bytes: the byte before again, or a
-// literal.
-Bytes high(const Bytes& data, std::size_t from)
+// The next bytes of `data` as one block's compressed data, after its first 12
+// bytes; moves `i` past them.
+using Packer = std::function<Bytes(const Bytes& data, std::size_t& i)>;
+constexpr std::size_t kBlock = 100000;
+
+// *HIGH: the byte before again, or a literal.
+Bytes highBlock(const Bytes& data, std::size_t& i)
 {
-    Bytes out;
-    std::size_t i = from;
-    while (i < data.size()) {
-        Bytes block(12);
-        unsigned accumulator = 0;
-        int held = 0;
-        auto bits = [&](unsigned v, int n) {
-            for (int b = n - 1; b >= 0; --b) {
-                accumulator = (accumulator << 1) | ((v >> b) & 1u);
-                if (++held == 8) {
-                    block.push_back(static_cast<uint8_t>(accumulator));
-                    accumulator = 0;
-                    held = 0;
-                }
-            }
-        };
-        const std::size_t end = std::min(data.size(), i + 100000);
-        while (i < end) {
-            std::size_t run = 0;
-            while (i > from && run < 127 && i + run < end && data[i + run] == data[i - 1]) ++run;
-            if (run >= 64) {   // width 6: five zeros, a one, and six bits
-                bits(1, 1);
-                bits(1, 6);
-                bits(static_cast<unsigned>(run - 64), 6);
-                if (i % 2 == 0) bits(0x80 | 1, 8);   // a 7-bit distance of 1
-                else bits(1, 12);                    // an 11-bit one
-                i += run;
-            } else {
-                bits(data[i++], 9);
+    Bytes block(12);
+    unsigned accumulator = 0;
+    int held = 0;
+    auto bits = [&](unsigned v, int n) {
+        for (int b = n - 1; b >= 0; --b) {
+            accumulator = (accumulator << 1) | ((v >> b) & 1u);
+            if (++held == 8) {
+                block.push_back(static_cast<uint8_t>(accumulator));
+                accumulator = 0;
+                held = 0;
             }
         }
-        bits(1, 1);
-        bits(1, 7);
-        bits(127, 7);
-        while (held != 0) bits(0, 1);
+    };
+    const std::size_t end = std::min(data.size(), i + kBlock);
+    while (i < end) {
+        std::size_t run = 0;
+        while (i > 512 && run < 127 && i + run < end && data[i + run] == data[i - 1]) ++run;
+        if (run >= 64) {   // width 6: five zeros, a one, and six bits
+            bits(1, 1);
+            bits(1, 6);
+            bits(static_cast<unsigned>(run - 64), 6);
+            if (i % 2 == 0) bits(0x80 | 1, 8);   // a 7-bit distance of 1
+            else bits(1, 12);                    // an 11-bit one
+            i += run;
+        } else {
+            bits(data[i++], 9);
+        }
+    }
+    bits(1, 1);
+    bits(1, 7);
+    bits(127, 7);
+    while (held != 0) bits(0, 1);
+    return block;
+}
+
+// *ZLIB: deflate without zlib's own header.
+Bytes zlibBlock(const Bytes& data, std::size_t& i)
+{
+    const std::size_t n = std::min(kBlock, data.size() - i);
+    Bytes block(12 + n + 1000);
+    z_stream z{};
+    REQUIRE(deflateInit2(&z, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK);
+    Bytes in(data.begin() + static_cast<std::ptrdiff_t>(i), data.begin() + static_cast<std::ptrdiff_t>(i + n));
+    z.next_in = in.data();
+    z.avail_in = static_cast<uInt>(n);
+    z.next_out = block.data() + 12;
+    z.avail_out = static_cast<uInt>(block.size() - 12);
+    REQUIRE(deflate(&z, Z_FINISH) == Z_STREAM_END);
+    block.resize(12 + z.total_out);
+    deflateEnd(&z);
+    i += n;
+    return block;
+}
+
+// *MEDIUM: the longest string of the dictionary each time.  Which code a new
+// string gets is worked out again here, in the plainest way.
+Bytes mediumBlock(const Bytes& data, std::size_t& i)
+{
+    struct Dictionary {
+        std::vector<int> prefix = std::vector<int>(4096, 0), users = std::vector<int>(4096, 0), extends = std::vector<int>(4096, -1);
+        std::map<int, int> longer;   // code * 256 + byte: the code of that string
+        std::vector<int> recent, unused;
+        int lowest = 257, bound = -1, scan = 4096;
+        bool filling = true;
+
+        Dictionary()
+        {
+            std::fill_n(users.begin() + 1, 257, 1);
+            for (int code = 258, before = 0x40 + 1; code < 4096; before = code++) extend(before, 0x40, code);
+        }
+        void extend(int code, int byte, int longerCode) { longer[extends[static_cast<std::size_t>(longerCode)] = code * 256 + byte] = longerCode; }
+        int& usersOf(int code) { return users[static_cast<std::size_t>(code)]; }
+        static bool drop(std::vector<int>& list, int code)
+        {
+            const auto it = std::find(list.begin(), list.end(), code);
+            if (it == list.end()) return false;
+            list.erase(it);
+            return true;
+        }
+        int choose()
+        {
+            if (filling) {
+                if (usersOf(--scan) == 0 && scan != lowest) return scan;
+                lowest = bound = scan;
+                scan = 4096;
+                filling = false;
+            }
+            if (!unused.empty()) {
+                const int slot = unused.back();
+                unused.pop_back();
+                release(slot, false);
+                if (slot == lowest && slot > 258 && usersOf(--lowest) == 0) unused.insert(unused.begin(), lowest);
+                return slot;
+            }
+            int slot = 0;
+            while (scan > bound && slot == 0)
+                if (--scan > bound && usersOf(scan) == 0) slot = scan;
+            for (std::size_t k = 0; k < recent.size() && slot == 0; ++k)
+                if (usersOf(recent[k]) == 0 && recent[k] >= lowest) slot = recent[k];
+            drop(recent, slot);
+            release(slot, true);
+            return slot;
+        }
+        void release(int slot, bool front)
+        {
+            for (int p = prefix[static_cast<std::size_t>(slot)]; p != 0; p = prefix[static_cast<std::size_t>(p)])
+                if (--usersOf(p) == 0 && p >= lowest) unused.insert(front ? unused.begin() : unused.end(), p);
+            prefix[static_cast<std::size_t>(slot)] = 0;
+        }
+        bool add(int code, int byte)
+        {
+            const int slot = choose();
+            if (slot == 0 || slot == code) return false;
+            for (const int used : {code, slot})
+                if (used > 257) {
+                    drop(recent, used);
+                    recent.push_back(used);
+                }
+            const auto old = longer.find(extends[static_cast<std::size_t>(slot)]);
+            if (old != longer.end() && old->second == slot) longer.erase(old);
+            extend(code, byte, slot);
+            prefix[static_cast<std::size_t>(slot)] = code;
+            for (int p = code; p != 0; p = prefix[static_cast<std::size_t>(p)])
+                if (++usersOf(p) == 1) drop(unused, p);
+            return true;
+        }
+    } dictionary;
+
+    std::vector<int> codes;
+    const std::size_t start = i, end = std::min(data.size(), i + kBlock);
+    while (i < end) {
+        int code = data[i++] + 1;
+        for (; i < end; ++i) {
+            const auto it = dictionary.longer.find(code * 256 + data[i]);
+            if (it == dictionary.longer.end()) break;
+            code = it->second;
+        }
+        codes.push_back(code);
+        // No code is left for the next string: end the block here.
+        if (i < end && !dictionary.add(code, data[i])) break;
+    }
+    // The end is a zero code, or where the codes fill whole bytes a padding byte.
+    const bool padded = codes.size() % 2 == 0;
+    if (!padded) codes.push_back(0);
+    Bytes block(12);
+    block[0] = 2;
+    putBe32(block.data() + 8, static_cast<uint32_t>(i - start));
+    for (std::size_t k = 0; k < codes.size(); k += 2) {
+        const int a = codes[k], b = codes[k + 1];
+        for (const int v : {a >> 4, (a << 4) | (b >> 8), b}) block.push_back(static_cast<uint8_t>(v));
+    }
+    if (padded) block.push_back(0);
+    return block;
+}
+
+Bytes blocks(const Bytes& data, std::size_t from, SaveCompression kind)
+{
+    const Packer pack = kind == SaveCompression::High ? highBlock : kind == SaveCompression::Zlib ? zlibBlock : mediumBlock;
+    Bytes out;
+    for (std::size_t i = from; i < data.size();) {
+        const std::size_t start = i;
+        const Bytes block = pack(data, i);
+        const std::array<uint8_t, 6> eyecatcher =
+            kind == SaveCompression::High   ? std::array<uint8_t, 6>{0xD3, 0xC4, 0x6D, 0xD3, 0xE9, 0xF1}
+            : kind == SaveCompression::Zlib ? std::array<uint8_t, 6>{0xD3, 0xC4, 0x6D, 0xE9, 0xD3, 0xC2}
+                                            : std::array<uint8_t, 6>{0xD3, 0xC4, 0x6D, 0xE3, 0xD9, 0xE2};
         const std::size_t head = out.size();
         out.resize(head + 14);
-        const uint8_t eyecatcher[] = {0xD3, 0xC4, 0x6D, 0xD3, 0xE9, 0xF1};
-        std::copy(std::begin(eyecatcher), std::end(eyecatcher), out.begin() + static_cast<std::ptrdiff_t>(head));
-        putBe32(out.data() + head + 6, 100000);
+        std::copy(eyecatcher.begin(), eyecatcher.end(), out.begin() + static_cast<std::ptrdiff_t>(head));
+        putBe32(out.data() + head + 6, static_cast<uint32_t>(i - start));
         putBe32(out.data() + head + 10, static_cast<uint32_t>(block.size()));
         out.insert(out.end(), block.begin(), block.end());
     }
@@ -262,7 +399,7 @@ public:
         }
         for (const Bytes& s : segments) o.insert(o.end(), s.begin(), s.end());
         if (compression != SaveCompression::None) {
-            const Bytes packed = compression == SaveCompression::High ? high(o, 512) : low(o, 512);
+            const Bytes packed = compression == SaveCompression::Low ? low(o, 512) : blocks(o, 512, compression);
             o.resize(512);
             o.insert(o.end(), packed.begin(), packed.end());
             o.resize((o.size() + 1023) / 512 * 512);   // zeros end the records
@@ -617,7 +754,7 @@ TEST_CASE("savf import: compressed machines")
     Io io;
     monitor::SimulatorSession s;
     Machine m;
-    for (const SaveCompression c : {SaveCompression::Low, SaveCompression::High}) {
+    for (const SaveCompression c : {SaveCompression::Low, SaveCompression::Medium, SaveCompression::High, SaveCompression::Zlib}) {
         CAPTURE(saveCompressionName(c));
         Save save;
         save.compression = c;
@@ -634,15 +771,75 @@ TEST_CASE("savf import: compressed machines")
         s.importSaveFile(request);
         CHECK((readFile(request.image) == text(diskOf(m))));
     }
-    // One that is not supported says so.
-    Save save;
-    save.compression = SaveCompression::High;
-    save.add(m);
-    const std::string path = save.write(dir.file("terse.savf"), [](Bytes& b) {
-        const uint8_t eyecatcher[] = {0xD3, 0xC4, 0x6D, 0xE3, 0xD9, 0xE2};
-        std::copy(std::begin(eyecatcher), std::end(eyecatcher), b.begin() + 4096 + 8192 + 512);
-    });
-    CHECK(problemOf(s, path) == "*MEDIUM compression is not supported; save it again with DTACPR(*NO)");
+}
+
+TEST_CASE("savf: compressed data that repeats, varies and spans blocks")
+{
+    // Text of a small vocabulary uses up the dictionary of *MEDIUM; blanks and
+    // zeros run on over the blocks' ends; the rest does not compress.
+    Bytes data(4096);
+    uint32_t state = 12345;
+    auto random = [&](uint32_t n) {
+        state = state * 1103515245u + 12345u;
+        return (state >> 16) % n;
+    };
+    for (int i = 0; i < 60000; ++i) {
+        const uint32_t word = random(3000);
+        for (uint32_t k = 0; k <= word % 7; ++k) data.push_back(static_cast<uint8_t>(0x81 + (word >> k) % 9));
+        data.push_back(0x40);
+    }
+    data.insert(data.end(), 150000, 0x40);
+    data.insert(data.end(), 150000, 0x00);
+    for (int i = 0; i < 100000; ++i) data.push_back(static_cast<uint8_t>(random(256)));
+    data.resize((data.size() + 4095) / 4096 * 4096);
+
+    Scratch dir;
+    for (const SaveCompression c : {SaveCompression::Low, SaveCompression::Medium, SaveCompression::High, SaveCompression::Zlib}) {
+        CAPTURE(saveCompressionName(c));
+        Save save;
+        save.compression = c;
+        save.add("DATA", 0x1901, {data}, {7});
+        SaveFile file(save.write(dir.file("data.savf")));
+        REQUIRE(file.objects().size() == 1);
+        CHECK(file.objects()[0].compression == c);
+        SavedObjectReader reader(file, file.objects()[0]);
+        Bytes back(data.size());
+        reader.read(4096, back.data(), back.size());
+        CHECK((back == data));
+    }
+}
+
+TEST_CASE("savf: damaged compressed blocks are refused")
+{
+    Scratch dir;
+    monitor::SimulatorSession s;
+    const std::string path = dir.file("bad.savf");
+    // The machine's first block is after the header page, the catalogue and
+    // the descriptor.
+    constexpr std::size_t kBlockAt = 4096 + 8192 + 512;
+    const std::string damaged = "the compressed data is damaged";
+    for (const SaveCompression c : {SaveCompression::Medium, SaveCompression::High, SaveCompression::Zlib}) {
+        CAPTURE(saveCompressionName(c));
+        const auto with = [&](const std::function<void(Bytes&)>& change) {
+            Save save;
+            save.compression = c;
+            save.add(Machine());
+            return problemOf(s, save.write(path, change));
+        };
+        CHECK(with([](Bytes&) {}).empty());
+        // The unpacked length: more, less, none, and out of bounds.
+        for (const uint32_t n : {100001u, 99999u, 0u, 0xFFFFFFFFu})
+            CHECK(with([&](Bytes& b) { putBe32(b.data() + kBlockAt + 6, n); }) == damaged);
+        // The packed length: cut short, and out of bounds.
+        const auto packed = [&](const Bytes& b) { return be32(b.data() + kBlockAt + 10); };
+        CHECK(with([&](Bytes& b) { putBe32(b.data() + kBlockAt + 10, packed(b) / 2); }) == damaged);
+        for (const uint32_t n : {0u, 12u, 0x7FFFFFFFu, 0xFFFFFFFFu})
+            CHECK(with([&](Bytes& b) { putBe32(b.data() + kBlockAt + 10, n); }) == damaged);
+        // A block of no known kind after the first.
+        CHECK(with([&](Bytes& b) { b[kBlockAt + 14 + packed(b)] = 0; }) == damaged);
+        // The data itself.
+        CHECK(with([&](Bytes& b) { std::fill_n(b.begin() + kBlockAt + 26, 16, uint8_t{0xFF}); }) == damaged);
+    }
 }
 
 TEST_CASE("savf import: nothing is overwritten without a yes")

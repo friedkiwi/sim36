@@ -26,9 +26,9 @@ public:
 enum class SaveCompression {
     None,
     Low,      // DTACPR(*LOW): SNA run lengths
-    Medium,   // DTACPR(*MEDIUM): not supported
+    Medium,   // DTACPR(*MEDIUM): TERSE
     High,     // DTACPR(*HIGH): LZ1
-    Zlib,     // not supported
+    Zlib,     // DTACPR(*ZLIB): deflate
 };
 const char* saveCompressionName(SaveCompression c);
 
