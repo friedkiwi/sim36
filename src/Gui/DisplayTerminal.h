@@ -100,7 +100,7 @@ public:
     bool takeAlarm();
 
 private:
-    enum class Read { Fields, ModifiedFields, Text };
+    enum class Read { Fields, ModifiedFields };
 
     template <typename F> void act(F&& work);
     void operate(Key key, uint8_t value);

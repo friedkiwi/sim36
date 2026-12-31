@@ -26,7 +26,7 @@ bool isAttribute(uint8_t b) { return (b & 0xE0) == 0x20; }
 // The program waits for a place, or the operator marks a block.
 bool ConsoleDisplay::textSeeking() const
 {
-    return (textPendingFlags() & kPending) != 0 || (block_.operation != 0 && !textBlockPending());
+    return (textPendingFlags() & kPending) != 0 || markingTextBlock();
 }
 
 // DEFINE SPECIAL CHARACTERS: pairs of what and how it is shown; 1 is the

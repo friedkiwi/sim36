@@ -323,6 +323,32 @@ TEST_CASE("twinax controller: a screen saved and restored is painted again")
     CHECK(console.renderRow(1).substr(4, 7) == "Sign on");
 }
 
+TEST_CASE("twinax controller: a text screen is typed on")
+{
+    Bus b;
+    Station& console = b.plug(0);
+    // DEFINE TEXT SCREEN FORMAT, insert mode, and a line on row 3 that ends
+    // the page.
+    b.put(0, Bytes{0x04, 0x40, 0x04, 0xF3, 0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x50, 0x00, 0x10,
+                   0x00, 0x1C, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x00, 0x00, 0x03, 0x00, 0x02,
+                   0x10, 0x80, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01, 0x20, 0x0C,
+                   0x00, 0x07, 0xD9, 0x33, 0x00, 0xA7, 0x00}, false);
+    const Bytes read = {0x04, 0xF3, 0x00, 0x08, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x28};
+    b.put(0, read, true);
+    b.run(1500);
+    CHECK(console.cursor() == 2 * 80 + 1);
+    REQUIRE(console.typeText("leter"));
+    b.run(500);
+    Bytes left;
+    REQUIRE(Station::keyCodes("Left", left));
+    for (int n = 0; n < 3; n++) console.pressKeys(left);
+    b.run(500);
+    REQUIRE(console.typeText("t"));
+    b.run(500);
+    CHECK(console.renderRow(2).substr(1, 6) == "letter");
+    CHECK(console.cursor() == 2 * 80 + 4);
+}
+
 TEST_CASE("twinax controller: Attn is a request, not input")
 {
     Bus b;

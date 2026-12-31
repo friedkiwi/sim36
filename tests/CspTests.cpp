@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -404,7 +405,7 @@ TEST_CASE("SSP's final #CCPW power-control wait stops the emulated machine")
     CHECK_FALSE(powerOff());
     CHECK_FALSE(csp.systemPowerOffRequested());
     int at = program + 58;
-    for (uint8_t b : {0x7B, 0xC3, 0xC3, 0xD7, 0xE6}) state.writeByte(at++, b);
+    for (uint8_t b : std::array<uint8_t, 5>{0x7B, 0xC3, 0xC3, 0xD7, 0xE6}) state.writeByte(at++, b);
     CHECK(powerOff());
     CHECK(csp.systemPowerOffRequested());
     CHECK(csp.detectSystemPowerOff());

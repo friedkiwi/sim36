@@ -629,3 +629,74 @@ TEST_CASE("console text support: Move, Copy and Delete send where their block st
     off.setCursor(1, 1);
     CHECK(off.editText(TextKey::Aid, 0x32).error == 5);
 }
+
+TEST_CASE("console text support: a pending block outlives a save, a checkpoint and another screen")
+{
+    const auto pending = [](const Display& d) {
+        const std::vector<uint8_t> input = d.buildInput(0xF1);
+        return std::vector<uint8_t>(input.end() - 11, input.end());
+    };
+    // The program's answer to a key while a block is pending, without its start.
+    const std::vector<uint8_t> goesOn = {0x00, 0x07, 0xD9, 0x33, 0x00, 0xFF, 0x80};
+    const std::vector<uint8_t> help = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08};
+    const std::vector<uint8_t> marked = {0xC2, 0, 0xC1, 0xC2, 0xC3, 0, 3, 0, 3, 0, 0};
+
+    Display d = editing({textLine(3, "ABCDEF|"), textLine(4, "GH#")});
+    d.setCursor(3, 3);
+    d.editText(TextKey::Aid, 0x32);
+    d.setCursor(3, 5);
+    const Display::RetainedState marking = d.captureState();
+    CHECK(d.editText(TextKey::Aid, 0xF1).aid == 0xF1);
+    d.apply(stream({goesOn}, false));
+    REQUIRE(pending(d) == marked);
+    const Display::RetainedState saved = d.captureState();
+
+    Display other(0, false);
+    other.restoreState(saved);
+    other.setCursor(4, 2);
+    CHECK(pending(other) == marked);
+
+    // An image for a new client has the start, which the program did not repeat.
+    Display client(0, false);
+    client.apply(d.screenImage(true));
+    client.setCursor(4, 2);
+    CHECK(pending(client) == std::vector<uint8_t>{0xC0, 0, 0xC1, 0xC2, 0xC3, 0, 3, 0, 3, 0, 0});
+
+    // Help, then the format and the text again: DW/36 only says it goes on.
+    d.apply(help);
+    CHECK_FALSE(d.textMode());
+    Display helped(0, false);
+    helped.restoreState(d.captureState());
+    for (Display* back : {&d, &helped}) {
+        back->apply(stream({defineFormat(), writeText(0x00, 4, 2, {textLine(3, "ABCDEF|"), textLine(4, "GH#")}), goesOn}));
+        CHECK(pending(*back) == marked);
+    }
+    // And when it does not go on, the block is over.
+    d.apply(help);
+    d.apply(stream({defineFormat(), operations(0xA7)}));
+    CHECK(pending(d) == std::vector<uint8_t>{0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+
+    // A mark the program has not seen is restored too, and does not stay
+    // over a screen saved without one, or over another program's.
+    d.restoreState(marking);
+    CHECK(d.textScreenBytes() != d.copyScreenBytes());
+    d.restoreState(editing({textLine(3, "ABCDEF#")}).captureState());
+    CHECK(d.textScreenBytes() == d.copyScreenBytes());
+    CHECK(pending(d)[0] == 0x80);
+    d.restoreState(marking);
+    d.apply(help);
+    d.apply(stream({defineFormat(), writeText(0x00, 3, 2, {textLine(3, "A#")})}));
+    CHECK(d.textScreenBytes() == d.copyScreenBytes());
+    CHECK(d.editText(TextKey::Aid, 0x32).aid == 0);
+}
+
+TEST_CASE("console text support: the home position sent back is the program's, not the cursor's")
+{
+    Display d = editing({textLine(3, "ONE TWO THREE FOUR#")});
+    d.setCursor(3, 5);
+    CHECK(type(d, "S").aid == 0xD7);
+    d.apply(stream({writeText(0x00, 4, 6, {textLine(3, "ONES TWO THREE |"), textLine(4, "FOUR#")}), writeText(0x28, 0, 0, {})}, false));
+    CHECK(at(d, 3, 6));
+    CHECK(d.textHomeRow() == 4);
+    CHECK(d.textHomeCol() == 6);
+}

@@ -177,11 +177,6 @@ void DisplayTerminal::noteRead(const std::vector<uint8_t>& data)
         if (t.kind != ds::Kind::Command) continue;
         if (t.code == ds::kReadInputFields) read_ = Read::Fields;
         else if (t.code == ds::kReadMdtFields || t.code == ds::kReadMdtFieldsAlternate) read_ = Read::ModifiedFields;
-        else if (t.code == ds::kWriteStructuredField)
-            for (const auto& f : t.structuredFields)
-                if (f.second - f.first >= 4 && data[static_cast<std::size_t>(f.first) + 2] == 0xD9 &&
-                    data[static_cast<std::size_t>(f.first) + 3] == 0x32)
-                    read_ = Read::Text;
     }
 }
 
@@ -216,7 +211,8 @@ void DisplayTerminal::collect()
     if (!in) return;
     std::vector<uint8_t> body = in->modified;
     if (read_ == Read::Fields && in->hasFields()) body = in->all;
-    if (read_ == Read::Text) {
+    // DW/36 reads its editor with an ordinary read when Help has ended.
+    if (text_.textMode()) {
         text_.setCursor(in->row, in->col);
         body = text_.buildInput(in->aid);
         text_.clearPending();

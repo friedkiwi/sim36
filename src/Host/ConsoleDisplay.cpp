@@ -47,6 +47,7 @@ ConsoleDisplay::RetainedState ConsoleDisplay::captureState() const
     state.textHomeRow = textHomeRow_;
     state.textHomeCol = textHomeCol_;
     state.textLines = textLines_;
+    state.textBlock = block_;
     state.wideScreen = wideScreen_;
     return state;
 }
@@ -70,6 +71,9 @@ void ConsoleDisplay::restoreState(const RetainedState& state)
     textHomeCol_ = state.textHomeCol;
     textLines_ = state.textLines;
     textLines_.resize(static_cast<std::size_t>(kRows));
+    block_ = state.textBlock;
+    wrap_ = Wrap();
+    textKey_ = 0;
     wideScreen_ = state.wideScreen;
 }
 
@@ -483,9 +487,9 @@ void ConsoleDisplay::leaveTextMode()
 {
     if (!textMode_) return;
     textMode_ = false;
+    holdTextBlock();
     textFormat_.clear();
     wrap_ = Wrap();
-    block_ = TextBlock();
     std::fill(textLines_.begin(), textLines_.end(), ConsoleTextLine());
 }
 
@@ -495,6 +499,7 @@ void ConsoleDisplay::leaveTextMode()
 void ConsoleDisplay::defineTextScreenFormat(const uint8_t* data, int start, int end)
 {
     const uint8_t f1 = end - start > 5 ? data[start + 5] : 0;
+    holdTextBlock();
     textMode_ = true;
     textFormat_.assign(data + start, data + end);
     textHomeRow_ = textHomeCol_ = 1;
@@ -557,9 +562,9 @@ void ConsoleDisplay::writeTextScreen(const uint8_t* data, int start, int end)
         }
         p += length;
     }
-    cursorAfterWrap();
     cursorRow_ = textHomeRow_;
     cursorCol_ = textHomeCol_;
+    cursorAfterWrap();
 }
 
 // A line image takes one cell per byte from column 1; what reaches past
@@ -650,7 +655,7 @@ std::vector<uint8_t> ConsoleDisplay::readTextScreen(uint8_t aid) const
     pending[5] = static_cast<uint8_t>(textPendingFlags() & 0xC0);
     // Bytes 10 to 13: where a block starts, and 7 to 9 what is there.
     // Without a start the program takes the rest of the document.
-    TextBlock block = block_;
+    TextBlock block = block_.held ? TextBlock() : block_;
     if (block.row == 0 && (aid == 0xE8 || aid == 0x32 || aid == 0x33 || textBlockPending()))
         block = textBlockAtCursor(aid == 0xE8 ? 0x08 : block.operation);
     if (block.operation == 0 && aid == 0x31) pending[5] |= 0x40;
@@ -674,6 +679,16 @@ std::vector<uint8_t> ConsoleDisplay::textScreenImage(bool keyboardUnlocked) cons
     std::vector<uint8_t> s = {ds5250::kEsc, ds5250::kClearUnit, ds5250::kEsc, ds5250::kWriteStructuredField};
     std::vector<uint8_t> format = textFormat_;
     if (format.size() > 5) format[5] = static_cast<uint8_t>(format[5] | 0x04);
+    // A pending block's start goes with it, though the program need not have
+    // repeated it.
+    if (const std::size_t p = textField(0x33); textBlockPending() && block_.row != 0 && !block_.held) {
+        std::vector<uint8_t> pending = {0x00, 0x0E, 0xD9, 0x33, format[p + 4], format[p + 5], format[p + 6]};
+        pending.insert(pending.end(), block_.displaced.begin(), block_.displaced.end());
+        pending.insert(pending.end(), {0x00, static_cast<uint8_t>(block_.row), 0x00, static_cast<uint8_t>(block_.col)});
+        const auto at = format.begin() + static_cast<std::ptrdiff_t>(p);
+        const auto length = static_cast<std::ptrdiff_t>(format[p] << 8 | format[p + 1]);
+        format.insert(format.erase(at, at + length), pending.begin(), pending.end());
+    }
     s.insert(s.end(), format.begin(), format.end());
     const bool twoByteLength = textFormat_.size() > 6 && (textFormat_[6] & 0x40) != 0;
     std::vector<uint8_t> write = {0x00, 0x00, 0xD9, 0x36, 0x00, 0x80, 0x20,
