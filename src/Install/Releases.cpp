@@ -1270,11 +1270,24 @@ ReleaseDefinition release51EightInch()
     return d;
 }
 
+// What the menus of a release's customer setup differ in: text on the menu
+// and the option chosen.
+struct SetupMenu {
+    std::string menu;
+    std::string option;
+};
+struct SetupMenus {
+    std::string keyboard = "23";   // United States
+    std::vector<SetupMenu> beforeLocation;
+    std::vector<SetupMenu> afterLocation;
+    std::string features = "Configuration Verification - Features Installed";
+};
+
 // The 5362's customer setup, answered as a US customer: United States for
 // the documentation, the keyboard and the location, the configuration
 // confirmed, no feature to install, then the end of the checkout.  The
 // setup asks for diskettes 2 and 3 twice, and for diskette 1 at the end.
-CspSetup customerSetup()
+CspSetup customerSetup(const SetupMenus& menus = {})
 {
     CspSetup c;
     c.volume = "DSKT01";
@@ -1290,10 +1303,12 @@ CspSetup customerSetup()
         c.steps.push_back(press("Enter"));
     };
     choose("DOCUMENTATION GROUP SELECTION MENU", "18", 1800, "testing the 5362 and loading its customer setup");
-    choose("Keyboard Character Set Selection", "23", 300, "answering Configure-Customize");
+    choose("Keyboard Character Set Selection", menus.keyboard, 300, "answering Configure-Customize");
+    for (const SetupMenu& m : menus.beforeLocation) choose(m.menu, m.option, 300, "");
     choose("Computer Location", "3", 300, "");
+    for (const SetupMenu& m : menus.afterLocation) choose(m.menu, m.option, 300, "");
     choose("Is the following configuration list correct", "1", 300, "");
-    choose("Configuration Verification - Features Installed", "1", 300, "");
+    choose(menus.features, "1", 300, "");
     choose("No Feature will be installed", "1", 300, "");
     diskette("Insert diskette 2.", "DSKT02", "writing the CSP microcode to the fixed disk");
     diskette("Insert diskette 3.", "DSKT03", "");
@@ -1321,6 +1336,29 @@ CspRoute release5Route()
     return r;
 }
 
+// Release 4: its own setup diskettes (S36_094-096), whose storage test takes
+// no more than 1024K.  They write the microcode SSP needs, so the Reload does
+// not ask about it at the sign-on.
+CspRoute release4Route()
+{
+    CspRoute r;
+    r.volumes = {
+        {"DSKT01", "S36_R04.zip", "S36_R04/S36_094.IMD", ""},
+        {"DSKT02", "S36_R04.zip", "S36_R04/S36_095.IMD", ""},
+        {"DSKT03", "S36_R04.zip", "S36_R04/S36_096.IMD", ""},
+    };
+    SetupMenus menus;
+    menus.keyboard = "21";
+    menus.beforeLocation = {{"Multinational Character Set Selection", "2"}};
+    menus.afterLocation = {{"Extended Input Fields", "1"}};
+    menus.features = "Main Storage size";
+    r.setup = customerSetup(menus);
+    r.microcodeQuestion = false;
+    r.mainStorageKb = 1024;
+    r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
+    return r;
+}
+
 // A release whose installation on the microcode CSP is not confirmed.
 CspRoute unconfirmedRoute()
 {
@@ -1333,6 +1371,9 @@ CspRoute unconfirmedRoute()
 
 std::vector<ReleaseDefinition> build()
 {
+    CspRoute r4 = release4Route();
+    r4.status = ReleaseStatus::Blocked;
+    r4.blockedBy = kNotConfirmed;
     CspRoute r5 = release5Route();
     r5.status = ReleaseStatus::Blocked;
     r5.blockedBy = kNotConfirmed;
@@ -1344,7 +1385,7 @@ std::vector<ReleaseDefinition> build()
             release51(),
             withCsp(release2(), unconfirmedRoute()),
             withCsp(release3(), unconfirmedRoute()),
-            withCsp(release4(), unconfirmedRoute()),
+            withCsp(release4(), r4),
             withCsp(release5(), r5),
             withCsp(release51EightInch(), release5Route())};
 }
@@ -1390,6 +1431,12 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
     if (!route.microcodeAnswer.empty())
         for (Step& s : d.steps)
             if (s.kind == StepKind::Answer && s.text == "functional microcode") s.value = route.microcodeAnswer;
+    if (!route.microcodeQuestion)
+        d.steps.erase(std::remove_if(d.steps.begin(), d.steps.end(),
+                                     [](const Step& s) {
+                                         return s.kind == StepKind::Answer && s.text == "functional microcode";
+                                     }),
+                      d.steps.end());
     // The setup wrote microcode, so SSP reports no microcode level error.
     const auto level = std::find_if(d.steps.begin(), d.steps.end(),
                                     [](const Step& s) { return s.kind == StepKind::WaitScreen && s.text == "SYS-3922"; });

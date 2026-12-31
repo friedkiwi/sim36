@@ -223,6 +223,8 @@ struct CspRoute {
     std::vector<long long> diskSizes;
     // The answer to "Load functional microcode?"; empty keeps the base's.
     std::string microcodeAnswer;
+    // False: the sign-on of the Reload does not ask that question.
+    bool microcodeQuestion = true;
     // Licensed programs this route leaves out: LicensedProgram::name, reason.
     std::vector<std::pair<std::string, std::string>> skips;
     ReleaseStatus status = ReleaseStatus::Works;
