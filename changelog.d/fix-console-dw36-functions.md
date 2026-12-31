@@ -6,3 +6,5 @@
 - DisplayWrite/36: the functions of Cmd and a letter work on the keyboards of
   twinax displays.
 - Windows GUI: Alt+T shows the codes in a DisplayWrite/36 text.
+- DisplayWrite/36 on the console: Help keeps the text typed since the last key.
+  A change to an existing line was lost.

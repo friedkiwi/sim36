@@ -125,14 +125,15 @@ class Operator:
 
     def stop_system(self, timeout=300):
         """STOP SYSTEM the way autoinstall powers a volume down
-        (src/Install/Releases.cpp, powerDown): Sys Req, STOP SYSTEM typed at
-        the cursor (console mode's command line), Enter, then console mode
-        shows SYS-5677 "STOP SYSTEM command has completed" once it is read
+        (src/Install/Releases.cpp, powerDown): Sys Req, console mode, STOP
+        SYSTEM typed at the cursor (its command line), Enter, SYS-5676, then
+        SYS-5677 "STOP SYSTEM command has completed" once the console is read
         (an Enter)."""
         self.session.attention(system_request=True)
+        self.wait_for("CONSOLE", timeout)
         self.type_at_cursor("STOP SYSTEM")
         self.session.press("Enter")
-        self.wait_for("CONSOLE", timeout)
+        self.wait_for("5676", timeout)
         if "5677" not in self.screen():
             self.press("Enter")
         return self.wait_for("5677", timeout)

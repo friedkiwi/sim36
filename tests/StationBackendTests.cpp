@@ -497,6 +497,51 @@ TEST_CASE("station backend: a client attaching to the console receives one image
     session->waitForReader();
 }
 
+TEST_CASE("station backend: the console's Save Screen has the text its client sent")
+{
+    monitor::Tracer trace;
+    WorkstationBackend terminal("127.0.0.1", 0, "test station", &trace, [] {});
+    terminal.attachConsole();
+    configuration::StationConfig config;
+    devices::VirtualWorkstation station(config, terminal, trace);
+    // A text screen with "A" on row 3, written as changed.
+    const std::vector<uint8_t> panel = {0x04, 0x40, 0x04, 0xF3, 0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00,
+                                        0x50, 0x00, 0x10, 0x00, 0x1D, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x00, 0x00, 0x03, 0x00,
+                                        0x02, 0x11, 0x98, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00,
+                                        0x01, 0x20, 0xC1, 0x0C, 0x04, 0x52, 0x00, 0x00};
+    REQUIRE(station.outputDataWithInvite(panel.data(), 0, static_cast<int>(panel.size())));
+    Pair p;
+    auto session = readySession(p, trace);
+    Records r;
+    r.feed(p, 100);
+    REQUIRE(terminal.adoptSession(session));
+    r.feed(p);
+
+    // Help, with the line changed to "BA".
+    std::vector<uint8_t> help = {3, 3, 0xF3, 0x00, 0x6A, 0xD9, 0x32, 0x00, 0xD0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02,
+                                 0x5E, 0x98, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01,
+                                 0x20, 0xC2, 0xC1, 0x0C};
+    help.resize(3 + 0x6A, 0x00);
+    p.write(clientRecord(WorkstationOpcode::PutGet, help));
+    REQUIRE(waitFor([&] { return terminal.pendingInput() == 1; }));
+    std::vector<uint8_t> taken;
+    REQUIRE(station.tryTakeInput(taken));
+    CHECK(taken == help);
+
+    REQUIRE(station.beginSaveScreen());
+    std::vector<uint8_t> body;
+    REQUIRE(station.tryTakeSaveScreen(body));
+    const std::vector<uint8_t> blank = {0x04, 0x40};
+    REQUIRE(station.outputData(blank.data(), 0, 2));
+    REQUIRE(station.restoreScreen(body.data(), 0, static_cast<int>(body.size())));
+    for (const host::ConsoleDisplay* d : {terminal.console(), &station.deviceDisplay()}) {
+        CHECK(d->renderText().substr(2 * 81 + 1, 2) == "BA");
+        CHECK((d->textLines()[2].f1 & 0x18) == 0);
+    }
+    session->dispose();
+    session->waitForReader();
+}
+
 TEST_CASE("station backend: a TN5250 client's Read Screen answer is claimed by the outstanding request")
 {
     monitor::Tracer trace;

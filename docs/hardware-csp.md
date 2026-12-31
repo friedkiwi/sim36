@@ -2766,7 +2766,9 @@ a serial frame.
   - at Service: the function and the option keyed.
 
   A code shows when the CSP stops with it (E,0, E,3 or F,E), with the Output
-  Display light. `trace src` and `show csp` show the codes of a running CSP.
+  Display light. `trace src` and `show csp` show the codes of a running CSP,
+  and so do the digits of the Windows GUI, by its own choice
+  ([gui.md](gui.md), "Operator Panel").
 - **Functions B-E** act on the stopped CSP as §18.9's grades describe.
   Function 9 starts the CSP. Function 8 lights every lamp and segment.
   Function F (beyond the list) shows a level number.

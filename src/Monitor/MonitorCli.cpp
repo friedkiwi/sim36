@@ -1463,6 +1463,7 @@ std::optional<PanelState> MonitorCli::panelState()
     if (mc == nullptr) return std::nullopt;
     const processors::microcode::OperatorPanel& panel = mc->operatorPanel();
     PanelState state;
+    state.asked = panelAsked_;
     if (const processors::microcode::PanelCard* card = mc->panelCard()) {
         state.card = true;
         state.function = std::max(0, card->function());
@@ -1509,6 +1510,24 @@ void MonitorCli::turnPanelSwitch(bool service)
 }
 
 void MonitorCli::panelCommand(const std::vector<std::string>& a)
+{
+    workPanel(a);
+    const std::string word = panelWord(a);
+    if (word == "press") {
+        // Load in a run function starts the machine, which begins anew.
+        if (!liveRunning_.load() || toLower(a[2]) != "load") panelAsked_ = true;
+    } else if (word == "function" || word == "data") {
+        panelAsked_ = true;
+    } else if (word == "key") {
+        // Service brings function 1 and its digits; a running machine's
+        // display is not taken by that.
+        panelAsked_ = toLower(a[3]) != "normal" && !liveRunning_.load();
+    } else if (word == "clear") {
+        panelAsked_ = false;
+    }
+}
+
+void MonitorCli::workPanel(const std::vector<std::string>& a)
 {
     MicrocodeControlProcessor* mc = microcodeCsp();
     if (mc == nullptr)
