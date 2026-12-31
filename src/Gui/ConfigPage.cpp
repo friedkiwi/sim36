@@ -8,7 +8,7 @@
 
 #include "Configuration/SettingRules.h"
 #include "Firmware/FirmwareDownload.h"
-#include "Gui/LineSettings.h"
+#include "Gui/AdvancedSettings.h"
 #include "Monitor/ConfigurationRenderer.h"
 #include "Storage/BlankMedia.h"
 
@@ -49,20 +49,9 @@ const std::vector<FieldBinding>& bindings(int form)
          {IDC_CFG_STATION_OUTPUT, K::List, nullptr, "output"},
          {IDC_CFG_STATION_PATH, K::Edit, nullptr, "output-path"},
          {IDC_CFG_STATION_PAPER, K::List, nullptr, "paper"},
-         {IDC_CFG_STATION_SIGNON, K::Switch, nullptr, "signon-at-ipl"}},
-        {{IDC_CFG_GUI_DEFAULT, K::Option, "terminal", "gui", "default"},
-         {IDC_CFG_GUI_ON, K::Option, "terminal", "gui", "on"},
-         {IDC_CFG_GUI_OFF, K::Option, "terminal", "gui", "off"},
-         {IDC_CFG_MULTIPLEX, K::Switch, "terminal", "multiplex"},
-         {IDC_CFG_MULTIPLEX_LISTEN, K::Edit, "multiplex", "listen"},
-         {IDC_CFG_TWX1_0, K::Edit, "twx1-0", "listen"},
-         {IDC_CFG_TWX1_0 + 1, K::Edit, "twx1-1", "listen"},
-         {IDC_CFG_TWX1_0 + 2, K::Edit, "twx1-2", "listen"},
-         {IDC_CFG_TWX1_0 + 3, K::Edit, "twx1-3", "listen"},
-         {IDC_CFG_TWX1_0 + 4, K::Edit, "twx1-4", "listen"},
-         {IDC_CFG_TWX1_0 + 5, K::Edit, "twx1-5", "listen"},
-         {IDC_CFG_TWX1_0 + 6, K::Edit, "twx1-6", "listen"},
-         {IDC_CFG_TWX1_0 + 7, K::Edit, "twx1-7", "listen"}},
+         {IDC_CFG_STATION_SIGNON, K::Switch, nullptr, "signon-at-ipl"},
+         {IDC_CFG_MULTIPLEX, K::Switch, "terminal", "multiplex", nullptr, "network"},
+         {IDC_CFG_MULTIPLEX_LISTEN, K::Edit, "multiplex", "listen", nullptr, "network"}},
         {{IDC_CFG_LINE_SNUSNU, K::Switch, nullptr, "snusnu-link"},
          {IDC_CFG_LINE_TOKEN, K::Edit, nullptr, "snusnu-token"}},
         {{IDC_CFG_WORK_AREA, K::Edit, "machine", "task-work-area-sectors"},
@@ -83,8 +72,31 @@ constexpr struct {
     UINT dialog;
     const char* page;
 } kForms[] = {
-    {IDD_CONFIG_MACHINE, "machine"}, {IDD_CONFIG_STORAGE, "storage"},      {IDD_CONFIG_STATIONS, "stations"},
-    {IDD_CONFIG_NETWORK, "network"}, {IDD_CONFIG_LINES, "communications"}, {IDD_CONFIG_ADVANCED, "advanced"},
+    {IDD_CONFIG_MACHINE, "machine"},      {IDD_CONFIG_STORAGE, "storage"},   {IDD_CONFIG_STATIONS, "stations"},
+    {IDD_CONFIG_LINES, "communications"}, {IDD_CONFIG_ADVANCED, "advanced"},
+};
+
+// The form with a field, behind its Advanced settings button if need be.
+int formOf(const ConfigDraft::Field& f)
+{
+    // The displays' transports are settings of the stations.
+    const std::string page = f.page == "network" ? "stations" : f.page;
+    const auto at = std::find_if(std::begin(kForms), std::end(kForms), [&page](const auto& form) { return page == form.page; });
+    return static_cast<int>(at - std::begin(kForms));
+}
+
+// A station's settings from the top down; the first control of each row
+// decides whether it is shown.
+const std::vector<std::vector<int>> kStationRows = {
+    {IDC_CFG_STATION_ID, IDC_CFG_STATION_ID_LABEL},
+    {IDC_CFG_STATION_ROLE, IDC_CFG_STATION_ROLE_LABEL},
+    {IDC_CFG_STATION_DEVICE, IDC_CFG_STATION_DEVICE_LABEL},
+    {IDC_CFG_STATION_ACCESS, IDC_CFG_STATION_ACCESS_LABEL},
+    {IDC_CFG_STATION_OUTPUT, IDC_CFG_STATION_OUTPUT_LABEL},
+    {IDC_CFG_STATION_LISTEN, IDC_CFG_STATION_LISTEN_LABEL},
+    {IDC_CFG_STATION_PATH, IDC_CFG_STATION_PATH_LABEL, IDC_CFG_STATION_BROWSE},
+    {IDC_CFG_STATION_PAPER, IDC_CFG_STATION_PAPER_LABEL},
+    {IDC_CFG_STATION_SIGNON},
 };
 
 void addColumn(HWND list, int index, const std::wstring& title, int width)
@@ -114,6 +126,19 @@ void setRows(HWND list, int count)
         item.iImage = I_IMAGENONE;
         ListView_InsertItem(list, &item);
     }
+}
+
+// The warning sign beside a row, or none.
+void markRow(HWND list, int row, bool bad)
+{
+    LVITEMW item{};
+    item.mask = LVIF_IMAGE;
+    item.iItem = row;
+    ListView_GetItem(list, &item);
+    const int image = bad ? 0 : I_IMAGENONE;
+    if (item.iImage == image) return;
+    item.iImage = image;
+    ListView_SetItem(list, &item);
 }
 
 void selectRow(HWND list, int row)
@@ -192,6 +217,7 @@ ConfigPage::~ConfigPage()
 void ConfigPage::create()
 {
     showing_ = true;
+    last_ = nullptr;
     for (auto& form : forms_) form.reset();
     if (frame_ != nullptr) DestroyWindow(frame_);
     if (images_ != nullptr) ImageList_Destroy(images_);
@@ -224,6 +250,7 @@ void ConfigPage::create()
 
     HWND stations = forms_[Stations]->control(IDC_CFG_STATIONS);
     ListView_SetExtendedListViewStyle(stations, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+    ListView_SetImageList(stations, images_, LVSIL_SMALL);
     GetClientRect(stations, &r);
     const int width = r.right - GetSystemMetrics(SM_CXVSCROLL);
     const int shares[] = {20, 20, 34, 26};
@@ -238,9 +265,7 @@ void ConfigPage::create()
 
     const std::wstring endpoint = text(IDS_ENDPOINT_CUE);
     Edit_SetCueBannerText(forms_[Stations]->control(IDC_CFG_STATION_LISTEN), endpoint.c_str());
-    Edit_SetCueBannerText(forms_[Network]->control(IDC_CFG_MULTIPLEX_LISTEN), endpoint.c_str());
-    for (int id = IDC_CFG_TWX1_0; id <= IDC_CFG_TWX1_7; ++id)
-        Edit_SetCueBannerText(forms_[Network]->control(id), endpoint.c_str());
+    Edit_SetCueBannerText(forms_[Stations]->control(IDC_CFG_MULTIPLEX_LISTEN), endpoint.c_str());
     SetWindowTextW(forms_[Lines]->control(IDC_CFG_LINE_JOIN), text(IDS_SNUSNU_JOIN).c_str());
     tokenCue_.clear();
 
@@ -265,14 +290,23 @@ void ConfigPage::dpiChanged(int /*dpi*/) { create(); }
 
 bool ConfigPage::translate(MSG& message)
 {
-    const bool key = message.message == WM_KEYDOWN;
+    if (message.message == WM_CHAR && IsChild(frame_, message.hwnd)) {
+        // Only Alt and a letter is an access key, not a letter typed beside a field.
+        DispatchMessageW(&message);
+        return true;
+    }
+    const bool key = message.message == WM_KEYDOWN || message.message == WM_SYSCHAR;
     const bool used = IsDialogMessageW(frame_, &message) != FALSE;
     // The key can have moved to a control that is out of sight.
     if (used && key && forms_[static_cast<std::size_t>(form_)]) forms_[static_cast<std::size_t>(form_)]->reveal(GetFocus());
     return used;
 }
 
-void ConfigPage::focus() { SetFocus(GetDlgItem(frame_, IDC_CONFIG_PAGES)); }
+void ConfigPage::focus()
+{
+    const bool there = last_ != nullptr && IsChild(frame_, last_) && IsWindowVisible(last_) && IsWindowEnabled(last_);
+    SetFocus(there ? last_ : GetDlgItem(frame_, IDC_CONFIG_PAGES));
+}
 
 LRESULT CALLBACK ConfigPage::proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
 {
@@ -391,21 +425,15 @@ void ConfigPage::showPages()
     std::vector<ConfigDraft::Problem> problems;
     if (loaded_) problems = draft_.problems();
     HWND pages = GetDlgItem(frame_, IDC_CONFIG_PAGES);
-    bool blocked = false;
     for (int i = 0; i < FormCount; ++i) {
         const bool bad = std::any_of(problems.begin(), problems.end(), [i](const ConfigDraft::Problem& p) {
-            return !p.onlyStopsIpl && p.field.page == kForms[i].page;
+            return !p.onlyStopsIpl && formOf(p.field) == i;
         });
-        blocked = blocked || bad;
-        LVITEMW item{};
-        item.mask = LVIF_IMAGE;
-        item.iItem = i;
-        ListView_GetItem(pages, &item);
-        const int image = bad ? 0 : I_IMAGENONE;
-        if (item.iImage == image) continue;
-        item.iImage = image;
-        ListView_SetItem(pages, &item);
+        markRow(pages, i, bad);
     }
+    // A listener that did not open is marked, but refuses nothing.
+    const std::vector<ConfigDraft::Problem> refusals = draft_.refusals();
+    const bool blocked = std::any_of(refusals.begin(), refusals.end(), [](const auto& p) { return !p.onlyStopsIpl; });
     const bool edited = !readOnly() && draft_.edited();
     EnableWindow(GetDlgItem(frame_, IDC_CONFIG_APPLY), edited && !blocked);
     EnableWindow(GetDlgItem(frame_, IDC_CONFIG_REVERT), edited);
@@ -451,11 +479,19 @@ void ConfigPage::showFirmware()
     form.enable(IDC_CFG_ROS_NONE, !readOnly());
 }
 
+std::optional<ConfigDraft::Problem> ConfigPage::problemIn(const std::vector<ConfigDraft::Field>& fields) const
+{
+    for (const ConfigDraft::Problem& p : draft_.problems())
+        if (std::find(fields.begin(), fields.end(), p.field) != fields.end()) return p;
+    return std::nullopt;
+}
+
 void ConfigPage::showStations()
 {
     ConfigForm& form = *forms_[Stations];
     HWND list = form.control(IDC_CFG_STATIONS);
     const std::vector<ConfigDraft::StationRow> rows = draft_.stations();
+    const std::vector<ConfigDraft::Problem> problems = draft_.problems();
     setRows(list, static_cast<int>(rows.size()));
     int selected = -1;
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
@@ -464,13 +500,24 @@ void ConfigPage::showStations()
         setCell(list, i, 1, labelText("role", s.role));
         setCell(list, i, 2, labelText("device-code", s.device));
         setCell(list, i, 3, labelText(s.role == "printer" ? "output" : "access", s.reach));
+        markRow(list, i, std::any_of(problems.begin(), problems.end(), [&s](const ConfigDraft::Problem& p) {
+            return !p.onlyStopsIpl && p.field.page == "stations" && p.field.object == s.id;
+        }));
         if (s.id == station_) selected = i;
     }
     selectRow(list, selected);
     const bool change = !readOnly();
     form.enable(IDC_CFG_STATION_ADD, change);
     form.enable(IDC_CFG_STATION_REMOVE, change && !station_.empty() && station_ != "0.0");
-    form.enable(IDC_CFG_STATION_BROWSE, change && draft_.applies(form.field(IDC_CFG_STATION_PATH)));
+    form.enable(IDC_CFG_STATION_BROWSE, change);
+    form.stack(kStationRows);
+    std::wstring problem;
+    if (const auto p = problemIn(advancedStationSettings())) {
+        problem = widen(ConfigDraft::shortMessage(*p));
+        // One that does not name its bus gets the name.
+        if (problem.rfind(L"twx1 ", 0) != 0) problem = text(IDS_TWX1_BUS, widen(p->field.object.substr(5))) + L": " + problem;
+    }
+    form.showProblem(IDC_CFG_STATION_PROBLEM, problem);
 }
 
 void ConfigPage::showLines()
@@ -498,15 +545,10 @@ void ConfigPage::showLines()
     }
     const bool typed = !draft_.value({"communications", line_, "snusnu-token"}).empty();
     ShowWindow(form.control(IDC_CFG_LINE_TOKEN_NOTE), typed ? SW_SHOWNA : SW_HIDE);
-    // A problem in the dialog behind the button.
-    std::wstring problem;
-    for (const ConfigDraft::Problem& p : draft_.problems())
-        if (problem.empty() && p.field.page == "communications" && p.field.object == line_ &&
-            std::find(std::begin(kLineSettings), std::end(kLineSettings), p.field.field) != std::end(kLineSettings))
-            problem = widen(ConfigDraft::shortMessage(p));
-    if (windowText(form.control(IDC_CFG_LINE_PROBLEM)) != problem)
-        SetWindowTextW(form.control(IDC_CFG_LINE_PROBLEM), problem.c_str());
-    form.enable(IDC_CFG_LINE_ADVANCED, draft_.applies({"communications", line_, kLineSettings[0]}));
+    const std::vector<ConfigDraft::Field> advanced = advancedLineSettings(line_);
+    const auto problem = problemIn(advanced);
+    form.showProblem(IDC_CFG_LINE_PROBLEM, problem ? widen(ConfigDraft::shortMessage(*problem)) : std::wstring());
+    form.enable(IDC_CFG_LINE_ADVANCED, draft_.applies(advanced.front()) || problem);
     const bool here = draft_.value({"communications", line_, "installed"}) == "on";
     bool room = false;
     for (int i = 1; i <= kLines; ++i)
@@ -650,15 +692,40 @@ void ConfigPage::apply()
             show(true);
             for (const ConfigDraft::Problem& p : answer->problems) {
                 if (p.onlyStopsIpl) continue;
-                if (p.field.page == "stations") station_ = p.field.object;
-                if (p.field.page == "communications") line_ = p.field.object;
-                for (int i = 0; i < FormCount; ++i)
-                    if (p.field.page == kForms[i].page) selectForm(i);
-                show(true);
+                goTo(p.field);
                 break;
             }
             if (!result.ok() && !result.cancelled) showError(shell_.window(), failureText(result));
         });
+}
+
+void ConfigPage::goTo(const ConfigDraft::Field& field)
+{
+    const int index = formOf(field);
+    if (index == FormCount) return;
+    if (field.page == "stations") station_ = field.object;
+    if (field.page == "communications") line_ = field.object;
+    selectForm(index);
+    show(true);
+    ConfigForm& form = *forms_[static_cast<std::size_t>(index)];
+    int id = form.controlOf(field);
+    if (id == 0) id = index == Stations ? IDC_CFG_STATION_ADVANCED : IDC_CFG_LINE_ADVANCED;
+    HWND control = form.control(id);
+    if (!IsWindowVisible(control) || !IsWindowEnabled(control)) return;
+    last_ = control;
+    SetFocus(control);
+    form.reveal(control);
+}
+
+void ConfigPage::editAdvanced(const std::vector<ConfigDraft::Field>& fields, const std::function<bool(ConfigDraft&)>& edit)
+{
+    const int session = session_;
+    ConfigDraft draft = draft_;
+    last_ = GetFocus();
+    if (!edit(draft) || session != session_ || readOnly()) return;
+    for (const ConfigDraft::Field& f : fields)
+        if (draft_.value(f) != draft.value(f)) draft_.set(f, draft.value(f));
+    show(true);
 }
 
 // ---- buttons -------------------------------------------------------------------
@@ -715,18 +782,15 @@ void ConfigPage::clicked(int id, int notification)
         }
         break;
     }
-    case IDC_CFG_LINE_ADVANCED: {
-        const int session = session_;
-        const std::string line = line_;
-        ConfigDraft draft = draft_;
-        if (!editLineSettings(shell_.window(), draft, line, readOnly()) || session != session_ || readOnly()) break;
-        for (const char* field : kLineSettings) {
-            const configuration::ConfigField f{"communications", line, field};
-            if (draft_.value(f) != draft.value(f)) draft_.set(f, draft.value(f));
-        }
-        show(true);
+    case IDC_CFG_LINE_ADVANCED:
+        editAdvanced(advancedLineSettings(line_), [this, line = line_](ConfigDraft& draft) {
+            return editLineSettings(shell_.window(), draft, line, readOnly());
+        });
         break;
-    }
+    case IDC_CFG_STATION_ADVANCED:
+        editAdvanced(advancedStationSettings(),
+                     [this](ConfigDraft& draft) { return editStationSettings(shell_.window(), draft, readOnly()); });
+        break;
     case IDC_CFG_STATION_ADD: {
         const std::string added = draft_.addStation();
         if (!added.empty()) station_ = added;

@@ -27,6 +27,7 @@ struct FieldBinding {
     const char* object;   // nullptr: the one chosen with select()
     const char* field;
     const char* value = nullptr;   // Option only
+    const char* page = nullptr;    // the field's, where it is not the form's
 };
 
 // What the lists show for a value of a field.
@@ -60,6 +61,14 @@ public:
     // `all`.
     void show(bool all, bool readOnly);
     void enable(int id, bool on) { EnableWindow(control(id), on); }
+    // The setting has a meaning now, a problem, or the focus.
+    bool used(int id) const;
+    // Show the rows whose first control is used, without gaps between them.
+    void stack(const std::vector<std::vector<int>>& rows);
+    // A problem elsewhere, in a text control of this page.
+    void showProblem(int id, const std::wstring& problem);
+    // The control that shows a field; 0 when this page has none.
+    int controlOf(const configuration::ConfigField& field) const;
 
     // Take this area of the parent; what does not fit in it scrolls.
     void place(int x, int y, int width, int height);
@@ -85,6 +94,8 @@ private:
     std::map<int, std::vector<ConfigDraft::Choice>> offered_;
     // The line for a problem under each control, by control.
     std::map<int, HWND> messages_;
+    std::map<int, bool> used_;
+    std::map<HWND, int> tops_;   // where the template has each control
     void updateBars();
     void scrollTo(int x, int y);
     void scrollBar(int bar, int request);

@@ -429,11 +429,13 @@ bool ConfigDraft::applies(const Field& f) const
         if (f.field == "paper") return printer && (s->printerOutput == "pdfout" || s->printerOutput == "tray" || s->printerOutput == "console");
         if (f.field == "listen") {
             if (printer) return s->printerOutput == "tn5250";
-            return !s->isConsole() && (s->access == StationAccess::Listener || s->access == StationAccess::Default);
+            if (s->isConsole() || s->access == StationAccess::Listener) return !s->isConsole();
+            return s->access == StationAccess::Default && draft_.routeOf(*s, true) == StationRoute::Listener;
         }
         if (f.field == "device-code" || f.field == "access" || f.field == "signon-at-ipl") return !printer;
         return true;
     }
+    if (f.object == "multiplex") return draft_.stationMultiplex || draft_.multiplexerNeeded(true);
     if (f.page == "communications") {
         const CommLineConfig* l = draft_.findCommLine(objectNumber(f.object));
         if (f.field == "installed") return true;
@@ -617,7 +619,7 @@ void ConfigDraft::setLine(const std::string& object, const std::string& field, c
 
 // ---- problems ------------------------------------------------------------------
 
-std::vector<ConfigDraft::Problem> ConfigDraft::problems() const
+std::vector<ConfigDraft::Problem> ConfigDraft::refusals() const
 {
     std::vector<Problem> all = configuration::checkDraft(draft_, true);
     // The check knows no rule for some numbers.
@@ -627,6 +629,12 @@ std::vector<ConfigDraft::Problem> ConfigDraft::problems() const
         if (!there && unreadable_.count(f.id()) != 0)
             all.push_back({f, n.base == 16 ? "needs a hex number" : "needs a number", false});
     }
+    return all;
+}
+
+std::vector<ConfigDraft::Problem> ConfigDraft::problems() const
+{
+    std::vector<Problem> all = refusals();
     for (const Problem& p : reported_) {
         const bool there = std::any_of(all.begin(), all.end(), [&](const Problem& q) { return q.field == p.field; });
         if (!there) all.push_back(p);
@@ -645,6 +653,10 @@ std::string ConfigDraft::shortMessage(const Problem& p)
     if (p.field.page == "stations") {
         drop("station " + p.field.object + ": ");
         drop("station " + p.field.object + " ");
+        // The field is emptied for that.
+        const std::string off = " or off";
+        if (p.field.field == "listen" && text.size() > off.size() && text.compare(text.size() - off.size(), off.size(), off) == 0)
+            text.resize(text.size() - off.size());
     }
     if (p.field == Field::machine("storage")) {
         // The field shows the model and the size.
