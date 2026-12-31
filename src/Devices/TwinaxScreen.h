@@ -53,6 +53,8 @@ public:
     void cancelRead();
     bool reading() const { return reading_; }
     std::optional<Input> takeInput();
+    // What a Read Immediate returns: the same without a key.
+    Input inputNow() const { return answer(0); }
     Request takeRequest();
     bool requestPending() const { return request_ != Request::None; }
     void setMessageWaiting(bool on) { messageWaiting_ = on; }
@@ -185,6 +187,7 @@ private:
     void backspace();
     void home();
     void aid(uint8_t code);
+    Input answer(uint8_t aid) const;
     void deliver();
     void operatorError(int number);
     void clearError();

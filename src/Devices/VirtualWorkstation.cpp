@@ -424,7 +424,7 @@ bool VirtualWorkstation::tryTakeSaveScreen(std::vector<uint8_t>& body)
     host::WorkstationBackend::TypedScreen typed;
     if (!backend_->tryTakeSaveScreen(body, &typed)) return false;
     if (!pendingScreenSaveStates_.empty()) {
-        if (!typed.cells.empty()) {
+        if (!typed.cells.empty() || !typed.now.empty()) {
             host::ConsoleDisplay display(0, false);
             display.restoreState(pendingScreenSaveStates_.front());
             typed.into(display);

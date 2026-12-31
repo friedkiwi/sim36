@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "Configuration/EmulatorConfig.h"
+#include "Devices/VirtualWorkstation.h"
 #include "Gui/DisplayTerminal.h"
 #include "Host/StationBackend.h"
 #include "Monitor/Tracer.h"
@@ -401,6 +403,83 @@ TEST_CASE("display terminal: the text screen's functions for Cmd and a letter")
     CHECK(d.terminal.textFunction('P'));
     REQUIRE_FALSE(d.sent.empty());
     CHECK(d.last()[2] == 0xE7);
+}
+
+TEST_CASE("display terminal: Read Immediate takes nothing from the operator")
+{
+    Display d;
+    d.panel();
+    d.receive(Opcode::ReadImmediate, {0x04, 0x72});
+    CHECK(d.last() == Bytes{5, 11, 0});
+    d.type("AB");
+    d.receive(Opcode::ReadImmediate, {0x04, 0x72});
+    CHECK(d.last() == Bytes{5, 13, 0} + text("AB       BYP"));
+    CHECK_FALSE(d.terminal.picture().inhibited);
+    d.terminal.aid(0xF1);
+    CHECK(d.last() == Bytes{5, 13, 0xF1, 0x11, 5, 11} + text("AB"));
+
+    d.receive(Opcode::PutGet, letter("", 2));
+    d.type("ab");
+    d.receive(Opcode::ReadImmediate, {0x04, 0x72});
+    const Bytes now = d.last();
+    d.terminal.function(7);
+    const Bytes key = d.last();
+    REQUIRE(now.size() == 3 + 12 + 14 + 80 + 16);
+    CHECK(now[2] == 0);
+    CHECK(Bytes(now.begin() + 3, now.end() - 16) == Bytes(key.begin() + 3, key.end() - 16));
+}
+
+TEST_CASE("display terminal: the console keeps what is typed, and the cursor, over Attn")
+{
+    monitor::Tracer trace;
+    host::LocalTerminals stations(&trace);
+    stations.sync({"0.0"});
+    auto display = std::make_shared<DisplayTerminal>(nullptr);
+    DisplayTerminal::attach(display, stations, "0.0");
+    host::WorkstationBackend system("127.0.0.1", 0, "station 0.0", &trace, [] {});
+    system.attachConsole();
+    std::vector<host::MultiplexStationView> views(1);
+    views[0].id = "0.0";
+    views[0].backend = &system;
+    stations.rebind(views);
+    devices::VirtualWorkstation station(configuration::StationConfig{}, system, trace);
+
+    // Attn, another screen and the saved one again.
+    const auto attn = [&] {
+        display->key(Key::Attention);
+        REQUIRE(station.beginSaveScreen());
+        Bytes image;
+        REQUIRE(station.tryTakeSaveScreen(image));
+        const Bytes menu = kClearAndWrite + field(22, 0x4000, 1) + kReadMdt;
+        REQUIRE(station.outputDataWithInvite(menu.data(), 0, static_cast<int>(menu.size())));
+        CHECK(display->picture().cells[2 * 80 + 1].character == u' ');
+        CHECK(display->picture().cells[4 * 80 + 10].character == u' ');
+        REQUIRE(station.restoreScreen(image.data(), 0, static_cast<int>(image.size())));
+        for (const host::ConsoleDisplay* d : {system.console(), &station.deviceDisplay()})
+            CHECK((d->cursorRow() - 1) * 80 + d->cursorCol() - 1 == display->picture().cursor);
+    };
+
+    const Bytes panel = kClearAndWrite + field(5, 0x4000, 5) + field(6, 0x4000, 4) + kReadMdt;
+    REQUIRE(station.outputDataWithInvite(panel.data(), 0, static_cast<int>(panel.size())));
+    CHECK(display->type(U'Q'));
+    attn();
+    CHECK(display->picture().cells[4 * 80 + 10].character == u'Q');
+    CHECK(display->picture().cursor == 4 * 80 + 11);
+
+    const Bytes page = letter("", 2);
+    REQUIRE(station.outputDataWithInvite(page.data(), 0, static_cast<int>(page.size())));
+    for (const char32_t c : {U'a', U'b'}) CHECK(display->type(c));
+    attn();
+    CHECK(display->picture().cells[2 * 80 + 1].character == u'a');
+    CHECK(display->picture().cells[2 * 80 + 2].character == u'b');
+    CHECK(display->picture().cursor == 2 * 80 + 3);
+    // The program has not had the line: the next key brings it.
+    REQUIRE(station.outputDataWithInvite(kReadText.data(), 0, static_cast<int>(kReadText.size())));
+    display->function(7);
+    Bytes answer;
+    REQUIRE(station.tryTakeInput(answer));
+    REQUIRE(answer.size() == 3 + 12 + 14 + 80 + 16);
+    CHECK(Bytes(answer.begin() + 30, answer.begin() + 32) == text("ab"));
 }
 
 TEST_CASE("display terminal: on its station, across machines")

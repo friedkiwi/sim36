@@ -109,6 +109,7 @@ private:
     void noteRead(const std::vector<uint8_t>& data);
     void clear();
     void saveScreen();
+    void readImmediate();
     void restoreScreen(const std::vector<uint8_t>& data);
     // What the screen has to send.
     void collect();
