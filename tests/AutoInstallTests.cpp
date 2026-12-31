@@ -537,6 +537,7 @@ TEST_CASE("the consistency check covers the CSP, disk sizes, firmware and setup"
     broken([](R& d) { d.diskSizes.clear(); }, "needs exact disk sizes");
     broken([](R& d) { d.diskSizes.push_back(0); }, "disk size 0 is below the minimum");
     broken([](R& d) { d.diskSizes.push_back(60LL << 20); }, "is listed twice");
+    broken([](R& d) { d.diskSizes.push_back(200LL << 20); }, "is not 30M, 60M or 120M");
     broken([](R& d) { d.firmware.clear(); }, "needs a firmware item");
     broken([](R& d) { d.firmware = {"9999"}; }, "unknown firmware item '9999'");
     broken([](R& d) { d.firmware = {"5362", "5362"}; }, "firmware item 5362 is listed twice");
@@ -550,12 +551,161 @@ TEST_CASE("the consistency check covers the CSP, disk sizes, firmware and setup"
     broken([](R& d) { d.setup.steps[1].text = "4"; }, "function '4'");
     broken([](R& d) { d.setup.steps[1].value = ""; }, "the setup needs four upper-case hex digits");
 
+    // A blocked release may have no setup yet, but not half of one.
+    ReleaseDefinition blocked = microcodeRelease();
+    blocked.status = ReleaseStatus::Blocked;
+    blocked.blockedBy = "not confirmed";
+    blocked.setup = {};
+    CHECK(checkDefinition(blocked).empty());
+    blocked.setup.volume = "DSKT01";
+    CHECK(hasProblem(blocked, "the setup has no steps"));
+
     // The microcode-only parts are refused on a native CSP.
     ReleaseDefinition d = microcodeRelease();
     d.cspType = "advanced36";
     CHECK(hasProblem(d, "firmware is for the microcode CSP only"));
     CHECK(hasProblem(d, "a setup is for the microcode CSP only"));
     CHECK(hasProblem(d, "the setup needs the microcode CSP"));
+}
+
+namespace {
+
+// A route onto the microcode CSP for cacheRelease().
+CspRoute testRoute()
+{
+    CspRoute r;
+    r.volumes = {{"DSKT01", "T.zip", "T/D1.IMD", ""}};
+    r.setup = microcodeRelease().setup;
+    r.diskSizes = {60LL << 20, 30LL << 20};
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
+{
+    ReleaseDefinition base = cacheRelease(std::string(64, 'a'), 1);
+    base.steps.push_back({StepKind::WaitScreen, "SIGN ON", "", 100, ""});
+    base.steps.push_back({StepKind::Answer, "functional microcode", "Y", 0, ""});
+    base.steps.push_back({StepKind::SelectPrograms, "MENU", "", 0, ""});
+    LicensedProgram kept, dropped;
+    kept.name = "RPG II";
+    kept.items = {"RPG II"};
+    dropped.name = "COBOL";
+    dropped.items = {"COBOL"};
+    base.programs = {kept, dropped};
+    CspRoute route = testRoute();
+    route.microcodeAnswer = "N";
+    route.skips = {{"COBOL", "not on this route"}, {"BASIC", "no diskette"}};
+
+    const std::size_t steps = base.steps.size(), volumes = base.volumes.size();
+    const std::string id = base.id, title = base.title, model = base.model;
+    const long long minimum = base.minimumDiskBytes;
+    const ReleaseDefinition d = withCsp(base, route);
+    for (const std::string& p : checkDefinition(d)) MESSAGE(p);
+    CHECK(checkDefinition(d).empty());
+    CHECK(d.id == id + "-csp");
+    CHECK(d.title.find("microcode 5362") != std::string::npos);
+    CHECK(d.model == "5362");
+    CHECK(d.cspType == "microcode");
+    CHECK(d.firmware == std::vector<std::string>{"5362"});
+    CHECK(d.minimumDiskBytes == 30LL << 20);
+    CHECK(d.setup.volume == "DSKT01");
+    REQUIRE(d.steps.size() == steps);
+    CHECK(d.steps[steps - 3].timeoutSeconds == 300);
+    CHECK(d.steps[steps - 2].value == "N");
+    REQUIRE(d.programs.size() == 3);
+    CHECK(d.programs[0].skipped.empty());
+    CHECK(d.programs[1].skipped == "not on this route");
+    CHECK(d.programs[2].name == "BASIC");
+
+    CHECK(base.id == id);
+    CHECK(base.title == title);
+    CHECK(base.model == model);
+    CHECK(base.cspType == "advanced36");
+    CHECK(base.minimumDiskBytes == minimum);
+    CHECK(base.diskSizes.empty());
+    CHECK(base.firmware.empty());
+    CHECK(base.setup.empty());
+    CHECK(base.volumes.size() == volumes);
+    CHECK(base.steps[steps - 3].timeoutSeconds == 100);
+    CHECK(base.steps[steps - 2].value == "Y");
+    CHECK(base.programs[1].skipped.empty());
+
+    route.microcodeAnswer.clear();
+    CHECK(withCsp(base, route).steps[steps - 2].value == "Y");
+}
+
+TEST_CASE("withCsp shares a volume or file the base has and refuses another source for its key")
+{
+    ReleaseDefinition base = cacheRelease(std::string(64, 'a'), 1);
+    base.volumes.push_back({"DSKT01", "T.zip", "T/D1.IMD", ""});
+    CspRoute route = testRoute();
+    route.files = {base.files[0]};
+    const ReleaseDefinition shared = withCsp(base, route);
+    CHECK(shared.files.size() == base.files.size());
+    CHECK(shared.volumes.size() == base.volumes.size());
+    CHECK(checkDefinition(shared).empty());
+
+    CspRoute other = route;
+    other.volumes[0].member = "T/D9.IMD";
+    CHECK(hasProblem(withCsp(base, other), "volume DSKT01 is listed twice"));
+    other = route;
+    other.files[0].sha256 = std::string(64, 'b');
+    CHECK(hasProblem(withCsp(base, other), "file T.zip is listed twice"));
+}
+
+TEST_CASE("the native releases have no microcode-CSP part")
+{
+    std::vector<std::string> native;
+    for (const ReleaseDefinition& d : releases()) {
+        if (d.cspType != "advanced36") continue;
+        INFO(d.id);
+        native.push_back(d.id);
+        CHECK(d.minimumDiskBytes == 200LL << 20);
+        CHECK(d.diskSizes.empty());
+        CHECK(d.firmware.empty());
+        CHECK(d.setup.empty());
+        CHECK(requiredFiles(d).size() == d.files.size());
+        for (const Step& s : d.steps) {
+            CHECK(s.kind != StepKind::PanelLoad);
+            CHECK(s.kind != StepKind::WaitSrc);
+        }
+    }
+    CHECK(native == std::vector<std::string>{"r1", "r2", "r3", "r4", "r5", "r5.1"});
+}
+
+TEST_CASE("the microcode releases need the 5362 ROS and a disk a 5362 has")
+{
+    int found = 0;
+    for (const ReleaseDefinition& d : releases()) {
+        if (d.cspType != "microcode") continue;
+        INFO(d.id);
+        ++found;
+        CHECK(d.id.substr(d.id.size() - 4) == "-csp");
+        CHECK(d.title.find("microcode 5362") != std::string::npos);
+        CHECK(d.model == "5362");
+        const std::vector<MediaFile> files = requiredFiles(d);
+        REQUIRE(files.size() == d.files.size() + 1);
+        CHECK(files.back().name == "8264791.bin");
+        // Only the 5362's 8-inch media.
+        for (const MediaFile& f : d.files) CHECK(f.url.find("5_inch") == std::string::npos);
+    }
+    CHECK(found == 5);
+
+    // r5.1-csp is the 8-inch SSP 5.1, not the 5.25-inch set of r5.1.
+    const ReleaseDefinition* d = findRelease("r5.1-csp");
+    REQUIRE(d != nullptr);
+    CHECK(d->title.find("5727-SS1 R5 M1, 8-inch") != std::string::npos);
+    CHECK(d->setup.option == "1000");
+    REQUIRE(d->volume("01") != nullptr);
+    CHECK(d->volume("01")->member == "S36_R05/S36_144.IMD");
+    // The setup's answers and diskettes, in order.
+    std::vector<std::string> operatorDid;
+    for (const Step& s : d->setup.steps)
+        if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+    CHECK(operatorDid == std::vector<std::string>{"18", "23", "3", "1", "1", "1", "DSKT02", "DSKT03", "DSKT02",
+                                                  "DSKT03", "DSKT01", "2"});
 }
 
 TEST_CASE("volume keys and requests")

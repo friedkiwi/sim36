@@ -137,7 +137,7 @@ struct StationRequirement {
 // The customer setup a microcode-CSP installation starts with: the machine
 // IPLs from a setup diskette, which puts the CSP's microcode and the
 // configuration on the blank fixed disk.  All of it is empty (a native-CSP
-// release) or none of it is.
+// release, or a Blocked one whose setup is not known) or none of it is.
 //
 // The caller of InstallEngine::run() starts the IPL: `volume` in the drive,
 // panel Load function 3 with data `option`.  run() then does `steps`, inserts
@@ -211,6 +211,28 @@ struct ReleaseDefinition {
     const MediaFile* file(const std::string& name) const;
 };
 
+// What makes a release's `-csp` variant of its base definition.
+struct CspRoute {
+    std::vector<MediaFile> files;       // beside the base's
+    std::vector<VolumeSource> volumes;  // the setup diskettes
+    CspSetup setup;
+    std::vector<long long> diskSizes;
+    // The answer to "Load functional microcode?"; empty keeps the base's.
+    std::string microcodeAnswer;
+    // Licensed programs this route leaves out: LicensedProgram::name, reason.
+    std::vector<std::pair<std::string, std::string>> skips;
+    ReleaseStatus status = ReleaseStatus::Works;
+    std::string blockedBy;
+};
+
+// `base` as "<id>-csp" on the microcode 5362, with three times the step
+// timeouts.  A volume or file of the route the base has too is shared; one
+// with the same key and another source is a problem checkDefinition reports.
+ReleaseDefinition withCsp(ReleaseDefinition base, const CspRoute& route);
+
+// Every file the installation downloads: the media, then the firmware.
+std::vector<MediaFile> requiredFiles(const ReleaseDefinition& d);
+
 const std::vector<ReleaseDefinition>& releases();
 const ReleaseDefinition* findRelease(const std::string& id);
 const char* statusName(ReleaseStatus s);
@@ -229,8 +251,9 @@ std::string nextVolumeKey(const std::string& key);
 // Problems with a definition: a step or the IPL naming a volume with no
 // source, a volume naming an unknown file, a bad hash, an unknown model, an
 // unsafe archive member name, a CSP that does not run the model, a microcode
-// CSP without its setup, firmware or disk sizes, or a native one with any
-// microcode-only part.  Empty when consistent.
+// CSP without its setup (unless Blocked), firmware or disk sizes, a size no
+// 5362 has, or a native one with any microcode-only part.  Empty when
+// consistent.
 std::vector<std::string> checkDefinition(const ReleaseDefinition& d);
 
 }  // namespace sim36::install

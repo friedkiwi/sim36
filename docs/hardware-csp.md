@@ -3279,6 +3279,10 @@ CSP's install shows ([Installing SSP 5.1](installing-ssp-5.1.md)); what
 differs is how the machine is driven: through the operator panel and the
 diskette drive, as on the real machine.
 
+`autoinstall r5.1-csp` does all of this by itself, from the media it downloads
+([autoinstall.md](autoinstall.md#installing-on-the-microcode-csp)). The rest of
+this section is the same route by hand.
+
 ### 21.1 What you need
 
 All of it is IBM's and not part of SIM/36:

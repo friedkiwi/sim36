@@ -58,6 +58,11 @@ With no model set, `ipl` takes the first of these that applies:
 The microcode CSP runs only a `5362`, so with it a detected model of any other
 type is ignored and the machine is a `5362`.
 
+`autoinstall` sets the model and the CSP type itself: a release id that ends in
+`-csp` installs on the microcode `5362`, every other one on the default CSP
+([autoinstall.md](autoinstall.md#installing-on-the-microcode-csp)). A disk
+doesn't record its CSP type, so keep it with `save config`.
+
 An identity byte no model presents (8A, or 00 on a blank disk) is no evidence.
 
 ## The models
