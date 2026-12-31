@@ -357,7 +357,7 @@ TEST_CASE("twinax station: write data and load cursor takes one byte, or a count
     CHECK(s.cursor() == 5);
 }
 
-TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
+TEST_CASE("twinax station: after a Write Activate's data two polls answer busy")
 {
     Station s;
     ready(s);
@@ -365,10 +365,18 @@ TEST_CASE("twinax station: after a Write Activate's data the next poll answers b
     s.receive(msg({Station::kWriteActivate, 0x40, 0x40}));
     // A key pressed meanwhile waits for the poll after.
     s.pressKey(0x2D);
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
-    REQUIRE(a.size() == 2);
-    CHECK((a[0].data & Station::kStatusBusy) != 0);
-    CHECK(a[1].data == 0x00);
+    std::vector<TwinaxFrame> a;
+    uint8_t alternate = 0;
+    for (int i = 0; i < Station::kStoreBusyPolls; i++) {
+        a = s.receive(msg({Station::kAcknowledge}));
+        REQUIRE(a.size() == 2);
+        CHECK((a[0].data & Station::kStatusBusy) != 0);
+        CHECK(a[1].data == 0x00);
+        alternate ^= a[0].data & Station::kStatusAlternate;
+    }
+    // One of the two has bit 20 off: Release 3's controller code passes over
+    // an answer with it on.
+    CHECK(alternate == Station::kStatusAlternate);
     a = s.receive(msg({Station::kAcknowledge}));
     CHECK((a[0].data & Station::kStatusBusy) == 0);
     CHECK(a[1].data == 0x2D);
