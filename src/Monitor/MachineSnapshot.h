@@ -80,7 +80,8 @@ public:
     // 55: the diskette's layout, data marks and held tracks, as its medium
     //     keeps them (storage::DisketteBackend::Memory).
     // 56: the communications line card's record, on a machine that has one.
-    static constexpr int kVersion = 56;
+    // 57: the diskette card's stopped latch.
+    static constexpr int kVersion = 57;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

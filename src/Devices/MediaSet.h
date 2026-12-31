@@ -74,6 +74,11 @@ public:
     // False when the drive was already empty; nothing changes then.
     bool eject();
 
+    // How often the content changed, inserts and ejects each counted: a
+    // card that compares it sees every change, however quickly the next one
+    // follows.
+    uint64_t changes() const { return changes_; }
+
     // One listener: a machine has one control storage processor, so one
     // device layer drives the drive at a time.  An empty listener removes it.
     void setChangeListener(ChangeListener listener) { listener_ = std::move(listener); }
@@ -83,6 +88,7 @@ private:
 
     std::unique_ptr<storage::DisketteBackend> medium_;
     ChangeListener listener_;
+    uint64_t changes_ = 0;
     Traffic traffic_;
 };
 

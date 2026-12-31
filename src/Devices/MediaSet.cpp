@@ -23,6 +23,7 @@ bool DisketteDrive::eject()
 
 void DisketteDrive::changed(bool replacedMedium)
 {
+    ++changes_;
     if (listener_) listener_(replacedMedium);
 }
 
