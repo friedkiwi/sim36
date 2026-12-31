@@ -238,6 +238,7 @@ TEST_CASE("stations are added, moved, changed and removed")
     d.set(stationField(added, "listen"), "nowhere");
     d.set(stationField(added, "id"), "1.3");
     CHECK(d.value(stationField("1.3", "listen")) == "nowhere");
+    CHECK(problemAt(d, stationField("1.3", "listen")) == "listen needs host:port");
     d.set(stationField("1.3", "listen"), "127.0.0.1:2399");
 
     d.set(stationField("1.3", "role"), "printer");
@@ -255,6 +256,67 @@ TEST_CASE("stations are added, moved, changed and removed")
 
     d.removeStation("1.3");
     CHECK_FALSE(d.edited());
+}
+
+TEST_CASE("a station has only the settings its role and its access use")
+{
+    ConfigDraft d = draftOf(builtIn());
+    const auto used = [&d](const std::string& id) {
+        std::vector<std::string> fields;
+        for (const char* f : {"id", "role", "device-code", "access", "output", "listen", "output-path", "paper", "signon-at-ipl"})
+            if (d.applies(stationField(id, f))) fields.push_back(f);
+        return fields;
+    };
+    using Fields = std::vector<std::string>;
+    CHECK(used("0.0") == Fields{"role", "device-code", "access", "signon-at-ipl"});
+    const Fields display = {"id", "role", "device-code", "access", "signon-at-ipl"};
+    const Fields listening = {"id", "role", "device-code", "access", "listen", "signon-at-ipl"};
+    CHECK(used("0.2") == display);
+    d.set(stationField("0.2", "access"), "listener");
+    CHECK(used("0.2") == listening);
+    d.set(stationField("0.2", "access"), "multiplex");
+    CHECK(used("0.2") == display);
+    // Without the multiplexer the default is the station's own listener.
+    CHECK(used("0.3") == display);
+    CHECK(d.applies(Field::multiplex()));
+    d.set({"network", "terminal", "multiplex"}, "off");
+    CHECK(used("0.3") == listening);
+    CHECK(d.applies(Field::multiplex()));   // for 0.2
+    d.set(stationField("0.2", "access"), "default");
+    CHECK_FALSE(d.applies(Field::multiplex()));
+    d.set({"network", "terminal", "gui"}, "on");
+    CHECK(used("0.3") == display);
+
+    const std::string printer = d.addStation();
+    d.set(stationField(printer, "role"), "printer");
+    d.set(stationField(printer, "output"), "tn5250");
+    CHECK(used(printer) == Fields{"id", "role", "output", "listen"});
+    d.set(stationField(printer, "output"), "console");
+    CHECK(used(printer) == Fields{"id", "role", "output", "paper"});
+    d.set(stationField(printer, "output"), "pdfout");
+    CHECK(used(printer) == Fields{"id", "role", "output", "output-path", "paper"});
+    CHECK(used("7.6").empty());
+}
+
+TEST_CASE("the settings of all stations become their commands")
+{
+    ConfigDraft d = draftOf(builtIn());
+    const auto commands = [&d] { return monitor::ConfigurationRenderer::renderCommands(d.config()); };
+    d.set({"network", "terminal", "multiplex"}, "off");
+    CHECK(contains(commands(), "set terminal multiplex off"));
+    d.set(Field::multiplex(), "127.0.0.1:2400");
+    CHECK(contains(commands(), "set terminal multiplex listen 127.0.0.1:2400"));
+    d.set({"network", "terminal", "gui"}, "on");
+    CHECK(contains(commands(), "set terminal gui on"));
+    d.set({"network", "terminal", "gui"}, "off");
+    CHECK(contains(commands(), "set terminal gui off"));
+    d.set(Field::twx1(7), "127.0.0.1:2407");
+    CHECK(contains(commands(), "set terminal twx1 7 listen 127.0.0.1:2407"));
+    // A listener that is not shown is kept.
+    d.set(stationField("0.2", "listen"), "127.0.0.1:2502");
+    d.set(stationField("0.2", "access"), "gui");
+    CHECK(d.value(stationField("0.2", "listen")) == "127.0.0.1:2502");
+    CHECK(contains(commands(), "set station 0.2 listen 127.0.0.1:2502"));
 }
 
 TEST_CASE("a typed router credential is an edit and is never in the commands")
@@ -335,6 +397,8 @@ TEST_CASE("what applying said stays at the field until it changes")
     ConfigDraft d = draftOf(builtIn());
     d.report({{Field::multiplex(), "address in use", false}});
     CHECK(problemAt(d, Field::multiplex()) == "address in use");
+    // It is shown, but does not keep another edit from being applied.
+    for (const auto& p : d.refusals()) CHECK(p.onlyStopsIpl);
     d.set(Field::multiplex(), "127.0.0.1:2310");
     CHECK(problemAt(d, Field::multiplex()).empty());
 }

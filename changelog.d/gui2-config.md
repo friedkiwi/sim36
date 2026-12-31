@@ -9,3 +9,5 @@
   file, and before it saves without the changes on the Configuration tab.
 - The choices on the Windows GUI's Configuration tab have one short label each,
   and a snusnu line needs only its token.
+- The Windows GUI's Stations page has the station multiplexer, and the TWX1
+  listeners under Advanced settings. A station shows only the settings it uses.

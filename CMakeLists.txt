@@ -368,9 +368,9 @@ target_link_libraries(sim36gui_model PUBLIC sim36core)
 if(WIN32)
     enable_language(RC)
     add_executable(sim36w WIN32
+        src/Gui/AdvancedSettings.cpp
         src/Gui/ConfigForm.cpp
         src/Gui/ConfigPage.cpp
-        src/Gui/LineSettings.cpp
         src/Gui/NewMachineWizard.cpp
         src/Gui/NewMediumDialog.cpp
         src/Gui/TaskWindow.cpp

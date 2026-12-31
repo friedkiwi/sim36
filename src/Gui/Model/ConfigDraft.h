@@ -65,7 +65,9 @@ public:
     // The firmware files the chosen model needs: none on the native CSP.
     std::vector<std::string> firmwareItems() const;
 
-    // The check of the draft, and what report() added.
+    // The check of the draft: what applying it would refuse.
+    std::vector<Problem> refusals() const;
+    // Those, and what report() added.
     std::vector<Problem> problems() const;
     // What applying the draft said.  A problem goes when its field changes.
     void report(std::vector<Problem> problems) { reported_ = std::move(problems); }

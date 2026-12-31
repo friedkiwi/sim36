@@ -241,8 +241,7 @@ The jobs SSP has printed, not SSP's own spool queue.
 
 ### Configuration
 
-Pages: Machine; Disk, Diskette, Tape; Stations; Network; Communication
-Lines; Advanced.
+Pages: Machine; Disk, Diskette, Tape; Stations; Communication Lines; Advanced.
 
 - Choices come from the core's tables, so only valid ones are offered. Each
   has one short label: no keyword with a description after it, no device code.
@@ -260,13 +259,23 @@ Lines; Advanced.
   Save and IPL before they leave them out.
 - A page that does not fit the window scrolls.
 - Show Commands lists the draft as `save config` writes it.
+- Stations has the list and, beside it, the settings the selected station uses:
+  a printer has no Access, a display no Output, and Listener is there only for
+  a station with a direct listener. A listener that is not shown is kept.
+- Under All stations are the multiplexer and its listener. The default display
+  access and the TWX1 listeners are under Advanced settings.
+- A page or a station with a problem has a warning sign in its list. A problem
+  under Advanced settings is shown beside that button. When Apply finds one,
+  the tab goes to its field.
+- The Stations page and the dialogs have access keys.
 - A line has Connect to snusnu and a masked token field; the defaults do the
   rest. Endpoint, CA file, local CP and partner are under Advanced settings.
   A token from a variable or a file stays until one is typed: the field shows
   the name of its source, never the token. A typed one is marked as not saved.
 - Apply leaves the diskette and tape drives alone; they have their own
   commands. A listener that cannot open does not undo it: the draft is applied
-  and the field gets a warning, as at the prompt.
+  and the field gets a warning, as at the prompt. Other edits can still be
+  applied.
 
 Built: `Gui/ConfigPage` with a `Gui/ConfigForm` per page, over
 `Gui/Model/ConfigDraft`, which has no Windows in it. In the core:

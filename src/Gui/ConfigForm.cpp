@@ -85,6 +85,63 @@ void ConfigForm::createMessages()
         SendMessageW(message, WM_SETFONT, reinterpret_cast<WPARAM>(GetWindowFont(window_)), FALSE);
         messages_[b.control] = message;
     }
+    for (HWND c = GetWindow(window_, GW_CHILD); c != nullptr; c = GetWindow(c, GW_HWNDNEXT)) {
+        RECT r{};
+        GetWindowRect(c, &r);
+        MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&r), 2);
+        tops_[c] = static_cast<int>(r.top);
+    }
+}
+
+bool ConfigForm::used(int id) const
+{
+    const auto at = used_.find(id);
+    return at != used_.end() && at->second;
+}
+
+void ConfigForm::showProblem(int id, const std::wstring& problem)
+{
+    messages_[id] = control(id);   // for its colour
+    if (windowText(control(id)) != problem) SetWindowTextW(control(id), problem.c_str());
+}
+
+int ConfigForm::controlOf(const configuration::ConfigField& f) const
+{
+    for (const FieldBinding& b : bindings_)
+        if (field(b) == f) return b.control;
+    return 0;
+}
+
+void ConfigForm::stack(const std::vector<std::vector<int>>& rows)
+{
+    std::size_t next = 0;
+    bool moved = false;
+    for (const std::vector<int>& row : rows) {
+        const int first = row.front();
+        const bool shown = used(first);
+        const int up = tops_[control(first)] - tops_[control(rows[next].front())];
+        std::vector<HWND> all;
+        for (int id : row) all.push_back(control(id));
+        const auto message = messages_.find(first);
+        if (message != messages_.end()) all.push_back(message->second);
+        for (HWND c : all) {
+            RECT r{};
+            GetWindowRect(c, &r);
+            MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&r), 2);
+            const int top = tops_[c] - up - static_cast<int>(scrolled_.y);
+            if (shown && r.top != top) {
+                SetWindowPos(c, nullptr, r.left, top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+                moved = true;
+            }
+            const bool empty = message != messages_.end() && c == message->second && windowText(c).empty();
+            ShowWindow(c, shown && !empty ? SW_SHOWNA : SW_HIDE);
+        }
+        if (shown) ++next;
+    }
+    if (moved) RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    HWND focus = GetFocus();
+    if (focus != nullptr && IsChild(window_, focus) && !IsWindowVisible(focus) && IsWindowVisible(window_))
+        SetFocus(GetNextDlgTabItem(window_, focus, TRUE));
 }
 
 void ConfigForm::place(int x, int y, int width, int height)
@@ -210,7 +267,7 @@ const FieldBinding* ConfigForm::binding(int id) const
 configuration::ConfigField ConfigForm::field(const FieldBinding& b) const
 {
     const auto at = fields_.find(b.control);
-    return {page_, b.object != nullptr ? b.object : object_, at != fields_.end() ? at->second : b.field};
+    return {b.page != nullptr ? b.page : page_, b.object != nullptr ? b.object : object_, at != fields_.end() ? at->second : b.field};
 }
 
 configuration::ConfigField ConfigForm::field(int id) const { return field(*binding(id)); }
@@ -292,6 +349,7 @@ void ConfigForm::show(bool all, bool readOnly)
         const configuration::ConfigField f = field(b);
         const std::string value = draft_.value(f);
         const bool typing = !all && (focus == c || (b.kind == FieldKind::EditList && IsChild(c, focus)));
+        const auto problem = std::find_if(problems.begin(), problems.end(), [&f](const auto& p) { return p.field == f; });
         switch (b.kind) {
         case FieldKind::Edit:
             if (!typing && windowText(c) != widen(value)) SetWindowTextW(c, widen(value).c_str());
@@ -303,7 +361,9 @@ void ConfigForm::show(bool all, bool readOnly)
         case FieldKind::Switch: Button_SetCheck(c, value == "on" ? BST_CHECKED : BST_UNCHECKED); break;
         case FieldKind::Option: Button_SetCheck(c, value == b.value ? BST_CHECKED : BST_UNCHECKED); break;
         }
-        const bool on = draft_.applies(f);
+        // A field with a problem can be put right wherever the problem came from.
+        const bool on = draft_.applies(f) || problem != problems.end() || (typing && used(b.control));
+        used_[b.control] = on;
         if (b.kind == FieldKind::Edit) {
             Edit_SetReadOnly(c, readOnly);
             EnableWindow(c, on);
@@ -313,9 +373,8 @@ void ConfigForm::show(bool all, bool readOnly)
         const auto message = messages_.find(b.control);
         if (message == messages_.end()) continue;
         std::wstring text;
-        for (const ConfigDraft::Problem& p : problems)
-            if (p.field == f && text.empty())
-                text = p.onlyStopsIpl ? gui::text(IDS_CONFIG_NO_DISK) : widen(ConfigDraft::shortMessage(p));
+        if (problem != problems.end())
+            text = problem->onlyStopsIpl ? gui::text(IDS_CONFIG_NO_DISK) : widen(ConfigDraft::shortMessage(*problem));
         if (windowText(message->second) != text) SetWindowTextW(message->second, text.c_str());
         ShowWindow(message->second, text.empty() ? SW_HIDE : SW_SHOWNA);
     }

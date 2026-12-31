@@ -3,7 +3,9 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,7 +33,7 @@ public:
     void setLocked(bool locked) override;
 
 private:
-    enum FormIndex { Machine, Storage, Stations, Network, Lines, Advanced, FormCount };
+    enum FormIndex { Machine, Storage, Stations, Lines, Advanced, FormCount };
 
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
     static INT_PTR CALLBACK frameProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp);
@@ -52,6 +54,8 @@ private:
     void showStations();
     void showLines();
     void showDrives();
+    // The first problem of a dialog behind an Advanced settings button.
+    std::optional<ConfigDraft::Problem> problemIn(const std::vector<ConfigDraft::Field>& fields) const;
     void take(const ConfigDraft::Config& definition);
 
     void apply();
@@ -62,9 +66,14 @@ private:
     void download(int edit);
     void createDisk();
     void setLine(const std::string& line, bool installed);
+    // Go to where the operator can put a problem right.
+    void goTo(const ConfigDraft::Field& field);
+    // An advanced dialog over a copy of the draft; what it changed comes back.
+    void editAdvanced(const std::vector<ConfigDraft::Field>& fields, const std::function<bool(ConfigDraft&)>& edit);
 
     ConfigDraft draft_;
     HWND window_ = nullptr, frame_ = nullptr;
+    HWND last_ = nullptr;        // gets the focus when the tab does
     HIMAGELIST images_ = nullptr;
     std::array<std::unique_ptr<ConfigForm>, FormCount> forms_;
     int form_ = Machine;
