@@ -364,6 +364,8 @@ private:
     void writeConfig(const std::string& path);
     // savf list|inspect|import (SaveFileCommand.cpp)
     void saveFileCommand(const Args& a);
+    // Why an import cannot put these files in place; empty when it can.
+    std::string replaceProblem(const std::string& image, const std::string& config) const;
     std::string resolvePath(const std::string& path) const;
     configuration::StationConfig& findOrCreateStation(const std::string& id);
     configuration::StationConfig* findStation(const std::string& id);

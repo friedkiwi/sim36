@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <fmt/format.h>
@@ -186,10 +187,10 @@ auto withFile(const std::string& path, Work&& work)
     }
 }
 
-// The image under a temporary name beside its place; gone unless committed.
-class NewImage {
+// A file under a temporary name beside its place; gone unless committed.
+class NewFile {
 public:
-    explicit NewImage(const fs::path& target)
+    explicit NewFile(const fs::path& target)
         : target_(target),
           temporary_(target.parent_path() /
                      fs::u8path("." + target.filename().u8string() + "." + host::HostFile::randomHex(16) + ".tmp")),
@@ -197,14 +198,15 @@ public:
     {
         if (!file_) throw failure("cannot create", std::strerror(errno));
     }
-    ~NewImage()
+    ~NewFile()
     {
         file_.reset();
         std::error_code ec;
         if (!committed_) fs::remove(temporary_, ec);
+        if (!old_.empty()) fs::remove(old_, ec);
     }
-    NewImage(const NewImage&) = delete;
-    NewImage& operator=(const NewImage&) = delete;
+    NewFile(const NewFile&) = delete;
+    NewFile& operator=(const NewFile&) = delete;
 
     void write(const uint8_t* data, std::size_t n)
     {
@@ -231,6 +233,28 @@ public:
         committed_ = true;
     }
 
+    // Before commit(): a copy of the file that is there, for undo().
+    void keepOld()
+    {
+        std::error_code ec;
+        if (!fs::exists(target_, ec)) return;
+        const fs::path copy = fs::path(temporary_).replace_extension(".old");
+        fs::copy_file(target_, copy, ec);
+        if (ec) throw failure("cannot copy", ec.message());
+        old_ = copy;
+        const fs::file_time_type written = fs::last_write_time(target_, ec);
+        if (!ec) fs::last_write_time(old_, written, ec);
+    }
+    // After commit(): the place as it was before.  False when it is not.
+    bool undo()
+    {
+        std::error_code ec;
+        if (old_.empty()) fs::remove(target_, ec);
+        else host::HostFile::replace(old_, target_, ec);
+        if (!ec) old_.clear();
+        return !ec;
+    }
+
 private:
     MonitorError failure(const char* what, const std::string& why) const
     {
@@ -240,6 +264,7 @@ private:
 
     fs::path target_;
     fs::path temporary_;
+    fs::path old_;
     host::UniqueFile file_;
     long long length_ = 0;
     bool committed_ = false;
@@ -326,8 +351,6 @@ SaveFileImportPlan SimulatorSession::planSaveFileImport(const std::string& path,
     std::string why;
     if (!fs::is_directory(folder, ec)) {
         plan.problem = "folder \"" + folder.u8string() + "\" does not exist";
-    } else if (fs::is_directory(fs::u8path(plan.image), ec) || fs::is_directory(config, ec)) {
-        plan.problem = (fs::is_directory(config, ec) ? plan.config : plan.image) + " is a folder";
     } else if (plan.image == plan.config) {
         plan.problem = "the image cannot have the ending .sim";
     } else if (sameFile(plan.image, source) || sameFile(plan.config, source)) {
@@ -335,12 +358,21 @@ SaveFileImportPlan SimulatorSession::planSaveFileImport(const std::string& path,
     } else if (plan.imageExists && !(machineConstructed() && sameFile(plan.image, fullPath(definition_.volumePath))) &&
                storage::BlankMedia::inUse(plan.image, why)) {
         plan.problem = plan.image + " is in use by another emulator (" + why + ")";
-    } else {
+    } else if (plan.problem = replaceProblem(plan.image, plan.config); plan.problem.empty()) {
         const fs::space_info space = fs::space(folder, ec);
         if (!ec && space.available < static_cast<std::uintmax_t>(m.diskBytes))
             plan.problem = fmt::format("not enough space for {} in {}", diskSize(m.diskBytes), folder.u8string());
     }
     return plan;
+}
+
+std::string SimulatorSession::replaceProblem(const std::string& image, const std::string& config) const
+{
+    std::string why;
+    const bool attached = machineConstructed() && sameFile(image, fullPath(definition_.volumePath));
+    if (!host::HostFile::mayReplace(fs::u8path(image), attached, why)) return image + " " + why;
+    if (!host::HostFile::mayReplace(fs::u8path(config), false, why)) return config + " " + why;
+    return {};
 }
 
 SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportRequest& request)
@@ -360,8 +392,9 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
     result.config = plan.config;
     const std::string& name = plan.inspection.machine.name;
     host::runTask(host::TaskKind::Import, name, [&] {
-        // Everything that can fail in the file fails before anything changes.
-        NewImage image(fs::u8path(plan.image));
+        // Everything that can fail fails before anything changes: both files
+        // are complete under temporary names, and may take their places.
+        NewFile image(fs::u8path(plan.image)), config(fs::u8path(plan.config));
         const std::vector<SspStation> ssp = withFile(path, [&] {
             Source source(path, request.machine);
             host::TaskProgress progress;
@@ -377,6 +410,16 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
             return source.ssp;
         });
         image.finish();
+        EmulatorConfig machine;
+        machine.volumePath = plan.image;
+        machine.stations = mapStations(ssp);
+        machine.normalize();
+        const std::string commands = ConfigurationRenderer::renderReplay(machine);
+        config.write(reinterpret_cast<const uint8_t*>(commands.data()), commands.size());
+        config.finish();
+        if (const std::string problem = replaceProblem(plan.image, plan.config); !problem.empty())
+            throw fileError(path, problem);
+        config.keepOld();
         host::OperatorIo::current().cancellation().check();
 
         if (machineConstructed()) {
@@ -387,21 +430,30 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
         std::error_code ec;
         if (fs::exists(fs::u8path(plan.image), ec) && storage::BlankMedia::inUse(plan.image, why))
             throw fileError(path, plan.image + " is in use by another emulator (" + why + ")");
-        image.commit();
+        // The disk goes last: its old image cannot be brought back.
+        config.commit();
+        try {
+            image.commit();
+        } catch (const MonitorError& e) {
+            if (config.undo()) throw;
+            throw fileError(path, e.failure().reason + "; " + plan.config + " is new");
+        }
         host::print("imported: disk0, {}\n", diskSize(plan.inspection.machine.diskBytes));
         for (const std::string& printer : plan.inspection.printers) host::print("imported: printer {}\n", printer);
 
         // Media of the configuration being replaced.
         if (!definition_.diskettePath.empty()) executeTokens({"detach", "diskette0"});
         if (definition_.tape && !definition_.tape->path.empty()) executeTokens({"detach", "tape0"});
-        EmulatorConfig machine;
-        machine.volumePath = plan.image;
-        machine.stations = mapStations(ssp);
-        definition_.volumePath = plan.image;   // it need not be opened and described again
-        for (const configuration::ConfigProblem& p : applyConfiguration(std::move(machine)))
-            result.warnings.push_back(p.message);
-        writeConfig(plan.config);
-        saved_.back().opened = true;
+        const std::string volume = std::exchange(definition_.volumePath, plan.image);   // it need not be described again
+        try {
+            for (const configuration::ConfigProblem& p : applyConfiguration(std::move(machine)))
+                result.warnings.push_back(p.message);
+        } catch (const std::exception&) {
+            definition_.volumePath = volume;
+            throw;
+        }
+        saved_.push_back({plan.config, currentSettings(), true});
+        host::print("configuration saved to {}\n", plan.config);
     });
     return result;
 }
