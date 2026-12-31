@@ -601,6 +601,8 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
         throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d.title,
                                        d.blockedBy, d.id),
                            fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
+    if (microcodeCsp(d) && d.setup.empty())
+        throw MonitorError(fmt::format("{} has no CSP setup steps yet and cannot be installed", d.id));
     if (!configuration::ModelTable::isKnown(d.model) ||
         !configuration::CspTypeTable::supportsModel(d.cspType, d.model))
         throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d.title, d.model));

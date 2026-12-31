@@ -260,18 +260,28 @@ TEST_CASE("autoinstall on the microcode CSP: nothing changes until the media, RO
     Scratch dir;
     QuietIo io;
     NoSavedFirmware home(dir);
-    const install::ReleaseDefinition d = microcodeRelease(dir);
+    install::ReleaseDefinition d = microcodeRelease(dir);
     const fs::path disk = dir.path / "disk.img";
     dataDisk(disk, d.diskSizes[1]);
     Session session(dir);
     monitor::SimulatorSession& s = session.s;
     const auto refused = [&] {
-        const std::string e = errorOf([&] { Access::install(s, d, requestFor(disk.u8string())); });
+        monitor::AutoInstallRequest request = requestFor(disk.u8string());
+        request.force = true;
+        const std::string e = errorOf([&] { Access::install(s, d, request); });
         CHECK(first4(disk) == "data");
         CHECK(s.definition().cspType == "advanced36");
         CHECK(s.definition().volumePath.empty());
         return e;
     };
+    // Blocked, its setup not known: --force does not help.
+    const install::CspSetup setup = d.setup;
+    d.setup = {};
+    d.status = install::ReleaseStatus::Blocked;
+    CHECK(refused() == "t1-csp has no CSP setup steps yet and cannot be installed");
+    d.setup = setup;
+    d.status = install::ReleaseStatus::Works;
+
     // Offline with no ROS anywhere.
     CHECK(refused().find("8264791.bin is not in the cache") != std::string::npos);
 
