@@ -46,6 +46,7 @@ SSP does not use. Such a station keeps SIM/36's default; set it with
 
 The machine can have been saved with any `DTACPR` value: `*NO`, `*LOW`,
 `*MEDIUM`, `*HIGH` or `*ZLIB`.
+`*MEDIUM` and `*ZLIB` have not been tried with a save file that OS/400 wrote.
 
 Transfer the save file in binary. `savf` checks every record's checksum. It
 refuses a machine whose disk segments it cannot put in order, and a disk size

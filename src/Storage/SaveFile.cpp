@@ -540,13 +540,13 @@ private:
         }
     }
 
-    // 12-bit codes up to a zero or the end; byte 0 is the version, and the
+    // 12-bit codes up to a zero or until none is left; byte 0 is the version, and the
     // unpacked length is there again at 8.
     void unpackMedium(std::vector<uint8_t>& out, std::size_t unpacked)
     {
         if (in_[0] != 2 || be32(in_.data() + 8) != unpacked) damaged();
         bit_ = kDataStart * 8;
-        const auto code = [&] { return in_.size() * 8 - bit_ < 8 ? 0 : static_cast<int>(bits(12)); };
+        const auto code = [&] { return in_.size() * 8 - bit_ < 12 ? 0 : static_cast<int>(bits(12)); };
         const auto dictionary = std::make_unique<TerseStrings>();
         TerseStrings& strings = *dictionary;
         for (int current = code(); current != 0;) {

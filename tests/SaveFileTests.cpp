@@ -332,14 +332,17 @@ Bytes mediumBlock(const Bytes& data, std::size_t& i)
         // No code is left for the next string: end the block here.
         if (i < end && !dictionary.add(code, data[i])) break;
     }
-    codes.push_back(0);
+    // The end is a zero code, or where the codes fill whole bytes a padding byte.
+    const bool padded = codes.size() % 2 == 0;
+    if (!padded) codes.push_back(0);
     Bytes block(12);
     block[0] = 2;
     putBe32(block.data() + 8, static_cast<uint32_t>(i - start));
     for (std::size_t k = 0; k < codes.size(); k += 2) {
-        const int a = codes[k], b = k + 1 < codes.size() ? codes[k + 1] : 0;
+        const int a = codes[k], b = codes[k + 1];
         for (const int v : {a >> 4, (a << 4) | (b >> 8), b}) block.push_back(static_cast<uint8_t>(v));
     }
+    if (padded) block.push_back(0);
     return block;
 }
 
