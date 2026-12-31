@@ -349,7 +349,8 @@ bool TwinaxWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t>
     if (!takeAnswer(in)) return false;
     host::ConsoleDisplay& image = deviceDisplay();
     std::lock_guard<std::mutex> lock(gate_);
-    if (mode == 0x21) {
+    // DW/36 reads its editor with an ordinary read when Help has ended.
+    if (mode == 0x21 || image.textMode()) {
         image.setCursor(in.row, in.col);
         stream = image.buildInput(in.aid);
         image.clearPending();

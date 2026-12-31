@@ -349,6 +349,33 @@ TEST_CASE("twinax controller: a text screen is typed on")
     CHECK(console.cursor() == 2 * 80 + 4);
 }
 
+TEST_CASE("twinax controller: an ordinary read of a text screen has its changed lines")
+{
+    Bus b;
+    Station& console = b.plug(0);
+    b.put(0, Bytes{0x04, 0x40, 0x04, 0xF3, 0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x50, 0x00, 0x10,
+                   0x00, 0x1C, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x00, 0x00, 0x03, 0x00, 0x02,
+                   0x10, 0x80, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01, 0x20, 0x0C}, false);
+    b.put(0, Bytes{0x04, 0x52, 0x00, 0x00}, true);
+    b.run(1500);
+    REQUIRE(console.typeText("ab"));
+    b.run(500);
+    Bytes enter;
+    REQUIRE(Station::keyCodes("Enter", enter));
+    console.pressKeys(enter);
+    b.run(200);
+    auto& s = *b.stations[0];
+    uint16_t cursor = 0;
+    uint8_t aid = 0;
+    REQUIRE(s.tryTakeInputStatus(cursor, aid));
+    REQUIRE(s.tryCompleteInviteResponse());
+    Bytes sent;
+    REQUIRE(s.tryTakeInputFields(0x42, sent));
+    REQUIRE(sent.size() == 3 + 12 + 14 + 80 + 16);
+    CHECK(sent[6] == 0x32);
+    CHECK(Bytes(sent.begin() + 30, sent.begin() + 32) == Bytes{0x81, 0x82});
+}
+
 TEST_CASE("twinax controller: Attn is a request, not input")
 {
     Bus b;

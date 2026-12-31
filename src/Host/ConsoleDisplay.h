@@ -256,6 +256,9 @@ public:
     // Drop the typed values and the MDTs after a record is sent, exactly as
     // a display does when it transmits.
     void clearPending();
+    // The changed lines a display sent from its text screen: they stay on it,
+    // and a Save Screen that follows has them.
+    void takeTextInput(const std::vector<uint8_t>& record);
     // AID codes an operator can send from the monitor.
     static bool tryParseAid(const std::string& name, uint8_t& aid);
 
