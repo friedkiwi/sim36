@@ -119,6 +119,8 @@ own. A key does one thing, and a function can have several keys.
 | Home, End | Home, end of the text in the field |
 | Alt+F1, Ctrl+P, Pause | Help, Print, Clear |
 | Alt+Insert, Alt+End | Dup, Erase Input |
+| Alt+B, Alt+U, Alt+W, Alt+J | In DisplayWrite/36: bold, underline, word underline, end of these |
+| Alt+S, Alt+P | In DisplayWrite/36: stop code, page end |
 
 Each station's tab has a toolbar with Attn, SysRq, Reset, Field Exit and
 Cancel. Cancel is PF19, the command key SSP's displays give it.
@@ -320,5 +322,4 @@ an incomplete disk and keeps its downloads.
    tabs; Network Terminals; Printers; Configuration, downloads and
    the wizard; the Operator Panel.
 
-Not included: other platforms, 32-bit Windows, dark mode, SSP's spool queue,
-typing in DisplayWrite/36 editing screens.
+Not included: other platforms, 32-bit Windows, dark mode, SSP's spool queue.

@@ -280,26 +280,97 @@ TEST_CASE("display terminal: locked, no key does anything")
     CHECK(d.row(5, 11, 1) == "A");
 }
 
-TEST_CASE("display terminal: a text screen is shown and takes an AID, not typing")
+namespace {
+
+Bytes sized(Bytes field)
+{
+    field[0] = static_cast<uint8_t>(field.size() >> 8);
+    field[1] = static_cast<uint8_t>(field.size());
+    return field;
+}
+
+// WRITE TEXT SCREEN of one line on row 3 that ends the page, the cursor at
+// its column `col`.
+Bytes writeLetter(const std::string& s, uint8_t col)
+{
+    Bytes line = Bytes{0x00, 0x80, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x00, 0x00, 0x01, 0x20} + text(s) + Bytes{0x0C};
+    line[0] = static_cast<uint8_t>(line.size());
+    return sized(Bytes{0x00, 0x00, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x00, 0x00, 0x03, 0x00, col} + line);
+}
+
+const Bytes kReadText = {0x04, 0xF3, 0x00, 0x08, 0xD9, 0x32, 0x00, 0x80, 0x00, 0x00};
+
+Bytes letter(const std::string& s, uint8_t col)
+{
+    return Bytes{0x04, 0x40, 0x04, 0xF3, 0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x50, 0x00, 0x10} +
+           writeLetter(s, col) + Bytes{0x00, 0x07, 0xD9, 0x33, 0x00, 0xA7, 0x00} + kReadText;
+}
+
+}  // namespace
+
+TEST_CASE("display terminal: a text screen is typed on")
 {
     Display d;
-    Bytes line = {0x00, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x03, 0x02, 0x00, 0x01};
-    line = line + text("Letter");
-    line[0] = static_cast<uint8_t>(line.size());
-    Bytes write = Bytes{0x00, 0x00, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x40, 0x00, 0x03, 0x00, 0x02} + line;
-    write[1] = static_cast<uint8_t>(write.size());
-    d.receive(Opcode::PutGet, Bytes{0x04, 0x40, 0x04, 0xF3, 0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00,
-                                    0x50, 0x00, 0x10} +
-                                  write + Bytes{0x04, 0xF3, 0x00, 0x08, 0xD9, 0x32, 0x00, 0x80, 0x00, 0x00});
-    std::string shown = d.row(3, 1, 80);
-    CHECK(shown.find("Letter") != std::string::npos);
-    d.type("A");
+    d.receive(Opcode::PutGet, letter("Letter", 8));
+    CHECK(d.row(3, 2, 6) == "Letter");
+    CHECK(d.cursorRow() == 3);
+    CHECK(d.cursorCol() == 8);
+    CHECK(d.terminal.picture().inserting);
+    d.type("s");
+    CHECK(d.row(3, 2, 7) == "Letters");
+    d.terminal.pointTo(2 * 80 + 1);
+    d.terminal.key(Key::Right);
+    d.terminal.key(Key::Backspace);
+    CHECK(d.row(3, 2, 7) == "etters ");
+    d.terminal.endOfField();
+    CHECK(d.cursorCol() == 8);
+    d.terminal.key(Key::Dup);
     CHECK(d.terminal.picture().error);
     d.terminal.key(Key::Reset);
-    d.terminal.function(3);
-    REQUIRE(d.last().size() >= 7);
-    CHECK(d.last()[2] == 0x33);
-    CHECK(d.last()[6] == 0x32);
+    CHECK(d.sent.empty());
+
+    d.terminal.function(7);
+    const Bytes answer = d.last();
+    REQUIRE(answer.size() == 3 + 12 + 14 + 80 + 16);
+    CHECK(Bytes(answer.begin(), answer.begin() + 3) == Bytes{3, 8, 0x37});
+    CHECK(answer[6] == 0x32);
+}
+
+TEST_CASE("display terminal: what is typed while the program splits a line comes after it")
+{
+    Display d;
+    d.receive(Opcode::PutGet, letter("", 2));
+    d.terminal.paste(U"one\r\ntwo");
+    REQUIRE(d.sent.size() == 1);
+    CHECK(d.last()[2] == 0xEF);
+    CHECK(d.row(3, 2, 6) == "one   ");
+    d.receive(Opcode::PutGet, Bytes{0x04, 0xF3} + writeLetter("", 2) + kReadText);
+    CHECK(d.row(3, 2, 3) == "two");
+    CHECK(d.cursorCol() == 5);
+
+    // After a key of the operator's the keyboard is locked as ever.
+    d.terminal.aid(0xF1);
+    d.type("x");
+    d.receive(Opcode::PutGet, Bytes{0x04, 0xF3} + writeLetter("two", 5) + kReadText);
+    CHECK(d.row(3, 2, 4) == "two ");
+}
+
+TEST_CASE("display terminal: the text screen's functions for Cmd and a letter")
+{
+    Display d;
+    CHECK_FALSE(d.terminal.textFunction('U'));
+    d.receive(Opcode::PutGet, letter("", 2));
+    CHECK(d.terminal.textFunction('U'));
+    d.type("A");
+    CHECK(d.terminal.textFunction('J'));
+    d.type("B");
+    const DisplayTerminal::Picture p = d.terminal.picture();
+    CHECK(p.cells[2 * 80 + 2].look.underline);
+    CHECK_FALSE(p.cells[2 * 80 + 4].look.underline);
+    CHECK_FALSE(d.terminal.textFunction('Q'));
+    CHECK(d.terminal.textFunction('P'));
+    REQUIRE_FALSE(d.sent.empty());
+    CHECK(d.last()[2] == 0xE7);
 }
 
 TEST_CASE("display terminal: on its station, across machines")

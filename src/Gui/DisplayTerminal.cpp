@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "Devices/TextKeys.h"
 #include "Host/DataStream5250.h"
 #include "Storage/Ebcdic.h"
 
@@ -15,6 +16,10 @@ using Flags = host::WorkstationRecordFlags;
 namespace {
 
 constexpr uint8_t kDupCharacter = 0x1C;
+
+// What DisplayWrite/36's editor puts in the text.
+constexpr uint8_t kNormal = 0x20, kBold = 0x22, kUnderline = 0x24, kWordUnderline = 0x1D, kStopCode = 0x1E;
+constexpr uint8_t kAidPageEnd = 0xE7;
 
 bool isAttribute(uint8_t b) { return (b & 0xE0) == 0x20; }
 
@@ -69,6 +74,11 @@ void DisplayTerminal::act(F&& work)
     if (send)
         for (const Record& r : out) send(r);
     if (changed_) changed_();
+}
+
+DisplayTerminal::DisplayTerminal(std::function<void()> changed) : changed_(std::move(changed))
+{
+    devices::editTextScreen(screen_, text_);
 }
 
 // ---- the machine's side ----------------------------------------------------------
@@ -149,7 +159,7 @@ void DisplayTerminal::apply(const std::vector<uint8_t>& data)
     if (data.empty()) return;
     screen_.apply(data.data(), static_cast<int>(data.size()));
     text_.apply(data);
-    if (text_.textMode()) screen_.showText(text_.copyScreenBytes(), text_.cursorRow(), text_.cursorCol());
+    devices::showTextScreen(screen_, text_);
 }
 
 // Which read command the record ends with, for the form of the answer.
@@ -186,6 +196,7 @@ void DisplayTerminal::restoreScreen(const std::vector<uint8_t>& data)
     }
     const auto kept = std::find_if(saved_.rbegin(), saved_.rend(), [&](const Saved& s) { return s.body == data; });
     if (kept != saved_.rend()) text_.restoreState(kept->text);
+    if (screen_.text()) devices::showTextScreen(screen_, text_);
 }
 
 void DisplayTerminal::collect()
@@ -240,6 +251,23 @@ bool DisplayTerminal::type(char32_t character)
     return true;
 }
 
+bool DisplayTerminal::textFunction(char letter)
+{
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        if (!screen_.text()) return false;
+    }
+    switch (letter) {
+    case 'B': operate(Key::Character, kBold); return true;
+    case 'U': operate(Key::Character, kUnderline); return true;
+    case 'W': operate(Key::Character, kWordUnderline); return true;
+    case 'J': operate(Key::Character, kNormal); return true;
+    case 'S': operate(Key::Character, kStopCode); return true;
+    case 'P': aid(kAidPageEnd); return true;
+    default: return false;
+    }
+}
+
 bool DisplayTerminal::typable(int position) const
 {
     for (const auto& f : screen_.fields())
@@ -251,6 +279,10 @@ void DisplayTerminal::endOfField()
 {
     act([&] {
         if (locked_) return;
+        if (screen_.text()) {
+            screen_.operate(Key::End);
+            return;
+        }
         const int at = screen_.cursor();
         for (const auto& f : screen_.fields()) {
             if (f.bypass() || at < f.start || at >= f.start + f.length) continue;
@@ -271,7 +303,7 @@ void DisplayTerminal::pointTo(int position)
     act([&] {
         if (locked_ || position < 0 || position >= screen_.size()) return;
         // Out of insert mode, in which the cursor cannot leave the field.
-        if (screen_.inserting()) screen_.operate(Key::Reset);
+        if (screen_.inserting() && !screen_.text()) screen_.operate(Key::Reset);
         screen_.pointTo(position);
     });
 }
@@ -279,7 +311,20 @@ void DisplayTerminal::pointTo(int position)
 void DisplayTerminal::paste(const std::u32string& text)
 {
     act([&] {
-        if (locked_ || screen_.inhibited()) return;
+        if (locked_) return;
+        if (screen_.text()) {
+            for (const char32_t c : text) {
+                if (c == U'\r') continue;
+                const uint8_t b = encode(c);
+                if (c == U'\n') screen_.operate(Key::FieldExit);
+                else if (c == U'\t') screen_.operate(Key::Tab);
+                else screen_.operate(Key::Character, b != 0 ? b : storage::Ebcdic::kSubstitute);
+                if (screen_.inError()) break;
+            }
+            collect();
+            return;
+        }
+        if (screen_.inhibited()) return;
         if (screen_.inserting()) screen_.operate(Key::Reset);
         const int column = screen_.cursor() % screen_.cols();
         int row = screen_.cursor() / screen_.cols(), at = screen_.cursor();

@@ -245,7 +245,10 @@ bool TerminalPage::translate(MSG& m)
     if (m.message == WM_KEYUP && m.wParam == VK_APPS) return settings_.keys.find({VK_APPS}) != StationKey::None;
     const std::optional<KeyChord> chord = reader_.read(m);
     const StationKey key = chord ? settings_.keys.find(*chord) : StationKey::None;
-    if (key == StationKey::None) return false;
+    if (key == StationKey::None)
+        // DisplayWrite/36's own keys: "ALT B-Y" in its legend.
+        return chord && chord->alt && chord->code >= 'A' && chord->code <= 'Z' &&
+               terminal_->textFunction(static_cast<char>(chord->code));
     perform(key);
     return true;
 }

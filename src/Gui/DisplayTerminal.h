@@ -5,8 +5,7 @@
 // through the function given to `connect`: cursor, AID and fields for a
 // read, Attn and Sys Req, and the answers to Save Screen and Read Screen.
 // TwinaxScreen has the screen, the format table and the field rules;
-// ConsoleDisplay decodes DisplayWrite/36's text screens, which are shown and
-// answer an AID but cannot be typed on.
+// ConsoleDisplay has DisplayWrite/36's text screens and edits them.
 //
 // Threads: any thread may call anything here.  Records are sent, and
 // `changed` is called, with no lock held.
@@ -59,7 +58,7 @@ public:
     };
 
     // `changed`: there is something new to draw.  On the thread that did it.
-    explicit DisplayTerminal(std::function<void()> changed) : changed_(std::move(changed)) {}
+    explicit DisplayTerminal(std::function<void()> changed);
 
     // ---- the machine's side
     // Put the terminal on its station, unless it is there already or the
@@ -83,9 +82,13 @@ public:
     bool type(char32_t character);
     // The cell after the last character of the field.
     void endOfField();
+    // The function a text screen (DisplayWrite/36's editor) has for Cmd and a
+    // letter.  False when it is not one, or not such a screen.
+    bool textFunction(char letter);
     void pointTo(int position);
     // Types into the input fields from the cursor on.  A new line goes on
-    // below, in the column of the first; what falls outside is left out.
+    // below, in the column of the first; what falls outside is left out.  On
+    // a text screen it ends the line, as Field Exit does.
     void paste(const std::u32string& text);
     // The rectangle between two cells, a line a row.
     std::u16string copy(int from, int to) const;

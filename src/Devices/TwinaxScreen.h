@@ -14,8 +14,11 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sim36::devices {
@@ -54,8 +57,10 @@ public:
     bool requestPending() const { return request_ != Request::None; }
     void setMessageWaiting(bool on) { messageWaiting_ = on; }
     // A text (word processing) screen: 24 x 80 cells painted by someone
-    // else.  There is no format table; only the AID keys mean anything.
-    void showText(const std::vector<uint8_t>& cells, int row, int col);
+    // else, who also has the editing keys (setTextKeys).  There is no format
+    // table.
+    void showText(const std::vector<uint8_t>& cells, int row, int col, bool inserting = false);
+    bool text() const { return text_; }
     // Lines of text over a cleared screen, with the keyboard locked.
     void showLines(const std::vector<std::string>& lines);
     // Switched off, or the session ended.  The message-waiting light stays.
@@ -77,12 +82,21 @@ public:
     // means, without a scan code or shift state.
     enum class Key {
         None, Character, Aid, Attention, SystemRequest, Reset, FieldExit, FieldPlus, FieldMinus, Tab, Backtab, Backspace,
-        NewLine, Home, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
+        NewLine, Home, End, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
     };
     static constexpr uint8_t kAidEnter = 0xF1, kAidHelp = 0xF3, kAidRollDown = 0xF4, kAidRollUp = 0xF5, kAidPrint = 0xF6,
                              kAidRecordBackspace = 0xF8, kAidClear = 0xBD, kAidAutoEnter = 0x3F;
     // The AID of PF1 to PF24.
     static uint8_t functionAid(int n) { return static_cast<uint8_t>(n <= 12 ? 0x30 + n : 0xB0 + n - 12); }
+    // What a key does on a text screen: it sends an AID, is an operator
+    // error, or neither.  The function shows the screen anew itself.  Keys
+    // pressed while the program answers such an AID wait for it.
+    struct TextAnswer {
+        uint8_t aid = 0;
+        int error = 0;
+    };
+    using TextKeys = std::function<TextAnswer(Key key, uint8_t value)>;
+    void setTextKeys(TextKeys keys) { textKeys_ = std::move(keys); }
     // `value` is Character's EBCDIC byte or Aid's AID.
     void operate(Key key, uint8_t value = 0) { press({key, value}); }
     // Put the cursor on a cell, as the cursor keys would.
@@ -156,6 +170,7 @@ private:
     static KeyMeaning enhancedKey(uint8_t code, bool shift, bool lock, bool alt);
     bool shiftKey(uint8_t code);
     void press(const KeyMeaning& k);
+    void textKey(const KeyMeaning& k);
     void type(uint8_t b);
     void fieldExit(Key how);
     void duplicate();
@@ -195,6 +210,9 @@ private:
     bool locked_ = true;
     bool reading_ = false;
     bool text_ = false;
+    TextKeys textKeys_;
+    bool keepsKeys_ = false;      // the AID outstanding is a text key's
+    std::deque<KeyMeaning> kept_;
     uint8_t aid_ = 0;             // pressed, and not yet read
     std::optional<Input> input_;
     Request request_ = Request::None;
