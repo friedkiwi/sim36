@@ -770,6 +770,51 @@ TEST_CASE("r4-csp runs Release 4's own customer setup and installs the programs 
     CHECK(d->knownDamage.size() == native->knownDamage.size());
 }
 
+TEST_CASE("r3-csp and r2-csp run Release 3's customer setup and install the programs of r3 and r2")
+{
+    auto has = [](const ReleaseDefinition& r, const std::string& text) {
+        return std::any_of(r.steps.begin(), r.steps.end(), [&](const Step& s) { return s.text == text; });
+    };
+    for (const std::string id : {"r3", "r2"}) {
+        INFO(id);
+        const ReleaseDefinition* d = findRelease(id + "-csp");
+        const ReleaseDefinition* native = findRelease(id);
+        REQUIRE(d != nullptr);
+        REQUIRE(native != nullptr);
+        CHECK(d->mainStorageKb == 1024);
+        CHECK(native->mainStorageKb == 0);
+        REQUIRE_FALSE(d->diskSizes.empty());
+        CHECK(d->diskSizes.front() == 60LL << 20);
+        // Release 2 has a DSKT02 of its own.
+        const std::string prefix = id == "r2" ? "setup " : "";
+        CHECK(d->setup.volume == prefix + "DSKT01");
+        for (const auto& v : std::map<std::string, std::string>{{"DSKT01", "028"}, {"DSKT02", "029"}, {"DSKT03", "030"}}) {
+            INFO(v.first);
+            REQUIRE(d->volume(prefix + v.first) != nullptr);
+            CHECK(d->volume(prefix + v.first)->member == "S36_R03/S36_" + v.second + ".IMD");
+        }
+        std::vector<std::string> operatorDid;
+        for (const Step& s : d->setup.steps)
+            if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+        CHECK(operatorDid == std::vector<std::string>{"18", "21", "2", "3", "1", "1", prefix + "DSKT02",
+                                                      prefix + "DSKT03", prefix + "DSKT02", prefix + "DSKT03",
+                                                      prefix + "DSKT01", "2"});
+        REQUIRE(d->programs.size() == native->programs.size());
+        for (std::size_t i = 0; i < d->programs.size(); ++i) {
+            CHECK(d->programs[i].name == native->programs[i].name);
+            CHECK(d->programs[i].skipped == native->programs[i].skipped);
+        }
+    }
+    // Only Release 2 finds another release's microcode on the disk.
+    CHECK_FALSE(has(*findRelease("r3-csp"), "functional microcode"));
+    CHECK_FALSE(has(*findRelease("r3-csp"), "SYS-3922"));
+    CHECK(has(*findRelease("r2-csp"), "functional microcode"));
+    CHECK(has(*findRelease("r2-csp"), "SYS-3922"));
+    CHECK(findRelease("r3-csp")->volume("DSKT24") == nullptr);
+    CHECK(findRelease("r2-csp")->volume("DSKT02")->file == "S36_1016.IMD");
+    CHECK(findRelease("r2")->volume("DSKT02")->file == "S36_1013.IMD");
+}
+
 TEST_CASE("volume keys and requests")
 {
     CHECK(sameVolumeKey("2", "02"));

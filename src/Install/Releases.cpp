@@ -1287,7 +1287,8 @@ struct SetupMenus {
     std::string keyboard = "23";   // United States
     std::vector<SetupMenu> beforeLocation;
     std::vector<SetupMenu> afterLocation;
-    std::string features = "Configuration Verification - Features Installed";
+    std::string features = "Configuration Verification - Features Installed";   // empty: not shown
+    std::string volumePrefix;      // before DSKT01-03 in the setup diskettes' keys
 };
 
 // The 5362's customer setup, answered as a US customer: United States for
@@ -1297,16 +1298,16 @@ struct SetupMenus {
 CspSetup customerSetup(const SetupMenus& menus = {})
 {
     CspSetup c;
-    c.volume = "DSKT01";
+    c.volume = menus.volumePrefix + "DSKT01";
     c.option = "1000";
     auto choose = [&c](const std::string& menu, const std::string& option, int seconds, const std::string& what) {
         c.steps.push_back(wait(menu, seconds, what));
         c.steps.push_back(command(option, ""));
         c.steps.push_back(press("Enter"));
     };
-    auto diskette = [&c](const std::string& request, const std::string& volume, const std::string& what) {
+    auto diskette = [&c, &menus](const std::string& request, const std::string& volume, const std::string& what) {
         c.steps.push_back(wait(request, 1200, what));
-        c.steps.push_back(Step{StepKind::InsertVolume, volume, "", 0, ""});
+        c.steps.push_back(Step{StepKind::InsertVolume, menus.volumePrefix + volume, "", 0, ""});
         c.steps.push_back(press("Enter"));
     };
     choose("DOCUMENTATION GROUP SELECTION MENU", "18", 1800, "testing the 5362 and loading its customer setup");
@@ -1315,7 +1316,7 @@ CspSetup customerSetup(const SetupMenus& menus = {})
     choose("Computer Location", "3", 300, "");
     for (const SetupMenu& m : menus.afterLocation) choose(m.menu, m.option, 300, "");
     choose("Is the following configuration list correct", "1", 300, "");
-    choose(menus.features, "1", 300, "");
+    if (!menus.features.empty()) choose(menus.features, "1", 300, "");
     choose("No Feature will be installed", "1", 300, "");
     diskette("Insert diskette 2.", "DSKT02", "writing the CSP microcode to the fixed disk");
     diskette("Insert diskette 3.", "DSKT03", "");
@@ -1367,14 +1368,63 @@ CspRoute release4Route()
     return r;
 }
 
-// A release whose installation on the microcode CSP is not confirmed.
-CspRoute unconfirmedRoute()
+// The setup diskettes of Release 3.00 (S36_028-030), for Releases 3 and 2.
+// Their self-test and Release 2's run with at most 1024K.  `prefix` tells
+// them from a release's own DSKT02.
+CspRoute release3Setup(const std::string& prefix)
 {
     CspRoute r;
+    r.volumes = {
+        {prefix + "DSKT01", "S36_R03.zip", "S36_R03/S36_028.IMD", ""},
+        {prefix + "DSKT02", "S36_R03.zip", "S36_R03/S36_029.IMD", ""},
+        {prefix + "DSKT03", "S36_R03.zip", "S36_R03/S36_030.IMD", ""},
+    };
+    SetupMenus menus;
+    menus.keyboard = "21";
+    menus.beforeLocation = {{"Multinational Character Set Selection", "2"}};
+    menus.features.clear();
+    menus.volumePrefix = prefix;
+    r.setup = customerSetup(menus);
+    r.mainStorageKb = 1024;
     r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
+    r.microcodeAnswer = "N";
     r.status = ReleaseStatus::Blocked;
     r.blockedBy = kNotConfirmed;
     return r;
+}
+
+// Release 3 on the 5362: the Reload asks for DSKT02, not the 5360's DSKT24,
+// and the setup diskettes write its own microcode, so it does not ask about it.
+ReleaseDefinition release3Csp()
+{
+    ReleaseDefinition d = release3();
+    d.volumes.erase(std::remove_if(d.volumes.begin(), d.volumes.end(),
+                                   [](const VolumeSource& v) { return v.key == "DSKT24"; }),
+                    d.volumes.end());
+    d.files.erase(std::remove_if(d.files.begin(), d.files.end(),
+                                 [](const MediaFile& f) { return f.name == "S36_MCODE_DISKT24.IMD"; }),
+                  d.files.end());
+    CspRoute r = release3Setup("");
+    r.microcodeQuestion = false;
+    return withCsp(d, r);
+}
+
+// Release 2 on the 5362: its own setup diskettes offer no customer setup, so
+// Release 3's prepare the disk.  SSP reports the two levels (SYS-3922) and
+// loads its own DSKT02: S36_1016, the 5362's; S36_1013 is the 5360's.
+ReleaseDefinition release2Csp()
+{
+    ReleaseDefinition d = release2();
+    for (MediaFile& f : d.files)
+        if (f.name == "S36_1013.IMD")
+            f = bits("System/DSKT/S36_1016.IMD", "e85f2c8b70af029b1290a57e6b964c589007998775e58662d26e07ff8377d927",
+                     925523);
+    for (VolumeSource& v : d.volumes)
+        if (v.key == "DSKT02") v.file = "S36_1016.IMD";
+    CspRoute r = release3Setup("setup ");
+    r.files = {release3().files.front()};   // S36_R03.zip
+    r.levelMessage = true;
+    return withCsp(d, r);
 }
 
 std::vector<ReleaseDefinition> build()
@@ -1391,8 +1441,8 @@ std::vector<ReleaseDefinition> build()
             release4(),
             release5(),
             release51(),
-            withCsp(release2(), unconfirmedRoute()),
-            withCsp(release3(), unconfirmedRoute()),
+            release2Csp(),
+            release3Csp(),
             withCsp(release4(), r4),
             withCsp(release5(), r5),
             withCsp(release51EightInch(), release5Route())};
@@ -1445,10 +1495,11 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
                                          return s.kind == StepKind::Answer && s.text == "functional microcode";
                                      }),
                       d.steps.end());
-    // The setup wrote microcode, so SSP reports no microcode level error.
+    // The setup wrote microcode, so SSP reports a microcode level error only
+    // when that microcode is another release's.
     const auto level = std::find_if(d.steps.begin(), d.steps.end(),
                                     [](const Step& s) { return s.kind == StepKind::WaitScreen && s.text == "SYS-3922"; });
-    if (level != d.steps.end()) d.steps.erase(level, level + 2);
+    if (level != d.steps.end() && !route.levelMessage) d.steps.erase(level, level + 2);
     // Enter at the end of CNFIGSSP IPLs the machine from the disk.
     const auto stop = std::find_if(d.steps.begin(), d.steps.end(), [](const Step& s) {
         return s.kind == StepKind::WaitStopped && s.text == "IPL from disk";
