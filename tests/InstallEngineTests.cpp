@@ -887,6 +887,72 @@ TEST_CASE("step engine: WaitSrc wants its code up for the settle time, running o
     }
 }
 
+TEST_CASE("step engine: a message is judged on the settled screen")
+{
+    // The microcode CSP paints a message and its text a row at a time.
+    ReleaseDefinition d = engineRelease();
+    d.steps = {{StepKind::WaitScreen, "NEXT PANEL", "", 60, ""}};
+    d.successCheck.clear();
+    d.shutdown.clear();
+    d.responders = {{"Invalid directory entry", "Enter"}};
+    d.knownDamage = {{"01", "SYS-2520", "#ONLPD --Invalid directory entry", "its text is lost"}};
+    const auto prepare = [](TimedConsole& c) {
+        c.panels["blank"] = {{}, {}, nullptr};
+        c.panels["half"] = {{"SYS-2520 Options ( 123 )"}, {}, nullptr};
+        c.panels["whole"] = {{"SYS-2520 Options ( 123 )", "#ONLPD --Invalid directory entry"},
+                             {},
+                             [](FakeConsole& f) { f.show("next"); }};
+        c.panels["other"] = {{"SYS-2520 Options ( 123 )", "#OTHER --Invalid library"}, {}, nullptr};
+        c.panels["next"] = {{"NEXT PANEL"}, {}, nullptr};
+        c.show("blank");
+        c.at[5] = [](TimedConsole& t) { t.show("half"); };
+    };
+    {
+        // The text comes a poll later: the declared damage, and its answer.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.25] = [](TimedConsole& t) { t.show("whole"); };
+        InstallEngine engine(d, c, kVolumes);
+        const InstallFailure f = engine.run();
+        INFO(f.reason);
+        CHECK_FALSE(f.failed);
+        CHECK(engine.workarounds().size() == 1);
+        CHECK(c.log == std::vector<std::string>{"key Enter"});
+    }
+    {
+        // Another text stops it, and the report has that text.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.25] = [](TimedConsole& t) { t.show("other"); };
+        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP reported SYS-2520, which this installation does not expect");
+        CHECK(f.screen.find("#OTHER --Invalid library") != std::string::npos);
+        CHECK(c.log.empty());
+    }
+    {
+        // The message is gone again.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.5] = [](TimedConsole& t) { t.show("blank"); };
+        c.at[20] = [](TimedConsole& t) { t.show("next"); };
+        CHECK_FALSE(InstallEngine(d, c, kVolumes).run().failed);
+    }
+    {
+        // A screen that never settles does not hold up the failure.
+        TimedConsole c;
+        prepare(c);
+        for (int i = 0; i < 400; i++)
+            c.at[5.25 + i * 0.25] = [i](TimedConsole& t) {
+                t.panels["half"].rows = {"SYS-2520 Options ( 123 )", std::to_string(i)};
+            };
+        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP reported SYS-2520, which this installation does not expect");
+        CHECK(c.clock < 45);
+    }
+}
+
 TEST_CASE("step engine: ReadMessages presses Enter once the message-waiting light is on, and again for the next one")
 {
     ReleaseDefinition d = engineRelease();

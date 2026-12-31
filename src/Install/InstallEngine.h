@@ -173,6 +173,7 @@ public:
 private:
     struct Abort {
         std::string reason, hint;
+        std::string screen = {};   // the screen it was judged on; empty: the one W1 shows
     };
     // The microcode CSP powered the machine off during the shutdown: the
     // rest of the shutdown's screens will not come.
@@ -196,8 +197,9 @@ private:
     void pause(int milliseconds);
     void checkCancelled() const;
     // One poll while waiting: false when nothing was done.  Throws as
-    // checkMachine does.
-    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop);
+    // checkMachine does.  A message it does not expect is judged again on
+    // the settled screen (`settledSnap`): a message and its text can arrive apart.
+    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap = false);
     void send(const std::string& key);
     // A settled W1 the guest invites input on.  Throws Abort.
     ScreenSnapshot invitedScreen();

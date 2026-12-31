@@ -225,7 +225,7 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
             failure.reason = a.reason;
             failure.hint = a.hint;
             try {
-                failure.screen = t_.screen().visibleText();
+                failure.screen = a.screen.empty() ? t_.screen().visibleText() : a.screen;
                 const std::string src = t_.condition().src;
                 if (!src.empty() && !contains(failure.reason, "SRC " + src)) failure.reason += "; SRC " + src;
             } catch (const std::exception& e) {
@@ -512,7 +512,7 @@ void InstallEngine::insert(const std::string& key)
     inserted_ = v->key;
 }
 
-bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop)
+bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap)
 {
     const std::string text = snap.visibleText();
     if (stage_ == Stage::Setup || stale(text)) {
@@ -524,9 +524,13 @@ bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& 
         const KnownDamage* known = nullptr;
         for (const KnownDamage& k : d_.knownDamage)
             if (k.message == m && contains(text, k.text)) known = &k;
-        if (known == nullptr)
-            throw Abort{"SSP reported " + m + ", which this installation does not expect",
-                        "see W1's text above"};
+        if (known == nullptr) {
+            if (!settledSnap) {
+                const ScreenSnapshot after = settledScreen();
+                return service(after, t_.condition(), mayStop, true);
+            }
+            throw Abort{"SSP reported " + m + ", which this installation does not expect", "see W1's text above", text};
+        }
         const std::string note = fmt::format("{} ({}) went past: volume {} is damaged; {}", m, known->text,
                                              known->volume, known->consequence);
         if (std::find(workarounds_.begin(), workarounds_.end(), note) == workarounds_.end()) {
