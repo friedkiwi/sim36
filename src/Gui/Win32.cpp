@@ -221,4 +221,18 @@ void writeSetting(const wchar_t* name, const void* value, DWORD size)
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\SIM36", name, REG_BINARY, value, size);
 }
 
+std::string readSettingText(const wchar_t* name)
+{
+    DWORD size = 0;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\SIM36", name, RRF_RT_REG_BINARY, nullptr, nullptr, &size) != ERROR_SUCCESS)
+        return {};
+    std::string value(size, '\0');
+    return size != 0 && readSetting(name, value.data(), size) ? value : std::string();
+}
+
+void writeSettingText(const wchar_t* name, const std::string& value)
+{
+    writeSetting(name, value.data(), static_cast<DWORD>(value.size()));
+}
+
 }  // namespace sim36::gui

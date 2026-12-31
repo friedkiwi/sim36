@@ -11,6 +11,8 @@
 #include "Gui/Model/MachineFile.h"
 #include "Gui/NewMachineWizard.h"
 #include "Gui/Page.h"
+#include "Gui/Model/RecentMedia.h"
+#include "Gui/Model/StationSettings.h"
 #include "Gui/SrcDisplay.h"
 #include "Gui/TaskWindow.h"
 #include "Gui/TerminalPage.h"
@@ -82,6 +84,11 @@ private:
     // Then `saved`, when the file was written.
     void save(bool as, std::function<void()> saved = nullptr);
     void attach(const char* device, UINT filter);
+    // ---- the images last used, 0 the diskettes, 1 the tapes
+    void rememberMedia();
+    void fillRecent(HMENU submenu, int drive, bool enabled) const;
+    void recentCommand(int drive, int at);
+    void configureStations();
     // Do what ends the session, after asking about what it would lose.
     // `stops`: a running machine or command is asked about too.
     void leave(bool stops, std::function<void()> go);
@@ -106,6 +113,10 @@ private:
     std::unique_ptr<monitor::SessionController> controller_;
     HWND window_ = nullptr, toolbar_ = nullptr, tabs_ = nullptr, status_ = nullptr;
     HMENU menu_ = nullptr;
+    HMENU recentMenus_[2] = {};   // of the Media menu
+    RecentMedia recent_[2];
+    std::string drives_[2];       // what was in them at the last refresh
+    StationProfiles stations_;
     HACCEL accelerators_ = nullptr;
     HIMAGELIST images_ = nullptr;
     std::unique_ptr<SrcDisplay> src_;   // on the toolbar, at its right end

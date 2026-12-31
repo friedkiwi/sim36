@@ -356,7 +356,9 @@ add_library(sim36gui_model STATIC
     src/Gui/Model/NewMedium.cpp
     src/Gui/Model/TaskFeed.cpp
     src/Gui/Model/PrinterJobs.cpp
+    src/Gui/Model/RecentMedia.cpp
     src/Gui/Model/RowSync.cpp
+    src/Gui/Model/StationSettings.cpp
     src/Gui/Model/TerminalRows.cpp
 )
 target_link_libraries(sim36gui_model PUBLIC sim36core)
@@ -380,6 +382,8 @@ if(WIN32)
         src/Gui/RowList.cpp
         src/Gui/Segments.cpp
         src/Gui/SrcDisplay.cpp
+        src/Gui/StationDialog.cpp
+        src/Gui/StationKeys.cpp
         src/Gui/TerminalPage.cpp
         src/Gui/TerminalsWindow.cpp
         src/Gui/Worker.cpp
@@ -425,6 +429,7 @@ add_executable(sim36_tests
     tests/ConfigDraftTests.cpp
     tests/GuiConfigTests.cpp
     tests/FrontPanelTests.cpp
+    tests/GuiStationTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp

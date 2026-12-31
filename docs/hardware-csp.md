@@ -2805,7 +2805,7 @@ attachments; the media stay attached. With the card its program then does
 the IPL. Without it the modelled panel answers sense 7 with 10 for
 function 2. With the card, function 2 and 3 are selected at Service (`set panel
 key service` first), as on the real panel. Without it only function 3 asks
-for Service. `ipl` stays the monitor's own reset.
+for Service; `press panel select` also reaches function 2 only there. `ipl` stays the monitor's own reset.
 
 **The IPL option at Load.** The ROS and the microcode read the IPL option
 from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the

@@ -58,6 +58,9 @@ public:
     // Console, Program, Processor, Output Display.
     std::array<bool, 4> lights() const;
     bool lampTest() const { return lampTest_; }
+    // The IPL option on the panel's own display, which its Start Function
+    // uses; empty when it shows none.
+    std::string option() const;
     // The core's panel has the keys.
     bool core() const { return powered_ && status_.microcodeCsp && status_.constructed; }
 

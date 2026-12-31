@@ -249,11 +249,13 @@ void PanelPage::act(FrontPanel::Action action, const std::string& command)
 // here that is asked.
 void PanelPage::load()
 {
+    const std::string option = panel_.option();
     if (status_.running) {
         if (!askYesNo(shell_.window(), text(IDS_EXIT_RUNNING))) return;
         shell_.command("stop");
     }
     if (panel_.core()) {
+        if (!option.empty()) shell_.command("set panel data " + option);
         shell_.command("press panel load");
         return;
     }

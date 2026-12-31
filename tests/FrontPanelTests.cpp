@@ -162,8 +162,14 @@ TEST_CASE("front panel: the microcode CSP's own panel takes the keys")
     CHECK(p.select() == Action::Core);
     CHECK(p.input(1) == Action::Core);
     CHECK(p.start() == Action::Load);
+    CHECK(p.option() == "0000");
+    core.lights[3] = true;   // the display shows output
+    p.follow(s, core);
+    CHECK(p.option().empty());
+    core.lights[3] = false;
     core.function = 8;
     p.follow(s, core);
+    CHECK(p.option().empty());
     CHECK(p.start() == Action::Core);
     CHECK(p.turnKey() == Action::Core);
     // The model of the panel leaves the lamp test and the power to the page.
@@ -200,6 +206,20 @@ TEST_CASE("front panel: the switch stays where it is, and the power does not out
     CHECK_FALSE(p.powered());
     CHECK_FALSE(p.service());
     CHECK(p.power() == Action::Ipl);
+
+    // Turned with SSP's power off: the core's switch turns as well, and an
+    // older state does not turn it back.
+    CHECK(p.turnKey() == Action::Core);
+    CHECK(p.turnedToService());
+    p.follow(s, core);
+    CHECK(p.turnedToService());
+    CHECK(p.turnKey() == Action::Core);   // twice before the next state
+    CHECK_FALSE(p.turnedToService());
+    p.turnKey();
+    core.key = "service";
+    p.follow(s, core);
+    CHECK(p.service());
+    CHECK(p.power() == Action::PowerOn);
 
     FrontPanel q;
     q.follow(session(), {});
@@ -247,8 +267,14 @@ TEST_CASE("front panel: Power and Start Function on a machine without the panel'
         CHECK_FALSE(s.status().running);
         s.execute("press panel input 1");
         CHECK(s.panelState()->display == "2000");
+        // Not from a function's answer.
+        s.execute("set panel function d");
+        s.execute("press panel enter");
+        s.execute("press panel input 1");
+        CHECK(s.panelState()->display == "1000");
         s.execute("set panel key normal");
         CHECK(s.panelState()->display.empty());
+        CHECK(s.panelState()->function == 1);
         s.execute("set panel key service");
         CHECK(s.panelState()->display == "1000");
 

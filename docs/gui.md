@@ -52,7 +52,8 @@ Both programs open and save the same command files (`save config`).
   that was not read to its end, or that another program has changed.
 - Exit, Open, New, `quit` and `panic` ask to save settings that the file does
   not have. A changed diskette or tape alone does not count.
-- Window position, fonts and colours are per-user settings, not in the file.
+- The window position, the recent images and Station Configuration are
+  per-user settings, not in the file.
 
 ## Terminals
 
@@ -93,9 +94,19 @@ tab attaches two callbacks to one and hands it the operator's records. The
 console's tab gets the current screen when it attaches; another station's
 gets what was written while it had no tab.
 
+### Station Configuration
+
+Machine > Station Configuration, and the menu of a station's tab. For all
+stations or for one: the font and its size, the cursor, column separators, the
+alarm sound, the colours and the keys. A station without settings of its own
+follows all stations. Reset to Defaults gives a station those of all stations,
+and all stations the ones the program came with. The model and keyboard type
+of a station are the machine's, in the Configuration tab.
+
 ### Keys
 
-Built.
+Built. These are the defaults; the keypad's Enter can have a function of its
+own. A key does one thing, and a function can have several keys.
 
 | Key | 5250 key |
 | --- | --- |
@@ -135,7 +146,22 @@ that has the focus. Stop also ends a long command such as `wait` or `step`.
 
 Diskette and Tape, in the toolbar and in the Media menu, have New: a file and
 a diskette type or a volume ID. It writes the blank medium with `create` and
-puts it in the drive. It asks before it replaces a file.
+puts it in the drive. It asks before it replaces a file. The diskette types
+offered are those with a use of their own; `create` has more:
+
+| Type | For | Drives of |
+| --- | --- | --- |
+| 8-inch, 1225K | saves | 5360, 5362, Advanced/36 |
+| 8-inch, 997K | files for other systems | 5360, 5362, Advanced/36 |
+| 8-inch single-sided, 250K | files for older systems | 5360, 5362, Advanced/36 |
+| 5.25-inch, 1229K | saves | 5363, 5364, Advanced/36 |
+| 5.25-inch, 1001K | files for other systems | 5363, 5364, Advanced/36 |
+
+The first type offered is the one for saves on the machine's model.
+
+Recent, in the same menus, has the last ten images that were in the drive,
+whether a menu, a command or the opened file put them there. Those of an
+installation are not added.
 
 ### Operator Panel
 

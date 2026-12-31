@@ -6,6 +6,8 @@
 
 - The Operator Panel tab works like a 5362's panel: at Service, Power waits for
   Select Function and Start Function; at Normal it IPLs from the disk.
+- Station Configuration: the font, colours, cursor and keys of the station tabs.
+- The Diskette and Tape menus have the images last used.
 
 ### Fixes
 - Without the panel's own program, `press panel select` and `press panel input`

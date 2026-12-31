@@ -367,6 +367,19 @@ def resource_strings(source):
     return out
 
 
+def repeated_resource_ids(header, script):
+    """String and control IDs that two names share: the resource compiler takes them silently."""
+    names = dict(re.findall(r"^#define (ID\w+) (\d+)$", header, re.M))
+    uses = {}
+    for name, value in names.items():
+        uses.setdefault((name[:4], int(value)), []).append(name)
+    for entry in re.findall(r'^\s+(\d+)\s+"', script, re.M):
+        uses.setdefault(("IDS_", int(entry)), []).append(entry)
+    # The first of a row has a name, and the script may have its number.
+    return [who for who in uses.values()
+            if len(who) > 1 and not (len(who) == 2 and who[0].endswith("_FIRST") and who[1].isdigit())]
+
+
 def digest(text):
     return hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
@@ -436,6 +449,14 @@ def main():
         print("message-style: messages that break docs/messages.md:")
         for rel, ln, rule, s, h in found:
             print(f"  {rel}:{ln}: {rule}: {clip(s)}")
+        return 1
+    gui = os.path.join(a.root, "src", "Gui")
+    with open(os.path.join(gui, "resource.h"), encoding="utf-8") as h, \
+            open(os.path.join(gui, "sim36w.rc"), encoding="utf-8") as rc:
+        repeated = repeated_resource_ids(h.read(), rc.read())
+    if repeated:
+        for names in repeated:
+            print("src/Gui/resource.h: the same ID: " + ", ".join(names))
         return 1
     print("message-style: ok")
     return 0

@@ -1,6 +1,7 @@
 #include "Gui/MainWindow.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <utility>
 
 #include "Gui/ConfigPage.h"
@@ -8,6 +9,7 @@
 #include "Gui/NewMediumDialog.h"
 #include "Gui/PanelPage.h"
 #include "Gui/PrintersPage.h"
+#include "Gui/StationDialog.h"
 #include "Firmware/FirmwareDownload.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandFileReview.h"
@@ -29,6 +31,8 @@ constexpr UINT_PTR kRefreshTimer = 1;
 constexpr int kIconSize = 24;
 constexpr std::size_t kConsoleTab = 2;   // after the panel and Configuration
 constexpr wchar_t kPlacement[] = L"WindowPlacement";
+const wchar_t* const kRecent[2] = {L"RecentDiskettes", L"RecentTapes"};
+constexpr wchar_t kStations[] = L"Stations";
 
 // What the session thread posts; the window deletes it.
 struct Event {
@@ -114,6 +118,15 @@ bool MainWindow::create(int show, const std::wstring& file)
     c.lpszClassName = kClass;
     RegisterClassExW(&c);
     menu_ = LoadMenuW(instance(), MAKEINTRESOURCEW(IDR_MENU_MAIN));
+    for (int drive = 0; drive < 2; ++drive) {
+        recent_[drive] = RecentMedia::fromText(readSettingText(kRecent[drive]));
+        recentMenus_[drive] = CreatePopupMenu();
+        // Media is the third menu; after Insert and Mount.
+        InsertMenuW(GetSubMenu(menu_, 2), drive == 0 ? IDM_DISKETTE_EJECT : IDM_TAPE_UNLOAD, MF_BYCOMMAND | MF_POPUP,
+                    reinterpret_cast<UINT_PTR>(recentMenus_[drive]), text(IDS_RECENT).c_str());
+        fillRecent(recentMenus_[drive], drive, false);
+    }
+    stations_ = StationProfiles::fromText(readSettingText(kStations));
     accelerators_ = LoadAcceleratorsW(instance(), MAKEINTRESOURCEW(IDR_ACCELERATORS));
     window_ = CreateWindowExW(0, kClass, text(IDS_APP_TITLE).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, menu_, instance(), this);
@@ -212,6 +225,14 @@ LRESULT MainWindow::handle(UINT message, WPARAM wp, LPARAM lp)
         if (shown >= 0 && shown < static_cast<int>(pages_.size())) pages_[static_cast<std::size_t>(shown)]->focus();
         return 0;
     }
+    case WM_INITMENUPOPUP:
+        for (int drive = 0; drive < 2; ++drive)
+            if (reinterpret_cast<HMENU>(wp) == recentMenus_[drive]) {
+                const UINT insert = drive == 0 ? IDM_DISKETTE_INSERT : IDM_TAPE_MOUNT;
+                fillRecent(recentMenus_[drive], drive, (GetMenuState(menu_, insert, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) == 0);
+                return 0;
+            }
+        return DefWindowProcW(window_, message, wp, lp);
     case WM_COMMAND: menuCommand(LOWORD(wp)); return 0;
     case WM_NOTIFY: {
         const auto* n = reinterpret_cast<const NMHDR*>(lp);
@@ -303,8 +324,16 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
                    : info.iItem == IDM_TAPE_MOUNT ? IDR_MENU_TAPE : IDR_MENU_DISKETTE;
     HMENU menu = LoadMenuW(instance(), MAKEINTRESOURCEW(id));
     HMENU popup = GetSubMenu(menu, 0);
+    if (id != IDR_MENU_IPL) {
+        const int drive = id == IDR_MENU_TAPE ? 1 : 0;
+        const UINT eject = drive == 0 ? IDM_DISKETTE_EJECT : IDM_TAPE_UNLOAD, insert = drive == 0 ? IDM_DISKETTE_INSERT : IDM_TAPE_MOUNT;
+        HMENU recent = CreatePopupMenu();
+        fillRecent(recent, drive, (GetMenuState(menu_, insert, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) == 0);
+        InsertMenuW(popup, eject, MF_BYCOMMAND | MF_POPUP, reinterpret_cast<UINT_PTR>(recent), text(IDS_RECENT).c_str());
+    }
     for (int i = 0; i < GetMenuItemCount(popup); ++i) {
         const UINT command = GetMenuItemID(popup, i);
+        if (command == static_cast<UINT>(-1)) continue;   // Recent
         const UINT state = GetMenuState(menu_, command, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED);
         EnableMenuItem(popup, command, MF_BYCOMMAND | state);
     }
@@ -363,7 +392,7 @@ void MainWindow::syncTerminals(const std::vector<std::string>& stations)
             if (!(*have)->isConsole()) last = static_cast<std::size_t>(indexOf(*have));
             continue;
         }
-        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i]);
+        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i], stations_.of(stations[i]));
         terminals_.push_back(page.get());
         // The console is the first station, so nothing is placed after it here.
         insertPage(stations[i] == "0.0" ? kConsoleTab : last, std::move(page));
@@ -632,6 +661,67 @@ void MainWindow::attach(const char* device, UINT filter)
     if (!path.empty()) command(std::string("attach ") + device + " " + quotedPath(path));
 }
 
+// Whatever put them in the drives: a menu, a command or the opened file.
+void MainWindow::rememberMedia()
+{
+    const std::string now[2] = {shown_.diskette, shown_.tape};
+    for (int drive = 0; drive < 2; ++drive) {
+        // An installation's media are its own.
+        if (now[drive] == drives_[drive] || installing_ || barTask_) continue;
+        drives_[drive] = now[drive];
+        if (recent_[drive].add(now[drive])) writeSettingText(kRecent[drive], recent_[drive].text());
+    }
+}
+
+void MainWindow::fillRecent(HMENU submenu, int drive, bool enabled) const
+{
+    while (DeleteMenu(submenu, 0, MF_BYPOSITION)) {}
+    const std::size_t count = recent_[drive].paths().size();
+    const auto first = static_cast<UINT>(drive == 0 ? IDM_DISKETTE_RECENT_FIRST : IDM_TAPE_RECENT_FIRST);
+    for (std::size_t i = 0; i < count; ++i)
+        AppendMenuW(submenu, MF_STRING | (enabled ? MF_ENABLED : MF_GRAYED), first + i, widen(recent_[drive].label(i)).c_str());
+    if (count == 0) {
+        AppendMenuW(submenu, MF_STRING | MF_GRAYED, 0, text(IDS_RECENT_NONE).c_str());
+        return;
+    }
+    AppendMenuW(submenu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(submenu, MF_STRING, first + RecentMedia::kMost, text(IDS_RECENT_CLEAR).c_str());
+}
+
+void MainWindow::recentCommand(int drive, int at)
+{
+    RecentMedia& recent = recent_[drive];
+    if (at >= static_cast<int>(RecentMedia::kMost)) {
+        recent.clear();
+    } else {
+        if (at >= static_cast<int>(recent.paths().size())) return;
+        const std::string path = recent.paths()[static_cast<std::size_t>(at)];
+        std::error_code ec;
+        // A tape can be a folder.
+        if (std::filesystem::exists(std::filesystem::path(widen(path)), ec)) {
+            command(std::string("attach ") + (drive == 0 ? "diskette0 " : "tape0 ") + monitor::ConfigurationRenderer::quoteArgument(path));
+            return;
+        }
+        showError(window_, text(IDS_RECENT_GONE, widen(path)));
+        recent.remove(path);
+    }
+    writeSettingText(kRecent[drive], recent.text());
+}
+
+void MainWindow::configureStations()
+{
+    std::vector<std::pair<std::string, std::wstring>> stations;
+    std::string shown;
+    for (const TerminalPage* t : terminals_) {
+        stations.emplace_back(t->station(), t->title());
+        if (pages_[static_cast<std::size_t>(std::max(0, shownPage()))].get() == t) shown = t->station();
+    }
+    if (!editStations(window_, stations_, stations, shown)) return;
+    writeSettingText(kStations, stations_.text());
+    // The stations may have changed while the dialog was open.
+    for (TerminalPage* t : terminals_) t->setSettings(stations_.of(t->station()));
+}
+
 bool MainWindow::maySaveOver(const std::wstring& file)
 {
     const OpenFile::Overwrite state = onDisk_.overwrite(narrow(file));
@@ -709,6 +799,11 @@ void MainWindow::menuCommand(int id)
         showPage(id - IDM_TAB_FIRST);
         return;
     }
+    if (id >= IDM_DISKETTE_RECENT_FIRST && id <= IDM_TAPE_RECENT_CLEAR) {
+        const int drive = id >= IDM_TAPE_RECENT_FIRST ? 1 : 0;
+        recentCommand(drive, id - (drive == 0 ? IDM_DISKETTE_RECENT_FIRST : IDM_TAPE_RECENT_FIRST));
+        return;
+    }
     switch (id) {
     case IDM_FILE_NEW: leave(true, [this] { newMachine(); }); break;
     case IDM_FILE_OPEN: {
@@ -735,15 +830,12 @@ void MainWindow::menuCommand(int id)
         break;
     case IDM_DISKETTE_NEW:
     case IDM_TAPE_NEW: {
-        const std::string line = NewMediumDialog(id == IDM_TAPE_NEW).run(window_);
+        const std::string line = NewMediumDialog(id == IDM_TAPE_NEW, shown_.model).run(window_);
         if (!line.empty()) command(line);
         break;
     }
     case IDM_MACHINE_TERMINALS: networkTerminals_->show(); break;
-    case IDM_MACHINE_CONFIG:
-        for (std::size_t i = 0; i < pages_.size(); ++i)
-            if (dynamic_cast<ConfigPage*>(pages_[i].get()) != nullptr) showPage(static_cast<int>(i));
-        break;
+    case IDM_MACHINE_STATIONS: configureStations(); break;
     case IDM_DISKETTE_INSERT: attach("diskette0", IDS_FILTER_DISKETTE); break;
     case IDM_DISKETTE_EJECT: command("eject diskette0"); break;
     case IDM_TAPE_MOUNT: attach("tape0", IDS_FILTER_TAPE); break;
@@ -898,6 +990,7 @@ void MainWindow::refresh()
         EnableMenuItem(menu_, static_cast<UINT>(s.id), MF_BYCOMMAND | (s.on ? MF_ENABLED : MF_GRAYED));
         SendMessageW(toolbar_, TB_ENABLEBUTTON, static_cast<WPARAM>(s.id), MAKELPARAM(s.on, 0));
     }
+    rememberMedia();
     const UINT state = !sessionOpen_          ? IDS_STATE_NONE
                        : busy                 ? IDS_STATE_BUSY
                        : shown_.running       ? IDS_STATE_RUNNING
@@ -917,7 +1010,9 @@ void MainWindow::refresh()
         if (now != parts[i]) SendMessageW(status_, SB_SETTEXTW, i, reinterpret_cast<LPARAM>(parts[i].c_str()));
     }
     const int shown = shownPage();
-    if (shown >= 0 && shown < static_cast<int>(pages_.size())) pages_[static_cast<std::size_t>(shown)]->refresh(shown_);
+    // The first page is the panel: the toolbar has its digits on every tab.
+    for (int i = 0; i < static_cast<int>(pages_.size()); ++i)
+        if (i == 0 || i == shown) pages_[static_cast<std::size_t>(i)]->refresh(shown_);
     if (networkTerminals_) networkTerminals_->refresh(shown_);
 }
 

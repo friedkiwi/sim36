@@ -46,7 +46,11 @@ void OperatorPanel::setFunction(uint8_t fn)
 void OperatorPanel::setKey(Key key)
 {
     // The panel drops the digits on the way to Normal.
-    if (key == Key::Normal && key_ != Key::Normal) entry_.clear();
+    // Only the run functions are left there.
+    if (key == Key::Normal && key_ != Key::Normal) {
+        entry_.clear();
+        if (function_ > 0x3) setFunction(1);
+    }
     key_ = key;
 }
 
@@ -63,7 +67,9 @@ std::string OperatorPanel::shown(uint16_t option) const
 void OperatorPanel::raiseDigit(int key, uint16_t option)
 {
     if (!serviceEnabled()) return;
-    const unsigned long value = std::stoul("0" + shown(option), nullptr, 16) & 0xFFFF;
+    // The display can hold a function's answer, which is no number to change.
+    const bool run = function_ >= 0x1 && function_ <= 0x3;
+    const unsigned long value = !entry_.empty() ? std::stoul(entry_, nullptr, 16) & 0xFFFF : run ? option : 0UL;
     const int shift = 4 * (4 - key);
     const unsigned long digit = ((value >> shift) + 1) & 0xF;
     entry_ = fmt::format("{:04X}", (value & ~(0xFUL << shift)) | (digit << shift));

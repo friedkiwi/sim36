@@ -70,6 +70,9 @@ std::optional<std::wstring> askText(HWND owner, const std::wstring& question);
 // unless the value has exactly this size.
 bool readSetting(const wchar_t* name, void* value, DWORD size);
 void writeSetting(const wchar_t* name, const void* value, DWORD size);
+// Text of any length; empty when there is none.
+std::string readSettingText(const wchar_t* name);
+void writeSettingText(const wchar_t* name, const std::string& value);
 
 HINSTANCE instance();
 

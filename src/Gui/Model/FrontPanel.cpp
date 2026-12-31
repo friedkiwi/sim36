@@ -17,13 +17,15 @@ void FrontPanel::follow(const monitor::SessionStatus& status, const std::optiona
     const bool started = !status_.running && status.running;
     if (!status.open || wentOff || status_.microcodeCsp != status.microcodeCsp) on_ = false;
     else if (gone) on_ = keepPower_;
+    // The core's panel has the switch, and keeps it when the power goes.  A
+    // turn not yet done there is not undone by an older state.
+    if (status.microcodeCsp && status.constructed && core && (!core_ || core_->key != core->key))
+        service_ = core->key != "normal";
     status_ = status;
     core_ = core;
 
     const bool before = powered_;
     powered_ = on_ || (status.constructed && !status.poweredOff);
-    // The core's panel has the switch, and keeps it when the power goes.
-    if (status.microcodeCsp && status.constructed && core) service_ = core->key != "normal";
     if (powered_ && !before) comeOn();
     if (!powered_) {
         function_ = 0;
@@ -59,8 +61,8 @@ FrontPanel::Action FrontPanel::power()
 
 FrontPanel::Action FrontPanel::turnKey()
 {
-    service_ = !service();
-    if (core()) return Action::Core;
+    service_ = !service_;
+    if (status_.microcodeCsp && status_.constructed) return Action::Core;
     if (!powered_) return Action::None;
     // Normal clears the panel; Service brings function 1 and 0000.
     const bool running = status_.running;
@@ -128,6 +130,15 @@ std::string FrontPanel::display() const
     if (core()) return core_ ? core_->display : std::string();
     if (keyed_) return digitsApply() ? fmt::format("{:04X}", digits_) : std::string();
     return status_.src >= 0 ? fmt::format("{:04X}", status_.src & 0xFFFF) : std::string();
+}
+
+std::string FrontPanel::option() const
+{
+    // The fourth light: the display shows the machine's output instead.
+    if (!core() || !core_ || !core_->card || core_->key == "normal" || core_->lights[3]) return {};
+    if (core_->function < 1 || core_->function > 3) return {};
+    const std::string& s = core_->display;
+    return s.size() == 4 && s.find_first_not_of("0123456789ABCDEF") == std::string::npos ? s : std::string();
 }
 
 std::array<bool, 4> FrontPanel::lights() const

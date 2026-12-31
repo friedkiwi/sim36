@@ -204,8 +204,9 @@ std::unique_ptr<SimulatorSession> SimulatorSession::open(const std::string& file
 }
 
 SimulatorSession::SimulatorSession(EmulatorConfig definition, bool guiTerminals)
-    : definition_(std::move(definition)), guiTerminals_(guiTerminals)
+    : definition_(std::move(definition))
 {
+    setGuiTerminals(guiTerminals);
     definition_.applyDefaultStationsIfNoneDeclared();
     if (!definition_.volumePath.empty()) reportVolume(definition_.volumePath);
     activated_ = true;
@@ -637,8 +638,7 @@ void SimulatorSession::releaseMachine()
 
 void SimulatorSession::panelPowerOn(bool service)
 {
-    if (monitor_ && monitor_->executionActive())
-        throw MonitorError("the machine is running; 'stop' first");
+    if (monitor_ && monitor_->executionActive()) return;   // it is on already
     if (!service) {
         if (!machineConstructed()) constructMachineFrom("disk");
         monitor_->panelToNormal();

@@ -15,26 +15,6 @@ using Screen = devices::TwinaxScreen;
 constexpr wchar_t kClass[] = L"Sim36Terminal";
 constexpr UINT WM_APP_SCREEN = WM_APP + 20;
 constexpr UINT_PTR kBlinkTimer = 1;
-constexpr COLORREF kBackground = RGB(0, 0, 0);
-constexpr COLORREF kStatusText = RGB(120, 180, 220);
-constexpr COLORREF kStatusLine = RGB(60, 90, 110);
-constexpr COLORREF kSeparator = RGB(70, 110, 110);
-
-COLORREF colour(Color c)
-{
-    switch (c) {
-    case Color::Green: return RGB(36, 216, 48);
-    case Color::White: return RGB(240, 240, 240);
-    case Color::Red: return RGB(255, 72, 72);
-    case Color::Turquoise: return RGB(88, 240, 240);
-    case Color::Yellow: return RGB(255, 255, 80);
-    case Color::Pink: return RGB(255, 120, 255);
-    case Color::Blue: return RGB(120, 144, 255);
-    }
-    return RGB(255, 255, 255);
-}
-
-bool down(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 
 void fill(HDC dc, const RECT& r, COLORREF c)
 {
@@ -42,7 +22,7 @@ void fill(HDC dc, const RECT& r, COLORREF c)
     ExtTextOutW(dc, 0, 0, ETO_OPAQUE, &r, L"", 0, nullptr);
 }
 
-HFONT terminalFont(int height)
+HFONT terminalFont(const std::wstring& face, int height)
 {
     LOGFONTW f{};
     f.lfHeight = -height;
@@ -50,13 +30,14 @@ HFONT terminalFont(int height)
     f.lfCharSet = DEFAULT_CHARSET;
     f.lfQuality = CLEARTYPE_QUALITY;
     f.lfPitchAndFamily = FIXED_PITCH | FF_MODERN;
-    lstrcpynW(f.lfFaceName, L"Consolas", LF_FACESIZE);
+    lstrcpynW(f.lfFaceName, face.c_str(), LF_FACESIZE);
     return CreateFontIndirectW(&f);
 }
 
 }  // namespace
 
-TerminalPage::TerminalPage(Shell& shell, HWND parent, std::string station) : Page(shell), station_(std::move(station))
+TerminalPage::TerminalPage(Shell& shell, HWND parent, std::string station, StationSettings settings)
+    : Page(shell), station_(std::move(station)), settings_(std::move(settings))
 {
     WNDCLASSEXW c{};
     c.cbSize = sizeof c;
@@ -80,6 +61,15 @@ TerminalPage::~TerminalPage()
     DestroyWindow(window_);
     dropBitmap();
     if (font_ != nullptr) DeleteObject(font_);
+}
+
+void TerminalPage::setSettings(StationSettings settings)
+{
+    if (settings == settings_) return;
+    settings_ = std::move(settings);
+    reader_.reset();
+    fittedRows_ = 0;
+    redraw();
 }
 
 std::wstring TerminalPage::title() const
@@ -132,7 +122,7 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
         return 0;
     case WM_KILLFOCUS:
         KillTimer(window_, kBlinkTimer);
-        control_ = Control::None;
+        reader_.reset();
         blinkOn_ = true;
         redraw();
         return 0;
@@ -143,7 +133,7 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
     case WM_CHAR: character(static_cast<wchar_t>(wp)); return 0;
     case WM_LBUTTONDOWN:
         SetFocus(window_);
-        control_ = Control::None;
+        reader_.reset();
         select(-1, -1);
         pressedAt_ = cellAt(lp);
         SetCapture(window_);
@@ -166,6 +156,7 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
         case IDM_TERMINAL_COPY: copy(); break;
         case IDM_TERMINAL_PASTE: paste(); break;
         case IDM_DISPLAY_RESET: resetDisplay(); break;
+        case IDM_MACHINE_STATIONS: PostMessageW(shell_.window(), WM_COMMAND, IDM_MACHINE_STATIONS, 0); break;
         default: break;
         }
         return 0;
@@ -178,89 +169,51 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
 bool TerminalPage::translate(MSG& m)
 {
     if (m.hwnd != window_) return false;
-    if (m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN) return keyDown(m.wParam, m.lParam);
-    if ((m.message == WM_KEYUP || m.message == WM_SYSKEYUP) && m.wParam == VK_CONTROL) {
-        const Control was = std::exchange(control_, Control::None);
-        if (was != Control::None) terminal_->key(was == Control::Right ? Key::FieldExit : Key::Reset);
-    }
-    return false;
-}
-
-bool TerminalPage::keyDown(WPARAM key, LPARAM lp)
-{
-    if (key == VK_CONTROL) {
-        if ((HIWORD(lp) & KF_REPEAT) == 0)
-            control_ = (HIWORD(lp) & KF_EXTENDED) != 0 || down(VK_RCONTROL) ? Control::Right : Control::Left;
-        return false;
-    }
-    control_ = Control::None;
-    const bool control = down(VK_CONTROL), alt = down(VK_MENU);
-    // Both is AltGr: a character.
-    if (control && alt) return false;
-    if (control) return controlKey(key);
-    if (alt) return altKey(key);
-    return plainKey(key, down(VK_SHIFT));
-}
-
-bool TerminalPage::controlKey(WPARAM key)
-{
-    switch (key) {
-    case 'C':
-    case VK_INSERT: copy(); return true;
-    case 'V': paste(); return true;
-    case 'P': terminal_->aid(Screen::kAidPrint); return true;
-    case 'R': terminal_->key(Key::Reset); return true;
-    case VK_RETURN: terminal_->key(Key::FieldExit); return true;
-    default: return false;
-    }
-}
-
-bool TerminalPage::altKey(WPARAM key)
-{
-    switch (key) {
-    case VK_F1: terminal_->aid(Screen::kAidHelp); return true;
-    case VK_INSERT: terminal_->key(Key::Dup); return true;
-    case VK_END: terminal_->key(Key::EraseInput); return true;
-    default: return false;
-    }
-}
-
-bool TerminalPage::plainKey(WPARAM key, bool shift)
-{
-    if (key >= VK_F1 && key <= VK_F12) {
-        terminal_->function(static_cast<int>(key - VK_F1) + 1 + (shift ? 12 : 0));
-        return true;
-    }
-    if (shift && key == VK_INSERT) {
-        paste();
-        return true;
-    }
-    Key k = Key::None;
-    switch (key) {
-    case VK_RETURN:
-        if (shift) k = Key::NewLine;
-        else terminal_->aid(Screen::kAidEnter);
-        break;
-    case VK_PRIOR: terminal_->aid(Screen::kAidRollDown); break;
-    case VK_NEXT: terminal_->aid(Screen::kAidRollUp); break;
-    case VK_PAUSE: terminal_->aid(Screen::kAidClear); break;
-    case VK_END: terminal_->endOfField(); break;
-    case VK_ESCAPE: k = shift ? Key::SystemRequest : Key::Attention; break;
-    case VK_TAB: k = shift ? Key::Backtab : Key::Tab; break;
-    case VK_BACK: k = Key::Backspace; break;
-    case VK_HOME: k = Key::Home; break;
-    case VK_UP: k = Key::Up; break;
-    case VK_DOWN: k = Key::Down; break;
-    case VK_LEFT: k = Key::Left; break;
-    case VK_RIGHT: k = Key::Right; break;
-    case VK_INSERT: k = Key::Insert; break;
-    case VK_DELETE: k = Key::Delete; break;
-    case VK_ADD: k = Key::FieldPlus; break;
-    case VK_SUBTRACT: k = Key::FieldMinus; break;
-    default: return false;
-    }
-    if (k != Key::None) terminal_->key(k);
+    const std::optional<KeyChord> chord = reader_.read(m);
+    const StationKey key = chord ? settings_.keys.find(*chord) : StationKey::None;
+    if (key == StationKey::None) return false;
+    perform(key);
     return true;
+}
+
+void TerminalPage::perform(StationKey key)
+{
+    using K = StationKey;
+    if (key >= K::Function1) {
+        terminal_->function(static_cast<int>(key) - static_cast<int>(K::Function1) + 1);
+        return;
+    }
+    switch (key) {
+    case K::Enter: terminal_->aid(Screen::kAidEnter); break;
+    case K::Help: terminal_->aid(Screen::kAidHelp); break;
+    case K::Print: terminal_->aid(Screen::kAidPrint); break;
+    case K::Clear: terminal_->aid(Screen::kAidClear); break;
+    case K::RollUp: terminal_->aid(Screen::kAidRollUp); break;
+    case K::RollDown: terminal_->aid(Screen::kAidRollDown); break;
+    case K::EndOfField: terminal_->endOfField(); break;
+    case K::FieldExit: terminal_->key(Key::FieldExit); break;
+    case K::FieldPlus: terminal_->key(Key::FieldPlus); break;
+    case K::FieldMinus: terminal_->key(Key::FieldMinus); break;
+    case K::ErrorReset: terminal_->key(Key::Reset); break;
+    case K::Attention: terminal_->key(Key::Attention); break;
+    case K::SystemRequest: terminal_->key(Key::SystemRequest); break;
+    case K::Home: terminal_->key(Key::Home); break;
+    case K::Tab: terminal_->key(Key::Tab); break;
+    case K::Backtab: terminal_->key(Key::Backtab); break;
+    case K::NewLine: terminal_->key(Key::NewLine); break;
+    case K::Up: terminal_->key(Key::Up); break;
+    case K::Down: terminal_->key(Key::Down); break;
+    case K::Left: terminal_->key(Key::Left); break;
+    case K::Right: terminal_->key(Key::Right); break;
+    case K::Insert: terminal_->key(Key::Insert); break;
+    case K::Delete: terminal_->key(Key::Delete); break;
+    case K::Backspace: terminal_->key(Key::Backspace); break;
+    case K::Dup: terminal_->key(Key::Dup); break;
+    case K::EraseInput: terminal_->key(Key::EraseInput); break;
+    case K::Copy: copy(); break;
+    case K::Paste: paste(); break;
+    default: break;
+    }
 }
 
 void TerminalPage::character(wchar_t c)
@@ -363,7 +316,7 @@ void TerminalPage::screenChanged()
     if (hasSelection() && !std::equal(next.cells.begin(), next.cells.end(), picture_.cells.begin(), picture_.cells.end(), same))
         selectedFrom_ = selectedTo_ = pressedAt_ = -1;
     picture_ = std::move(next);
-    if (terminal_->takeAlarm()) MessageBeep(MB_OK);
+    if (terminal_->takeAlarm() && settings_.alarm) MessageBeep(MB_OK);
     blinkOn_ = true;
     redraw();
 }
@@ -410,15 +363,30 @@ void TerminalPage::paint()
     EndPaint(window_, &ps);
 }
 
-// The largest font whose rows, with the status line, and columns fit.
+COLORREF TerminalPage::colour(std::size_t which) const
+{
+    const uint32_t c = settings_.colours[which];
+    return RGB(c >> 16 & 0xFF, c >> 8 & 0xFF, c & 0xFF);
+}
+
+COLORREF TerminalPage::faint(Color color, int percent) const
+{
+    const COLORREF a = colour(static_cast<std::size_t>(color)), b = background();
+    const auto mix = [percent](int x, int y) { return (x * percent + y * (100 - percent)) / 100; };
+    return RGB(mix(GetRValue(a), GetRValue(b)), mix(GetGValue(a), GetGValue(b)), mix(GetBValue(a), GetBValue(b)));
+}
+
+// The largest font whose rows, with the status line, and columns fit, or the
+// size chosen when that is smaller.
 void TerminalPage::fitFont()
 {
     if (font_ != nullptr && fittedRows_ == picture_.rows && fittedCols_ == picture_.cols) return;
     HDC dc = GetDC(window_);
     const int gap = std::max(2, MulDiv(4, dpi_, 96));
+    const std::wstring face = widen(settings_.font);
     int low = 4, high = std::max(5, height_ / std::max(picture_.rows, 1) + 1);
     const auto measure = [&](int size) {
-        HFONT font = terminalFont(size);
+        HFONT font = terminalFont(face, size);
         HGDIOBJ old = SelectObject(dc, font);
         TEXTMETRICW m{};
         GetTextMetricsW(dc, &m);
@@ -436,6 +404,7 @@ void TerminalPage::fitFont()
         (fits ? low : high) = middle;
     }
     if (font_ != nullptr) DeleteObject(font_);
+    if (settings_.points != 0) low = std::min(low, MulDiv(settings_.points, dpi_, 72));
     font_ = measure(low);
     ReleaseDC(window_, dc);
     left_ = std::max(0, (width_ - cellWidth_ * picture_.cols) / 2);
@@ -448,7 +417,7 @@ void TerminalPage::render(HDC dc)
 {
     fitFont();
     HGDIOBJ old = SelectObject(dc, font_);
-    fill(dc, {0, 0, width_, height_}, kBackground);
+    fill(dc, {0, 0, width_, height_}, background());
     for (int row = 0; row < picture_.rows; ++row) {
         const auto cell = [&](int col) -> const DisplayTerminal::Cell& {
             return picture_.cells[static_cast<std::size_t>(row * picture_.cols + col)];
@@ -468,21 +437,21 @@ void TerminalPage::drawCells(HDC dc, int row, int first, int count)
 {
     const DisplayTerminal::Cell* cells = &picture_.cells[static_cast<std::size_t>(row * picture_.cols + first)];
     const DisplayTerminal::Look& look = cells->look;
-    const COLORREF ink = colour(look.color);
+    const COLORREF ink = colour(static_cast<std::size_t>(look.color));
     const RECT r{left_ + first * cellWidth_, top_ + row * cellHeight_, left_ + (first + count) * cellWidth_,
                  top_ + (row + 1) * cellHeight_};
     std::wstring s;
     for (int n = 0; n < count; ++n) s += look.blink && !blinkOn_ ? L' ' : static_cast<wchar_t>(cells[n].character);
     const std::vector<INT> widths(s.size(), cellWidth_);
-    SetTextColor(dc, look.reverse ? kBackground : ink);
-    SetBkColor(dc, look.reverse ? ink : kBackground);
+    SetTextColor(dc, look.reverse ? background() : ink);
+    SetBkColor(dc, look.reverse ? ink : background());
     ExtTextOutW(dc, r.left, r.top, ETO_OPAQUE | ETO_CLIPPED, &r, s.c_str(), static_cast<UINT>(s.size()), widths.data());
     const int line = std::max(1, cellHeight_ / 16);
-    if (look.underline) fill(dc, {r.left, r.bottom - line, r.right, r.bottom}, look.reverse ? kBackground : ink);
-    if (look.separators)
+    if (look.underline) fill(dc, {r.left, r.bottom - line, r.right, r.bottom}, look.reverse ? background() : ink);
+    if (look.separators && settings_.separators)
         for (int n = 0; n < count; ++n) {
             const LONG x = r.left + n * cellWidth_;
-            fill(dc, {x, r.bottom - cellHeight_ / 4, x + 1, r.bottom}, kSeparator);
+            fill(dc, {x, r.bottom - cellHeight_ / 4, x + 1, r.bottom}, faint(Color::Turquoise, 45));
         }
 }
 
@@ -495,7 +464,7 @@ void TerminalPage::drawSelection(HDC dc)
            (cols.second - cols.first + 1) * cellWidth_, (rows.second - rows.first + 1) * cellHeight_, DSTINVERT);
 }
 
-// A block, half as high in insert mode, and a frame without the focus.
+// A block or a line, half a cell high in insert mode, and a frame without the focus.
 void TerminalPage::drawCursor(HDC dc)
 {
     if (!picture_.connected) return;
@@ -509,16 +478,17 @@ void TerminalPage::drawCursor(HDC dc)
         return;
     }
     if (picture_.inserting) r.top += cellHeight_ / 2;
-    if (blinkOn_) InvertRect(dc, &r);
+    else if (!settings_.blockCursor) r.top = r.bottom - std::max(2, cellHeight_ / 8);
+    if (blinkOn_ || !settings_.blinkingCursor) InvertRect(dc, &r);
 }
 
 void TerminalPage::drawStatus(HDC dc)
 {
     const int right = left_ + picture_.cols * cellWidth_;
     const int top = top_ + picture_.rows * cellHeight_ + std::max(2, MulDiv(4, dpi_, 96));
-    fill(dc, {left_, top - 2, right, top - 1}, kStatusLine);
-    SetBkColor(dc, kBackground);
-    SetTextColor(dc, kStatusText);
+    fill(dc, {left_, top - 2, right, top - 1}, faint(Color::Turquoise, 40));
+    SetBkColor(dc, background());
+    SetTextColor(dc, faint(Color::Turquoise, 75));
     const auto put = [&](int col, const std::wstring& s) {
         const std::vector<INT> widths(s.size(), cellWidth_);
         ExtTextOutW(dc, left_ + col * cellWidth_, top, 0, nullptr, s.c_str(), static_cast<UINT>(s.size()), widths.data());

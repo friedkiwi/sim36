@@ -36,6 +36,9 @@ INT_PTR CALLBACK NewMediumDialog::proc(HWND dialog, UINT message, WPARAM wp, LPA
     case IDC_NEW_VOLUME:
         if (HIWORD(wp) == EN_CHANGE) self->update();
         return TRUE;
+    case IDC_NEW_TYPE:
+        if (HIWORD(wp) == CBN_SELCHANGE) self->showUse();
+        return TRUE;
     case IDOK: self->accept(); return TRUE;
     case IDCANCEL: EndDialog(dialog, IDCANCEL); return TRUE;
     default: return FALSE;
@@ -48,13 +51,14 @@ void NewMediumDialog::start()
         SendDlgItemMessageW(dialog_, IDC_NEW_VOLUME, EM_LIMITTEXT, kVolumeLength, 0);
         SetDlgItemTextW(dialog_, IDC_NEW_VOLUME, text(IDS_NEW_TAPE_VOLUME).c_str());
     } else {
-        formats_ = storage::BlankMedia::disketteFormats();
+        formats_ = offeredDiskettes();
         for (const auto& f : formats_) {
             const UINT name = f.diskette1 ? IDS_DISKETTE_8_SINGLE : f.eightInch ? IDS_DISKETTE_8 : IDS_DISKETTE_525;
             const std::wstring label = text(name, std::to_wstring(disketteKilobytes(f)));
             SendDlgItemMessageW(dialog_, IDC_NEW_TYPE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
         }
-        SendDlgItemMessageW(dialog_, IDC_NEW_TYPE, CB_SETCURSEL, 0, 0);
+        SendDlgItemMessageW(dialog_, IDC_NEW_TYPE, CB_SETCURSEL, defaultDiskette(formats_, model_), 0);
+        showUse();
     }
     const std::filesystem::path folder = documentsFolder();
     const std::wstring name = text(tape_ ? IDS_NEW_TAPE_FILE : IDS_NEW_DISKETTE_FILE);
@@ -67,6 +71,19 @@ std::wstring NewMediumDialog::value(int id) const
     const std::wstring s = windowText(GetDlgItem(dialog_, id));
     const std::size_t from = s.find_first_not_of(L" \t\"");
     return from == std::wstring::npos ? std::wstring() : s.substr(from, s.find_last_not_of(L" \t\"") - from + 1);
+}
+
+void NewMediumDialog::showUse()
+{
+    const LRESULT at = SendDlgItemMessageW(dialog_, IDC_NEW_TYPE, CB_GETCURSEL, 0, 0);
+    if (at < 0) return;
+    const auto& f = formats_[static_cast<std::size_t>(at)];
+    const DisketteUse use = disketteUse(f);
+    SetDlgItemTextW(dialog_, IDC_NEW_USE,
+                    text(use == DisketteUse::BasicExchange ? IDS_DISKETTE_USE_BASIC
+                         : use == DisketteUse::Save        ? (f.eightInch ? IDS_DISKETTE_USE_SAVE_8 : IDS_DISKETTE_USE_SAVE_525)
+                         : f.eightInch                     ? IDS_DISKETTE_USE_EXCHANGE_8
+                                                           : IDS_DISKETTE_USE_EXCHANGE_525).c_str());
 }
 
 void NewMediumDialog::browse()
