@@ -398,6 +398,7 @@ void MainWindow::syncTerminals(const std::vector<std::string>& stations)
         return std::find(stations.begin(), stations.end(), x->station()) <
                std::find(stations.begin(), stations.end(), y->station());
     });
+    updateQuiet();
     showPage(std::max(0, indexOf(stay)));
 }
 
@@ -870,6 +871,7 @@ void MainWindow::onTasks()
             barTask_ = installing_ || e.kind == host::TaskKind::Install;
             if (barTask_) {
                 installStarted_ = e.kind == host::TaskKind::Install;
+                updateQuiet();
                 showBar(installStarted_ ? installTitle_ : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
                 continue;
             }
@@ -886,8 +888,15 @@ void MainWindow::onTasks()
             download_.reset();
             if (barTask_ && !installing_) hideBar();
             if (std::exchange(barTask_, false)) leaveMedia();
+            updateQuiet();
         }
     }
+}
+
+void MainWindow::updateQuiet()
+{
+    // Also an installation that was typed in the monitor.
+    for (TerminalPage* t : terminals_) t->setQuiet(installing_ || barTask_);
 }
 
 void MainWindow::showBar(const std::wstring& label)
@@ -937,6 +946,7 @@ void MainWindow::setInstalling(bool on)
 {
     installing_ = on;
     for (auto& page : pages_) page->setLocked(on);
+    updateQuiet();
     if (on && consolePage() != nullptr) selectPage(*consolePage());
 }
 
@@ -946,6 +956,7 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     setInstalling(false);
     hideBar();
     barTask_ = false;
+    updateQuiet();
     leaveMedia();
     refresh();
     std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";

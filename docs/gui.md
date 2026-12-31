@@ -97,11 +97,11 @@ gets what was written while it had no tab.
 ### Station Configuration
 
 Machine > Station Configuration, and the menu of a station's tab: the font and
-its size, the cursor, column separators, the alarm sound, the colours and the
+its size, the cursor, column separators, the console beep, the colours and the
 keys. All station tabs share them. The default font is the first one
 installed of IBM3270, IBM 3270, Cascadia Code, Consolas and Courier New; a font
-the user chose stays. The model and keyboard type of a station
-are the machine's, in the Configuration tab.
+the user chose stays. Nothing beeps during an installation. The model and
+keyboard type of a station are the machine's, in the Configuration tab.
 
 ### Keys
 

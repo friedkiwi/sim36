@@ -88,6 +88,7 @@ private:
     void rememberMedia();
     // What an installation left in the drives is not the user's.
     void leaveMedia();
+    void updateQuiet();
     void fillRecent(HMENU submenu, int drive, bool enabled);
     void recentCommand(int drive, int at);
     void configureStations();

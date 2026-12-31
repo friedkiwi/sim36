@@ -24,6 +24,8 @@ public:
 
     const std::string& station() const { return station_; }
     void setSettings(StationSettings settings);
+    // No beep, whatever the settings say: an installation is running.
+    void setQuiet(bool quiet) { quiet_ = quiet; }
     bool isConsole() const { return station_ == "0.0"; }
     // Shows the display but takes no keys, while an installation uses it.
     void setLocked(bool locked) override { terminal_->setLocked(locked); }
@@ -42,6 +44,7 @@ private:
     void attach();
     void perform(StationKey key);
     void character(wchar_t c);
+    void beep() const;
     void copy();
     void paste();
     void contextMenu(LPARAM at);
@@ -94,6 +97,7 @@ private:
     int pressedAt_ = -1;       // the cell the mouse button went down on
     int selectedFrom_ = -1, selectedTo_ = -1;
     bool constructed_ = false;
+    bool quiet_ = false;
     bool microcodeCsp_ = false;
     ULONGLONG attachedAt_ = 0;   // when it was last tried
 };

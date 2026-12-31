@@ -305,7 +305,12 @@ void TerminalPage::character(wchar_t c)
     }
     if (c >= 0xDC00 && c <= 0xDFFF)
         whole = 0x10000 + ((static_cast<char32_t>(highSurrogate_) & 0x3FF) << 10) + (static_cast<char32_t>(c) & 0x3FF);
-    if (whole >= 0x20 && !terminal_->type(whole)) MessageBeep(MB_OK);
+    if (whole >= 0x20 && !terminal_->type(whole)) beep();
+}
+
+void TerminalPage::beep() const
+{
+    if (settings_.alarm && !quiet_) MessageBeep(MB_OK);
 }
 
 // ---- the clipboard and the menu ------------------------------------------------------
@@ -397,7 +402,7 @@ void TerminalPage::screenChanged()
         selectedFrom_ = selectedTo_ = pressedAt_ = -1;
     picture_ = std::move(next);
     updateBar();
-    if (terminal_->takeAlarm() && settings_.alarm) MessageBeep(MB_OK);
+    if (terminal_->takeAlarm()) beep();
     blinkOn_ = true;
     redraw();
 }
