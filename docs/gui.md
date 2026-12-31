@@ -117,8 +117,8 @@ the input fields from the cursor on.
 
 ## Window
 
-One window, a toolbar and tabs. The toolbar shows the system reference code at
-its right end, in red digits like the panel's; it is dark without a machine.
+One window, a toolbar and tabs. The toolbar shows the operator panel's
+four digits at its right end, whichever tab is open.
 
 | Tab, in this order | Shows |
 | --- | --- |

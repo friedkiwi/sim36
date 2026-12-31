@@ -2631,6 +2631,10 @@ same state. On the native CSP it refuses, as the `cs` forms do.
 | `D` | Display/Alter control storage | `enter` an address, `press enter` to show the word; `enter` a value and `press enter` to alter it and step on |
 | `E` | Address Compare and Stop | `enter` a control-storage address, `press enter` to set a stop there |
 
+`press panel select` and `press panel input` follow the switch as the panel's
+program does: at Normal they reach only function 1 and key no digits, and the
+turn to Normal clears the digits.
+
 In functions `B`–`E` the Start key steps the CSP one instruction ("Start
 Function steps CSP"); the CSP is restored on Start CSP (`9`). The service
 functions (`7`, `B`–`E`) need the security key in Service or Manual.

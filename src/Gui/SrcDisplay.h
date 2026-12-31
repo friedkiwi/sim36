@@ -1,7 +1,9 @@
-// The system reference code, as the red digits of the machine's panel.
+// The four digits of the Operator Panel tab, on the toolbar.
 #pragma once
 
 #include <windows.h>
+
+#include <string>
 
 namespace sim36::gui {
 
@@ -9,8 +11,8 @@ class SrcDisplay {
 public:
     explicit SrcDisplay(HWND parent);
     HWND window() const { return window_; }
-    // Four hexadecimal digits; dark when negative.
-    void show(int code);
+    // At most four characters; dark when empty.
+    void show(const std::wstring& digits);
     // The size at the window's DPI.
     SIZE size() const;
 
@@ -19,7 +21,7 @@ private:
     void paint();
 
     HWND window_ = nullptr;
-    int code_ = -1;
+    std::wstring digits_;
 };
 
 }  // namespace sim36::gui

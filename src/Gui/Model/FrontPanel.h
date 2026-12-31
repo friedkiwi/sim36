@@ -33,11 +33,15 @@ public:
         Core,        // the core's panel takes the key
     };
 
+    // A new session: the power is off, the switch at Service.
+    void sessionStarted();
     void follow(const monitor::SessionStatus& status, const std::optional<monitor::PanelState>& core);
 
     // ---- the keys
     Action power();
     Action turnKey();
+    // Where the last turn put the switch.
+    bool turnedToService() const { return service_; }
     Action select();
     Action input(int key);   // 1 the leftmost, to 4
     Action start();

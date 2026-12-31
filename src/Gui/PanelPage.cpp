@@ -68,7 +68,8 @@ void rounded(HDC dc, const RECT& r, int corner, COLORREF inside, COLORREF edge)
 
 }  // namespace
 
-PanelPage::PanelPage(Shell& shell, HWND parent) : Page(shell)
+PanelPage::PanelPage(Shell& shell, HWND parent, std::function<void(const std::wstring&)> digits)
+    : Page(shell), digits_(std::move(digits))
 {
     WNDCLASSEXW c{};
     c.cbSize = sizeof c;
@@ -189,7 +190,11 @@ void PanelPage::clicked(int id)
     case IDC_PANEL_POWER: act(panel_.power()); break;
     case IDC_PANEL_SWITCH: {
         const FrontPanel::Action action = panel_.turnKey();
-        act(action, panel_.service() ? "set panel key normal" : "set panel key service");
+        const bool service = panel_.turnedToService();
+        act(action, service ? "set panel key service" : "set panel key normal");
+        // For the next machine.
+        shell_.poll([service](monitor::SimulatorSession& session) { session.setPanelSwitch(service); },
+                    nullptr);
         break;
     }
     case IDC_PANEL_SELECT: act(panel_.select(), "press panel select"); break;
@@ -332,11 +337,10 @@ void PanelPage::drawPanel(HDC dc) const
 
     const int function = test ? 8 : panel_.function();
     drawSegments(dc, place(262, 168, 44, 68), std::wstring(1, L" 123456789ABCDEF"[function & 0xF]));
-    std::wstring shown = widen(panel_.display());
+    const std::wstring shown = digits();
     const RECT glass = place(402, 168, 274, 68);
     fill(dc, glass, kGlass);
     if (shown.size() <= 4) {
-        shown.insert(0, 4 - shown.size(), L' ');
         drawSegments(dc, place(430, 168, 218, 68), shown);
     } else {
         // What the modelled panel says can be longer than four digits.
@@ -356,7 +360,7 @@ void PanelPage::drawPanel(HDC dc) const
         const std::wstring one(1, L"0123456789AbCdE"[f]);
         DrawTextW(dc, one.c_str(), 1, &digit, DT_RIGHT | DT_NOPREFIX | DT_NOCLIP);
         DrawTextW(dc, text(static_cast<UINT>(IDS_PANEL_FUNCTION_FIRST + f - 1)).c_str(), -1, &name,
-                  DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
+                  DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS | DT_NOCLIP);
     }
     SelectObject(dc, oldFont);
     SelectObject(dc, oldPen);
@@ -428,7 +432,7 @@ void PanelPage::refresh(const monitor::SessionStatus& status)
     }
     // Every finished poll refreshes the page again, so the clock decides.
     const ULONGLONG now = GetTickCount64();
-    if (polling_ || !IsWindowVisible(window_) || now - polled_ < kPollMilliseconds) return;
+    if (polling_ || now - polled_ < kPollMilliseconds) return;
     polling_ = true;
     polled_ = now;
     auto state = std::make_shared<std::optional<monitor::PanelState>>();
@@ -437,6 +441,14 @@ void PanelPage::refresh(const monitor::SessionStatus& status)
                     polling_ = false;
                     show(*state);
                 });
+}
+
+void PanelPage::sessionStarted()
+{
+    panel_.sessionStarted();
+    status_ = {};
+    state_.reset();
+    update();
 }
 
 void PanelPage::sessionEnded()
@@ -474,6 +486,16 @@ void PanelPage::update()
     }
     const RECT panel{0, 0, left_ + at(kWidth), height_};
     InvalidateRect(window_, &panel, FALSE);
+    const std::wstring shown = digits();
+    digits_(shown.size() <= 4 ? shown : std::wstring());
+}
+
+// Right-aligned in the four places; a modelled panel's words can be longer.
+std::wstring PanelPage::digits() const
+{
+    std::wstring shown = widen(panel_.display());
+    if (shown.size() < 4) shown.insert(0, 4 - shown.size(), L' ');
+    return shown;
 }
 
 }  // namespace sim36::gui

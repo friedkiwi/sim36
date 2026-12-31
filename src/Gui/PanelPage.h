@@ -2,6 +2,7 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -13,7 +14,8 @@ namespace sim36::gui {
 
 class PanelPage final : public Page {
 public:
-    PanelPage(Shell& shell, HWND parent);
+    // `digits` gets what the display shows, for the toolbar.
+    PanelPage(Shell& shell, HWND parent, std::function<void(const std::wstring&)> digits);
     ~PanelPage() override;
 
     std::wstring title() const override { return text(IDS_TAB_PANEL); }
@@ -21,6 +23,7 @@ public:
     void focus() override { monitor_->focus(); }
     bool translate(MSG& message) override { return monitor_->translate(message); }
     void dpiChanged(int dpi) override;
+    void sessionStarted() override;
     void sessionEnded() override;
     void output(const std::string& text) override { monitor_->output(text); }
     void refresh(const monitor::SessionStatus& status) override;
@@ -43,6 +46,7 @@ private:
     void clicked(int id);
     void act(FrontPanel::Action action, const std::string& command = {});
     void load();
+    std::wstring digits() const;
     void show(const std::optional<monitor::PanelState>& state);
     void update();
 
@@ -54,6 +58,7 @@ private:
     int left_ = 0, height_ = 0;
     std::optional<monitor::PanelState> state_;
     FrontPanel panel_;
+    std::function<void(const std::wstring&)> digits_;
     monitor::SessionStatus status_;
     bool locked_ = false;
     bool polling_ = false;

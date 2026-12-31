@@ -89,7 +89,8 @@ public:
     // Input key (1, the leftmost, to 4) raises its digit of a 4-digit entry.
     // At Normal only function 1 can be selected, and no digit keyed.
     void selectNext() { setFunction(static_cast<uint8_t>(!serviceEnabled() || function_ >= 0xE ? 1 : function_ + 1)); }
-    void raiseDigit(int key);
+    // From the digits shown.
+    void raiseDigit(int key, uint16_t option = 0);
 
     std::string press(Press key, PanelAccess& bus);
     std::string describe(PanelAccess& bus) const;
@@ -98,9 +99,9 @@ public:
     Key key() const { return key_; }
     const std::string& entry() const { return entry_; }
     const std::string& display() const { return display_; }
-    // The digits, the function's answer, or the 0000 the panel starts a
-    // function that takes digits with at Service.
-    std::string shown() const;
+    // The digits, the function's answer, or what a function that takes digits
+    // starts with at Service: the machine's IPL `option` in 1 to 3, else 0000.
+    std::string shown(uint16_t option = 0) const;
 
 private:
     bool serviceEnabled() const { return key_ == Key::Service || key_ == Key::Manual; }

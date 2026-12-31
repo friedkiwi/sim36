@@ -1,7 +1,5 @@
 #include "Gui/SrcDisplay.h"
 
-#include <cwchar>
-
 #include "Gui/Segments.h"
 #include "Gui/Win32.h"
 
@@ -24,13 +22,11 @@ SrcDisplay::SrcDisplay(HWND parent)
     window_ = CreateWindowExW(0, kClass, L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, parent, nullptr, instance(), this);
 }
 
-void SrcDisplay::show(int code)
+void SrcDisplay::show(const std::wstring& digits)
 {
-    if (code == code_) return;
-    code_ = code;
-    wchar_t digits[8] = L"";
-    if (code >= 0) std::swprintf(digits, 8, L"%04X", static_cast<unsigned>(code) & 0xFFFFU);
-    SetWindowTextW(window_, digits);   // for screen readers
+    if (digits == digits_) return;
+    digits_ = digits;
+    SetWindowTextW(window_, digits_.c_str());   // for screen readers
     InvalidateRect(window_, nullptr, FALSE);
 }
 
@@ -46,8 +42,7 @@ void SrcDisplay::paint()
     HDC dc = BeginPaint(window_, &ps);
     RECT r{};
     GetClientRect(window_, &r);
-    const std::wstring digits = windowText(window_);
-    drawSegments(dc, r, digits.empty() ? L"    " : digits);
+    drawSegments(dc, r, digits_.empty() ? L"    " : digits_);
     EndPaint(window_, &ps);
 }
 

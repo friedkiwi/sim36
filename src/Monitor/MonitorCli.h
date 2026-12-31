@@ -63,7 +63,9 @@ public:
     void notePower() { poweredOff_.store(m_.controlProcessor().powerOffRequested()); }
     // The microcode CSP's panel switched on at Service: a reset, and no IPL.
     void panelPowerOn();
+    // The switch to Normal, function 1 and no option, for an IPL.
     void panelToNormal();
+    void turnPanelSwitch(bool service);
     // True when a caller on some other thread must marshal its command onto
     // the guest thread instead of running it itself.
     bool shouldMarshal() const;

@@ -317,7 +317,7 @@ void MainWindow::toolbarMenu(const NMTOOLBARW& info)
 void MainWindow::createPages()
 {
     // The console goes before Printers, the other terminals after it.
-    addPage(std::make_unique<PanelPage>(*this, window_));
+    addPage(std::make_unique<PanelPage>(*this, window_, [this](const std::wstring& digits) { src_->show(digits); }));
     addPage(std::make_unique<ConfigPage>(*this, window_));
     addPage(std::make_unique<PrintersPage>(*this, window_));
 }
@@ -871,7 +871,6 @@ void MainWindow::refresh()
     if (!controller_) return;
     shown_ = controller_->status();
     if (shown_.open) syncTerminals(shown_.guiStations);
-    src_->show(shown_.src);
     const bool busy = controller_->busy();
     const bool idle = sessionOpen_ && !busy;
     const struct {

@@ -43,22 +43,27 @@ void OperatorPanel::setFunction(uint8_t fn)
     awaitingData_ = false;
 }
 
-void OperatorPanel::setKey(Key key) { key_ = key; }
+void OperatorPanel::setKey(Key key)
+{
+    // The panel drops the digits on the way to Normal.
+    if (key == Key::Normal && key_ != Key::Normal) entry_.clear();
+    key_ = key;
+}
 
 void OperatorPanel::clearEntry() { entry_.clear(); }
 
-std::string OperatorPanel::shown() const
+std::string OperatorPanel::shown(uint16_t option) const
 {
     if (!entry_.empty()) return entry_;
     if (!display_.empty() || !serviceEnabled()) return display_;
-    const bool digits = (function_ >= 0x1 && function_ <= 0x3) || function_ == 0x7 || function_ == 0xD || function_ == 0xE;
-    return digits ? "0000" : std::string();
+    if (function_ >= 0x1 && function_ <= 0x3) return fmt::format("{:04X}", option);
+    return function_ == 0x7 || function_ == 0xD || function_ == 0xE ? "0000" : std::string();
 }
 
-void OperatorPanel::raiseDigit(int key)
+void OperatorPanel::raiseDigit(int key, uint16_t option)
 {
     if (!serviceEnabled()) return;
-    const unsigned long value = entry_.empty() ? 0 : std::stoul(entry_, nullptr, 16) & 0xFFFF;
+    const unsigned long value = std::stoul("0" + shown(option), nullptr, 16) & 0xFFFF;
     const int shift = 4 * (4 - key);
     const unsigned long digit = ((value >> shift) + 1) & 0xF;
     entry_ = fmt::format("{:04X}", (value & ~(0xFUL << shift)) | (digit << shift));

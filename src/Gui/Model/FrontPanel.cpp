@@ -4,18 +4,26 @@
 
 namespace sim36::gui {
 
+void FrontPanel::sessionStarted()
+{
+    follow({}, {});
+    service_ = true;
+}
+
 void FrontPanel::follow(const monitor::SessionStatus& status, const std::optional<monitor::PanelState>& core)
 {
     const bool gone = status_.constructed && !status.constructed;
     const bool wentOff = !status_.poweredOff && status.poweredOff;
     const bool started = !status_.running && status.running;
-    if (!status.open || wentOff) on_ = false;
+    if (!status.open || wentOff || status_.microcodeCsp != status.microcodeCsp) on_ = false;
     else if (gone) on_ = keepPower_;
     status_ = status;
     core_ = core;
 
     const bool before = powered_;
     powered_ = on_ || (status.constructed && !status.poweredOff);
+    // The core's panel has the switch, and keeps it when the power goes.
+    if (status.microcodeCsp && status.constructed && core) service_ = core->key != "normal";
     if (powered_ && !before) comeOn();
     if (!powered_) {
         function_ = 0;

@@ -466,8 +466,8 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
     if (verb == "ipl") {
         const std::string source = std::exchange(iplSource_, std::nullopt).value_or(definition_.iplSourceName);
-        if (!machineConstructed()) constructMachine();
-        if (!guestOwnsMachine()) machine_->config.iplSourceName = source;
+        if (!machineConstructed()) constructMachineFrom(source);
+        else if (!guestOwnsMachine()) machine_->config.iplSourceName = source;
     }
     if (!machineConstructed()) {
         if (verb == "show") {
@@ -569,6 +569,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         signalTarget_ = machine_.get();
     }
     monitor_ = std::make_unique<MonitorCli>(*machine_);
+    if (panelService_) monitor_->turnPanelSwitch(*panelService_);
     bindStatusMonitor(monitor_.get());
     publishView();
     for (auto& kv : stationBackends_) kv.second->resetForMachine();
@@ -589,10 +590,22 @@ uint32_t SimulatorSession::startingTrace() const
     return definition_.cspKind() == configuration::CspKind::Virtual ? TraceNone : TraceSrc;
 }
 
+void SimulatorSession::constructMachineFrom(const std::string& iplSource)
+{
+    struct Restore {
+        std::string& name;
+        std::string was;
+        ~Restore() { name = was; }
+    };
+    const Restore restore{definition_.iplSourceName, std::exchange(definition_.iplSourceName, iplSource)};
+    constructMachine();
+}
+
 void SimulatorSession::releaseMachine()
 {
     if (!machine_) return;
     monitor_->stopExecutionForTeardown();
+    if (const auto panel = monitor_->panelState(); panel && panelService_) panelService_ = panel->key != "normal";
     media::warnUnsaved(machine_->media().diskette.medium());
     const uint32_t set = machine_->trace.flags.load();
     if (set != pendingTrace_) traceChosen_ = true;
@@ -624,9 +637,11 @@ void SimulatorSession::releaseMachine()
 
 void SimulatorSession::panelPowerOn(bool service)
 {
+    if (monitor_ && monitor_->executionActive())
+        throw MonitorError("the machine is running; 'stop' first");
     if (!service) {
-        // The key is where the operator put it, whatever an earlier IPL left.
-        if (monitor_) monitor_->panelToNormal();
+        if (!machineConstructed()) constructMachineFrom("disk");
+        monitor_->panelToNormal();
         iplSource_ = "disk";
         executeTokens({"ipl"});
         return;

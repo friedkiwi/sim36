@@ -1,9 +1,13 @@
 // The Operator Panel tab's panel: the 5362's power-on and IPL sequence.
 #include <doctest/doctest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <optional>
 #include <string>
 
 #include "Gui/Model/FrontPanel.h"
+#include "Host/HostFile.h"
 
 using namespace sim36;
 using gui::FrontPanel;
@@ -170,4 +174,100 @@ TEST_CASE("front panel: the microcode CSP's own panel takes the keys")
     core.function = 6;
     p.follow(s, core);
     CHECK(p.start() == Action::PowerOff);
+}
+
+TEST_CASE("front panel: the switch stays where it is, and the power does not outlive its session")
+{
+    monitor::SessionStatus s = session(true, true, 0);
+    s.microcodeCsp = true;
+    monitor::PanelState core;
+    core.key = "service";
+    FrontPanel p;
+    p.follow(s, core);
+    p.turnKey();
+    CHECK_FALSE(p.turnedToService());
+    // Turned before the first poll as well.
+    FrontPanel early;
+    early.follow(s, {});
+    CHECK(early.turnKey() == Action::Core);
+    CHECK_FALSE(early.turnedToService());
+
+    core.key = "normal";
+    p.follow(s, core);
+    s.running = false;
+    s.poweredOff = true;
+    p.follow(s, core);
+    CHECK_FALSE(p.powered());
+    CHECK_FALSE(p.service());
+    CHECK(p.power() == Action::Ipl);
+
+    FrontPanel q;
+    q.follow(session(), {});
+    q.power();
+    s = session();
+    s.microcodeCsp = true;
+    q.follow(s, {});
+    CHECK_FALSE(q.powered());
+    q.follow(session(), {});
+    q.turnKey();
+    q.turnKey();
+    q.power();
+    q.turnKey();
+    q.sessionStarted();
+    q.follow(session(), {});
+    CHECK_FALSE(q.powered());
+    CHECK(q.service());
+}
+
+// SimulatorSession::panelPowerOn and panelLoad on a ROS of our own.
+TEST_CASE("front panel: Power and Start Function on a machine without the panel's program")
+{
+    namespace fs = std::filesystem;
+    const fs::path folder = host::HostFile::temporaryDirectory() / ("sim36-panel-" + host::HostFile::randomHex(12));
+    fs::create_directory(folder);
+    const std::string ros = (folder / "ros.bin").string(), disk = (folder / "disk.img").string();
+    std::ofstream(ros, std::ios::binary) << std::string(8192, '\0');
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    {
+        monitor::SimulatorSession s;
+        s.setGuiTerminals(true);
+        for (const std::string& line :
+             {std::string("set terminal multiplex off"), std::string("set machine model 5362"),
+              std::string("set machine csp-type microcode"), std::string("set machine ipl-source diskette"),
+              std::string("set machine ipl-option 1000"), "set firmware 5362 '" + ros + "'",
+              std::string("set firmware 5362-panel none"), "attach disk0 '" + disk + "' overlay"})
+            s.execute(line);
+        const std::string before = s.status().settings;
+        s.panelPowerOn(true);
+        std::optional<monitor::PanelState> state = s.panelState();
+        REQUIRE(state);
+        CHECK(state->key == "service");
+        CHECK(state->function == 1);
+        CHECK(state->display == "1000");
+        CHECK_FALSE(s.status().running);
+        s.execute("press panel input 1");
+        CHECK(s.panelState()->display == "2000");
+        s.execute("set panel key normal");
+        CHECK(s.panelState()->display.empty());
+        s.execute("set panel key service");
+        CHECK(s.panelState()->display == "1000");
+
+        // At Normal: function 1 from the disk, whatever the definition says.
+        s.execute("reset --yes");
+        s.setPanelSwitch(false);
+        s.panelPowerOn(false);
+        s.execute("stop");
+        state = s.panelState();
+        REQUIRE(state);
+        CHECK(state->key == "normal");
+        CHECK(state->function == 1);
+        CHECK(s.status().settings == before);
+        // The next machine finds the switch where it was; `ipl` is as before.
+        s.execute("reset --yes");
+        s.execute("ipl pause");
+        CHECK(s.panelState()->key == "normal");
+        CHECK(s.panelState()->function == 3);
+    }
+    std::error_code ec;
+    fs::remove_all(folder, ec);
 }

@@ -1473,7 +1473,7 @@ std::optional<PanelState> MonitorCli::panelState()
         const processors::microcode::PanelServiceProcessor& lights = mc->panel();
         state.function = panel.function();
         state.key = panel.key() == Key::Normal ? "normal" : panel.key() == Key::Service ? "service" : "manual";
-        state.display = panel.shown();
+        state.display = panel.shown(static_cast<uint16_t>(m_.config.iplOption));
         state.lights = {lights.programCheckLight(), lights.systemInUseLight(), lights.consoleCheckLight(),
                         lights.powerOffRequested()};
     }
@@ -1483,7 +1483,6 @@ std::optional<PanelState> MonitorCli::panelState()
 void MonitorCli::panelPowerOn()
 {
     using Key = processors::microcode::OperatorPanel::Key;
-    if (refuseWhileRunning("power on")) return;
     MicrocodeControlProcessor* mc = microcodeCsp();
     if (mc == nullptr) throw MonitorError("the control panel belongs to the microcode CSP");
     mc->operatorPanel().setKey(Key::Service);
@@ -1496,11 +1495,17 @@ void MonitorCli::panelPowerOn()
 
 void MonitorCli::panelToNormal()
 {
-    if (refuseWhileRunning("power on")) return;
     if (MicrocodeControlProcessor* mc = microcodeCsp()) {
         mc->operatorPanel().setKey(processors::microcode::OperatorPanel::Key::Normal);
         mc->operatorPanel().setFunction(1);
+        mc->setLoadOption(0);
     }
+}
+
+void MonitorCli::turnPanelSwitch(bool service)
+{
+    using Key = processors::microcode::OperatorPanel::Key;
+    if (MicrocodeControlProcessor* mc = microcodeCsp()) mc->operatorPanel().setKey(service ? Key::Service : Key::Normal);
 }
 
 void MonitorCli::panelCommand(const std::vector<std::string>& a)
@@ -1580,7 +1585,7 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
             const int key = panelInputKey(a);
             if (panel.key() == processors::microcode::OperatorPanel::Key::Normal)
                 throw MonitorError("press panel input: the switch is at Normal; use 'set panel key service' first");
-            panel.raiseDigit(key);
+            panel.raiseDigit(key, static_cast<uint16_t>(m_.config.iplOption));
             host::print("panel: entry {}\n", panel.entry());
             return;
         }

@@ -136,7 +136,12 @@ public:
 
     // This program has GUI terminals (docs/gui.md, "Terminals").  Say so
     // before the first command file; a program that never does has none.
-    void setGuiTerminals(bool has) { guiTerminals_ = has; }
+    void setGuiTerminals(bool has)
+    {
+        guiTerminals_ = has;
+        // Such a program shows the panel as well, its switch at Service.
+        panelService_ = has ? std::optional<bool>(true) : std::nullopt;
+    }
     // The GUI's terminals, one for each station it reaches: there from
     // activateConfiguredServices on.  Safe from any thread.
     host::LocalTerminals& localTerminals() { return localTerminals_; }
@@ -220,6 +225,8 @@ public:
     // Power at the front panel.  At Service the machine is on and waits for the
     // panel, which needs the microcode CSP; at Normal it IPLs from the disk.
     void panelPowerOn(bool service);
+    // The switch of a panel shown by the program, for the next machine.
+    void setPanelSwitch(bool service) { panelService_ = service; }
     // Function 1 (disk) or 2 (reload) of a panel that is not the core's.
     void panelLoad(int function);
 
@@ -243,6 +250,8 @@ private:
     // Detects the machine model from the attached media first, unless one
     // was set or (restoring a checkpoint) detectModel is false.
     void constructMachine(bool detectModel = true);
+    // With another IPL source than the definition's, for the model it implies too.
+    void constructMachineFrom(const std::string& iplSource);
     void releaseMachine();
     void resetMachine(const Args& a);
     void panic(const Args& a);
@@ -374,6 +383,9 @@ private:
     std::vector<SavedConfig> saved_;
     // For the next `ipl` alone, instead of the definition's.
     std::optional<std::string> iplSource_;
+    // Where the panel's switch is while there is no machine; unset when the
+    // program shows no panel.  A new machine takes it, an old one leaves it.
+    std::optional<bool> panelService_;
     // SessionStatus::settings; empty when `save config` refuses a value.
     std::string currentSettings() const;
     std::vector<std::filesystem::path> sourceDirectories_;
