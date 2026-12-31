@@ -580,7 +580,7 @@ AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinit
         AutoInstallResult result = runInstallation(d, request);
         report.installed = result.installed;
         report.skipped = result.skipped;
-        report.workarounds = result.workarounds;
+        report.damage = d.damage;
         io.installEnded(report);
         return result;
     } catch (const host::Cancelled&) {

@@ -100,7 +100,7 @@ struct InstallReport {
     TaskFailure failure;                    // Failed only
     std::vector<std::string> installed;     // licensed programs
     std::vector<std::string> skipped;       // "name (reason)"
-    std::vector<std::string> workarounds;   // damaged media gone past
+    std::vector<std::string> damage;        // "diskette: what is missing"
 };
 
 class OperatorIo {

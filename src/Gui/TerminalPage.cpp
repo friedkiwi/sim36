@@ -508,7 +508,7 @@ void TerminalPage::fitFont()
     if (settings_.points != 0) low = std::min(low, MulDiv(settings_.points, dpi_, 72));
     font_ = measure(low);
     if (codeFont_ != nullptr) DeleteObject(codeFont_);
-    codeFont_ = terminalFont(face, std::max(4, cellHeight_ * 9 / 20));
+    codeFont_ = terminalFont(face, std::max(4, cellHeight_ * 3 / 5));
     ReleaseDC(window_, dc);
     left_ = std::max(0, (width_ - cellWidth_ * picture_.cols) / 2);
     top_ = barHeight_ + std::max(0, (height_ - barHeight_ - cellHeight_ * (picture_.rows + 1) - gap) / 2);
@@ -564,9 +564,11 @@ void TerminalPage::drawCells(HDC dc, int row, int first, int count)
 void TerminalPage::drawCode(HDC dc, int x, int y, uint8_t code) const
 {
     HGDIOBJ old = SelectObject(dc, codeFont_);
-    const UINT align = SetTextAlign(dc, TA_CENTER | TA_TOP);
+    const UINT align = SetTextAlign(dc, TA_CENTER | TA_BASELINE);
+    const int mode = SetBkMode(dc, TRANSPARENT);
     const wchar_t digits[] = {L"0123456789ABCDEF"[code >> 4], L"0123456789ABCDEF"[code & 0x0F]};
-    for (int n = 0; n < 2; ++n) ExtTextOutW(dc, x + cellWidth_ / 2, y + n * cellHeight_ / 2, 0, nullptr, &digits[n], 1, nullptr);
+    for (int n = 0; n < 2; ++n) ExtTextOutW(dc, x + cellWidth_ / 2, y + (n + 1) * cellHeight_ / 2 - 1, 0, nullptr, &digits[n], 1, nullptr);
+    SetBkMode(dc, mode);
     SetTextAlign(dc, align);
     SelectObject(dc, old);
 }

@@ -578,7 +578,7 @@ BEGIN
     IDS_END_DISK "Disk: %1"
     IDS_END_INSTALLED "Installed programs:"
     IDS_END_SKIPPED "Not installed:"
-    IDS_END_WORKAROUNDS "Damaged media:"
+    IDS_END_DAMAGE "Damaged diskettes:"
     IDS_END_STEP "Failed at %1"
     IDS_END_REASON "Reason: %1"
     IDS_END_HINT "Hint: %1"

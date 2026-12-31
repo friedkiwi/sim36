@@ -158,6 +158,8 @@ struct ReleaseDefinition {
     // licensed program is started (SEU edits a member, RPG compiles, ...).
     std::vector<Step> programChecks;
     std::vector<KnownDamage> knownDamage;
+    // For the summary: one line a damaged diskette, what the system lacks.
+    std::vector<std::string> damage;
     std::vector<Step> shutdown;
 
     const VolumeSource* volume(const std::string& key) const;

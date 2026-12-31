@@ -339,7 +339,7 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::moveInText(TextKey key)
 ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
 {
     if (!textMode_) return {0, kInhibited};
-    if (wrap_.row != 0) wrap_ = Wrap();
+    if (wrap_.answered) wrap_ = Wrap();
     switch (key) {
     case TextKey::Up:
     case TextKey::Down:
@@ -416,26 +416,23 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
 }
 
 // Where the operator was, once the program has moved the last word of the
-// line to the next one.
-void ConsoleDisplay::cursorAfterWrap()
+// line to the next one.  Its answer can be several writes, and DW/36 ends it
+// with an empty one, which homes the cursor.
+void ConsoleDisplay::cursorAfterWrap(bool home)
 {
     Wrap& w = wrap_;
-    if (!w.pending && w.row == 0) return;
-    if (!w.pending) {
-        // DW/36 ends its answer with an empty write, which homes the cursor.
-        setCursor(w.row, w.col);
+    if (!w.pending) return;
+    w.answered = true;
+    if (w.column != 0) {
+        for (int row = 1; row <= kRows; ++row)
+            if (onTextLine(row) && textLines_[static_cast<std::size_t>(row - 1)].lineId == w.lineId) setCursor(row, w.column);
         return;
     }
-    w.pending = false;
-    if (w.column == 0) cursorCol_ = std::max(cursorCol_ - w.back, 1);
-    else
-        for (int row = 1; row <= kRows; ++row)
-            if (onTextLine(row) && textLines_[static_cast<std::size_t>(row - 1)].lineId == w.lineId) {
-                cursorRow_ = row;
-                cursorCol_ = w.column;
-            }
-    w.row = cursorRow_;
-    w.col = cursorCol_;
+    if (home) {
+        w.row = textHomeRow_;
+        w.col = std::max(textHomeCol_ - w.back, 1);
+    }
+    if (w.row != 0) setCursor(w.row, w.col);
 }
 
 }  // namespace sim36::host

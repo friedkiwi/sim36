@@ -256,6 +256,9 @@ public:
     // Drop the typed values and the MDTs after a record is sent, exactly as
     // a display does when it transmits.
     void clearPending();
+    // The changed lines a display sent from its text screen: they stay on it,
+    // and a Save Screen that follows has them.
+    void takeTextInput(const std::vector<uint8_t>& record);
     // AID codes an operator can send from the monitor.
     static bool tryParseAid(const std::string& name, uint8_t& aid);
 
@@ -311,7 +314,7 @@ private:
     TextAnswer backspaceText();
     TextAnswer tabText(bool back);
     TextAnswer moveInText(TextKey key);
-    void cursorAfterWrap();
+    void cursorAfterWrap(bool home);
 
     // ConsoleTextFunctions.cpp
     bool textSeeking() const;
@@ -346,7 +349,8 @@ private:
         bool pending = false;
         uint32_t lineId = 0;
         int column = 0, back = 0;
-        int row = 0, col = 0;   // where the cursor went, until the next key
+        bool answered = false;  // it ends with the next key
+        int row = 0, col = 0;   // behind the word, once the program has said where
     };
     Wrap wrap_;
     int limit_;
