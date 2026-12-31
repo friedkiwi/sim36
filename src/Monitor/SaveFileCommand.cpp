@@ -238,10 +238,9 @@ public:
     {
         std::error_code ec;
         if (!fs::exists(target_, ec)) return;
-        const fs::path copy = fs::path(temporary_).replace_extension(".old");
-        fs::copy_file(target_, copy, ec);
+        old_ = fs::path(temporary_).replace_extension(".old");
+        fs::copy_file(target_, old_, ec);
         if (ec) throw failure("cannot copy", ec.message());
-        old_ = copy;
         const fs::file_time_type written = fs::last_write_time(target_, ec);
         if (!ec) fs::last_write_time(old_, written, ec);
     }
@@ -254,6 +253,9 @@ public:
         if (!ec) old_.clear();
         return !ec;
     }
+    // After an undo() that failed: the copy stays, being the only one.  Empty
+    // when there was no file.
+    fs::path leaveOld() { return std::exchange(old_, {}); }
 
 private:
     MonitorError failure(const char* what, const std::string& why) const
@@ -436,7 +438,9 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
             image.commit();
         } catch (const MonitorError& e) {
             if (config.undo()) throw;
-            throw fileError(path, e.failure().reason + "; " + plan.config + " is new");
+            const fs::path old = config.leaveOld();
+            throw fileError(path, e.failure().reason + "; " + plan.config + " is new" +
+                                      (old.empty() ? "" : ", the old one is " + old.u8string()));
         }
         host::print("imported: disk0, {}\n", diskSize(plan.inspection.machine.diskBytes));
         for (const std::string& printer : plan.inspection.printers) host::print("imported: printer {}\n", printer);
