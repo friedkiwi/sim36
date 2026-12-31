@@ -31,7 +31,6 @@ constexpr uint8_t kCardFast = 0x02;
 constexpr uint8_t kCardSlow = 0x04;
 constexpr uint8_t kDiagWrap = 0x80;
 constexpr uint8_t kDiagIndex = 0x20;
-constexpr uint8_t kDiagTurning = 0x10;
 
 // C9: the stepper phase lines by cylinder mod 4 (DT-11).
 constexpr uint8_t kPhases[4] = {0x08, 0x88, 0xC0, 0x48};

@@ -272,6 +272,12 @@ public:
     {
         bool on = false;
         onGuest([this, &on] {
+            // On the microcode CSP the light is the display station's own.
+            if (const auto* station = s_.machine_->twinaxConsole()) {
+                constexpr uint8_t kMessageWaiting = 0x80;
+                on = (station->indicators() & kMessageWaiting) != 0;
+                return;
+            }
             const host::WorkstationBackend* b = console();
             on = b != nullptr && b->messageWaiting();
         });
