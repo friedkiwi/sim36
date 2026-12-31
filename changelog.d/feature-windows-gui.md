@@ -6,6 +6,8 @@
 
 - The Operator Panel tab works like a 5362's panel: at Service, Power waits for
   Select Function and Start Function; at Normal it IPLs from the disk.
+- The digits of the panel and the toolbar follow the reference codes of an IPL,
+  and show `----` when SSP has completed it.
 - Station Configuration: the font, colours, cursor and keys of the station tabs.
 - Each station tab has buttons for Attn, SysRq, Reset, Field Exit and Cancel.
 - The Printers tab has the jobs of a printer that has no other output.

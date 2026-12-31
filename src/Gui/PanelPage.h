@@ -47,6 +47,7 @@ private:
     void act(FrontPanel::Action action, const std::string& command = {});
     void load();
     std::wstring digits() const;
+    void showDigits();
     void show(const std::optional<monitor::PanelState>& state);
     void update();
 
@@ -58,6 +59,8 @@ private:
     int left_ = 0, height_ = 0;
     std::optional<monitor::PanelState> state_;
     FrontPanel panel_;
+    ULONGLONG codeAt_ = 0;   // when the reference code last changed on the panel
+    std::wstring shownDigits_;
     std::function<void(const std::wstring&)> digits_;
     monitor::SessionStatus status_;
     bool locked_ = false;

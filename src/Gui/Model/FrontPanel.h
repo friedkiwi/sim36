@@ -6,6 +6,10 @@
 // the operator selects a function, keys an option and presses Start Function.
 // Power at Normal IPLs from the disk; only function 1 can be selected there.
 //
+// The four digits follow the reference codes of a running machine and show
+// ---- once SSP has ended its IPL.  The program of the 5362's own panel does
+// not; the core's panel answers `show panel` as that program does.
+//
 // A machine on the microcode CSP has a panel in the core.  For any other, and
 // while the power is off, the panel is kept here.
 #pragma once
@@ -29,7 +33,6 @@ public:
         Load,        // function 1, 2 or 3
         Reset,       // the system reset of function 5: the power stays on
         Start,       // function 9
-        Unavailable, // a function this CSP does not have
         Core,        // the core's panel takes the key
     };
 
@@ -66,6 +69,8 @@ public:
 
 private:
     bool digitsApply() const;
+    // ----, or the reference code; empty when there is none.
+    std::string reference() const;
     void comeOn();
 
     monitor::SessionStatus status_;

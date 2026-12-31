@@ -1,5 +1,7 @@
 #include "Gui/Model/FrontPanel.h"
 
+#include <algorithm>
+
 #include <fmt/format.h>
 
 namespace sim36::gui {
@@ -76,7 +78,10 @@ FrontPanel::Action FrontPanel::select()
     if (!powered_) return Action::None;
     lampTest_ = false;
     if (core()) return Action::Core;
-    function_ = !service_ || function_ >= 0xE ? 1 : function_ + 1;
+    // The functions this panel has, in their order.
+    constexpr std::array<int, 6> kFunctions = {1, 2, 5, 6, 8, 9};
+    const auto next = std::upper_bound(kFunctions.begin(), kFunctions.end(), function_);
+    function_ = !service_ || next == kFunctions.end() ? kFunctions.front() : *next;
     keyed_ = service_;
     return Action::None;
 }
@@ -110,7 +115,7 @@ FrontPanel::Action FrontPanel::start()
     case 6: return power();
     case 8: lampTest_ = true; return Action::None;
     case 9: return status_.constructed && !status_.poweredOff ? Action::Start : Action::None;
-    default: return Action::Unavailable;
+    default: return Action::None;
     }
 }
 
@@ -120,15 +125,28 @@ int FrontPanel::function() const { return core() ? (core_ ? core_->function : 0)
 
 bool FrontPanel::digitsApply() const
 {
-    return (function_ >= 1 && function_ <= 3) || function_ == 7 || function_ == 0xD || function_ == 0xE;
+    return function_ == 1 || function_ == 2;
 }
 
 std::string FrontPanel::display() const
 {
     if (!powered_) return {};
     if (lampTest_) return "8888";
-    if (core()) return core_ ? core_->display : std::string();
-    if (keyed_) return digitsApply() ? fmt::format("{:04X}", digits_) : std::string();
+    if (core()) {
+        const std::string shown = core_ ? core_->display : std::string();
+        // The panel's program lights Output Display with the code of a stop.
+        const bool own = core_ && (core_->asked || (!status_.running && core_->card && core_->lights[3]));
+        if (own && shown.find_first_not_of(' ') != std::string::npos) return shown;
+        const std::string code = reference();
+        return code.empty() ? shown : code;
+    }
+    if (keyed_ && digitsApply()) return fmt::format("{:04X}", digits_);
+    return reference();
+}
+
+std::string FrontPanel::reference() const
+{
+    if (status_.running && status_.iplComplete) return "----";
     return status_.src >= 0 ? fmt::format("{:04X}", status_.src & 0xFFFF) : std::string();
 }
 

@@ -192,17 +192,40 @@ worked like it (SY31-9016 and SC21-9026):
 
 1. With the mode switch at Service, where it starts, Power switches the
    machine on without an IPL. Function shows 1 and the display 0000.
-2. Select Function steps through 1 to E.
+2. Select Function steps through the functions.
 3. The Input keys raise the digits of the IPL option.
 4. Start Function does the function: 1 IPLs from the disk, 2 reloads.
 
-At Normal, Power IPLs from the disk at once, only function 1 can be selected,
-and the digits are blank. With the panel's own program the display does not follow the
-reference codes of an IPL, as on a 5362: at Normal it stays blank, at Service
-it keeps the function and the option. A code shows when the machine stops with
-it ([hardware-csp.md](hardware-csp.md), section 18.10). `trace src` lists the
-codes. IPL in the toolbar and the `ipl` commands are
-shorthands and do not need the panel.
+At Normal, Power IPLs from the disk at once and only function 1 can be
+selected. IPL in the toolbar and the `ipl` commands are shorthands and do not
+need the panel.
+
+The four digits, here and on the toolbar, show the first of these that applies:
+
+| State | Digits |
+| --- | --- |
+| Power off | dark |
+| Lamp test | `8888` |
+| Digits keyed, or a function's answer, since the machine last started | those |
+| Running, SSP's IPL complete | `----` |
+| Running, during an IPL | the CSP's reference code, as it changes |
+| Stopped | the code it stopped with |
+| Power on, no IPL yet | the IPL option, `0000` |
+
+The codes of a running machine and `----` are a choice of the GUI, not what
+the known 5362 panel program does: that shows a code only when the CSP stops
+([hardware-csp.md](hardware-csp.md), section 18.10), and `show panel` answers
+as it does. The digits change at most five times a second, so not every code
+of an IPL is seen; `trace src` lists them. The advanced36 CSP posts only 0000
+during an IPL.
+
+The IPL is complete when SSP says so in main storage: its IPL program sets bit
+40 of 08AB as the command task goes on as the command processor
+(`IplCompletion`). This is the same on both CSPs, and a restored checkpoint
+has it. An unattended IPL gets there before the SIGN ON display. An IPL that
+stops at IPL SIGN ON gets there after that sign-on; until then SSP tells the
+other displays that the IPL is in progress. While SSP is generated or reloaded
+from diskette, the code stays.
 
 | Control | Does |
 | --- | --- |
@@ -212,9 +235,9 @@ shorthands and do not need the panel.
 
 On the microcode CSP the keys are the `set panel` and `press panel` commands,
 answered by the panel's own program when there is one. The advanced36 CSP has
-no panel, so the tab plays it (`FrontPanel`): functions 1, 2, 5, 6, 8 and 9
-work, the others need the microcode CSP, and the IPL option has no effect. Its
-display shows the code this CSP has posted, 0000 while the guest runs normally.
+no panel, so the tab plays it (`FrontPanel`): Select Function has functions 1,
+2, 5, 6, 8 and 9 there, of the 1 to E of the microcode CSP, and the IPL option
+has no effect.
 
 Power On is lit while the power is on; `POWER OFF` at the console puts it out.
 Temp, Voltage, Current and Diskette in Use light only in the lamp test: SIM/36

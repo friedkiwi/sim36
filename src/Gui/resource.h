@@ -117,7 +117,6 @@
 #define IDS_PANEL_PROCESSOR 3418
 #define IDS_PANEL_IN_USE 3419
 #define IDS_PANEL_OUTPUT 3420
-#define IDS_PANEL_UNAVAILABLE 3421
 // Fourteen, functions 1 to E.
 #define IDS_PANEL_FUNCTION_FIRST 3430
 // The Configuration tab, tasks and the New Machine wizard: dialogs 460,

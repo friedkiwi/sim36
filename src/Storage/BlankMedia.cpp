@@ -262,9 +262,12 @@ std::vector<uint8_t> BlankMedia::disketteCylinderZero(const DisketteFormat& f)
 
 bool BlankMedia::inUse(const std::string& path, std::string& why)
 {
-    std::FILE* f = std::fopen(path.c_str(), "rb");
+    // An exclusive lock needs a file open for writing.
+    std::FILE* f = std::fopen(path.c_str(), "r+b");
+    const bool writable = f != nullptr;
+    if (!writable) f = std::fopen(path.c_str(), "rb");
     if (f == nullptr) return false;
-    const HostFile::LockResult r = HostFile::lock(f, true, why);
+    const HostFile::LockResult r = HostFile::lock(f, writable, why);
     if (r == HostFile::LockResult::Locked) HostFile::unlock(f);
     std::fclose(f);
     return r == HostFile::LockResult::Held;
