@@ -838,7 +838,8 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
     const std::string& first = d.setup.empty() ? d.iplVolume : d.setup.volume;
     executeTokens({"set", "machine", "ipl-type", "attend"});
     if (d.setup.empty()) executeTokens({"set", "machine", "ipl-source", "diskette"});
-    executeTokens({"attach", "diskette0", volumes.at(d.volume(first)->key), "ro"});
+    // The setup's own test writes to its first diskette.
+    executeTokens({"attach", "diskette0", volumes.at(d.volume(first)->key), d.setup.empty() ? "ro" : "rw"});
     target.progress(fmt::format("IPL from volume {} (model {})", first, d.model));
     if (d.setup.empty()) {
         executeTokens({"ipl"});

@@ -320,6 +320,7 @@ TEST_CASE("autoinstall on the microcode CSP: a stopped installation leaves a mac
         CHECK(c.cspAttachments == "default");
         CHECK(c.iplSourceName == "disk");
         CHECK(c.iplOption == 0);
+        CHECK_FALSE(c.disketteReadOnly);
         CHECK(c.volumePath == disk.u8string());
         CHECK(c.firmwarePaths.at("5362") == fs::u8path(dir.file("ros.bin")).lexically_normal().u8string());
         if (cancel) CHECK(c.diskettePath.empty());
