@@ -555,7 +555,7 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.io(indicators_);
     a.io(mode_);
     a.io(modeSet_);
-    a.io(busyNext_);
+    a.io(busyPolls_);
     a.io(lastWrite_);
     a.io(exception_);
     a.io(responseLevel_);

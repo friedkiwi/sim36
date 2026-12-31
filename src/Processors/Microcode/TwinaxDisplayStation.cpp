@@ -128,7 +128,7 @@ void TwinaxDisplayStation::resetLogic()
     indicators_ = 0;
     mode_ = 0;
     modeSet_ = false;
-    busyNext_ = false;
+    busyPolls_ = 0;
     lastWrite_ = 0;
     exception_ = kExceptionPowerOn;
     responseLevel_ = false;
@@ -269,8 +269,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
     polls_++;
     notePolled();
     if (observer_ != nullptr) observer_->polled(*this);
-    const bool busy = busyNext_;
-    busyNext_ = false;
+    const bool busy = busyPolls_ > 0;
+    if (busy) busyPolls_--;
     // A poll with the acknowledge bit confirms the last answer, and this
     // answer is a new one: the response level changes, and it carries the
     // next key, or 00 with none.  A poll without it means the controller
@@ -416,10 +416,10 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kWriteActivate:
         // The data for the last write command: written from the address
         // counter on; after Write Data and Load Cursor the cursor follows.
-        // The station is busy storing it until the next poll has seen so.
+        // The station is busy storing it for the next polls.
         for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
         if (lastWrite_ == kWriteDataLoadCursor) cursor_ = addressCounter_;
-        if (frames.size() > 1) busyNext_ = true;
+        if (frames.size() > 1) busyPolls_ = kStoreBusyPolls;
         touch();
         return {};
     case kEndOfQueue:
