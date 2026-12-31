@@ -29,6 +29,9 @@ release from bitsavers and installs it; `autoinstall r5.1` builds
 the most complete system, SSP 5.1 with its licensed programs and
 communications ready for snusnu.
 
+`docs/savf.md` describes `savf`, which imports an Advanced/36 machine from an
+OS/400 save file.
+
 ## Licence
 
 MIT.  See `LICENSE`.  Third-party licences are collected in the generated
