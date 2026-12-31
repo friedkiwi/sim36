@@ -310,6 +310,41 @@ void HostFile::replace(const std::filesystem::path& temporary, const std::filesy
     std::filesystem::rename(temporary, target);
 }
 
+bool HostFile::mayReplace(const std::filesystem::path& target, bool openHere, std::string& why)
+{
+    std::error_code ec;
+    const std::filesystem::file_status status = std::filesystem::status(target, ec);
+    if (status.type() == std::filesystem::file_type::not_found) return true;
+    if (status.type() == std::filesystem::file_type::directory) {
+        why = "is a folder";
+        return false;
+    }
+    using std::filesystem::perms;
+    if (!ec && (status.permissions() & (perms::owner_write | perms::group_write | perms::others_write)) == perms::none) {
+        why = "is read-only";
+        return false;
+    }
+#ifdef _WIN32
+    if (openHere) return true;
+    // Replacing a file deletes it, which every program that has it open
+    // must allow.
+    HANDLE h = CreateFileW(target.c_str(), DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        why = GetLastError() == ERROR_SHARING_VIOLATION ? "is open in another program" : "cannot be replaced";
+        return false;
+    }
+    CloseHandle(h);
+#else
+    (void)openHere;
+    if (::access(target.c_str(), W_OK) != 0) {
+        why = "cannot be written";
+        return false;
+    }
+#endif
+    return true;
+}
+
 void HostFile::lineBufferStandardOutput()
 {
 #ifdef _WIN32

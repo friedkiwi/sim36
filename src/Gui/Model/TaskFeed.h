@@ -3,6 +3,7 @@
 // stays short however fast a download reports.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,11 +25,14 @@ struct TaskEvent {
 class TaskFeed {
 public:
     // True when the window has not been told of anything since take().
+    // Progress that would look the same as the last is dropped: a message
+    // for every piece of a copy keeps the window from its other work.
     bool put(TaskEvent event);
     std::vector<TaskEvent> take() { return std::exchange(events_, {}); }
 
 private:
     std::vector<TaskEvent> events_;
+    std::optional<host::TaskProgress> shown_;   // the task's last progress in the feed
 };
 
 // A progress bar's position, 0 to `range`; -1 while the end is not known.

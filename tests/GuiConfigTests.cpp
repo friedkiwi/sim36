@@ -465,6 +465,33 @@ TEST_CASE("progress nobody looked at is replaced, the beginning and the end are 
     CHECK(feed.put(e));
 }
 
+TEST_CASE("a copy in small pieces does not flood the window")
+{
+    gui::TaskFeed feed;
+    gui::TaskEvent e;
+    int told = 0;
+    // One that looks at each event at once.
+    const auto put = [&] { if (feed.put(e)) ++told, feed.take(); };
+    put();
+    e.what = gui::TaskEvent::What::Advanced;
+    e.progress.total = 200000;
+    for (int i = 1; i <= 200000; ++i) {
+        e.progress.done = i;
+        if (i == 200000) told = 0;
+        put();
+        if (i == 199999) CHECK(told <= 201);
+    }
+    CHECK(told == 1);   // the end is shown
+    e.progress.text = "another step";
+    CHECK(feed.put(e));
+    feed.take();
+    e.what = gui::TaskEvent::What::Ended;
+    CHECK(feed.put(e));
+    feed.take();
+    e.what = gui::TaskEvent::What::Advanced;
+    CHECK(feed.put(e));
+}
+
 TEST_CASE("a progress bar's position")
 {
     host::TaskProgress p;

@@ -653,7 +653,7 @@ void ConfigPage::refresh(const monitor::SessionStatus& status)
 
 bool ConfigPage::mayClose()
 {
-    return !loaded_ || !draft_.edited() || askYesNo(shell_.window(), text(IDS_CONFIG_DISCARD));
+    return !edited() || askYesNo(shell_.front(), text(IDS_CONFIG_DISCARD));
 }
 
 bool ConfigPage::mayGoWithout(UINT question)
