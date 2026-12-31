@@ -35,11 +35,13 @@ constexpr uint8_t kStatusBadParity = 0x08;
 
 constexpr uint8_t kErrorInvalidCommand = 0x80;
 constexpr uint8_t kResultConflictingOperations = 0x02;
+constexpr uint8_t kResultIdsOverrun = 0x08;
 constexpr uint8_t kResultBadAddress = 0x40;
 constexpr uint8_t kResultDataCheck = 0x80;
 constexpr uint8_t kSectorRaw = 0x80;   // 25
 constexpr uint8_t kCommandReadWrite = 0x30;
 constexpr uint8_t kAddressFlag = 0x80;   // 22
+constexpr std::size_t kIdBytes = 0x100;  // 13: a transfer this long does not end clean
 constexpr uint8_t kCommandBits = 0x3F;
 constexpr uint8_t kErrorBadParity = 0x40;
 
@@ -422,6 +424,8 @@ void Disk21edAdapter::verify()
 // 13: the IDs passing under the drive's selected head from the next one on,
 // on the cylinder the arm is on, each flag 00, sector, head << 2 | cylinder
 // >> 8, cylinder low.
+// A sector's length of them or more ends rejected, 26 08 (ASSUMED: from the
+// one adapter test of Release 2.00 that reads 256 bytes of IDs).
 void Disk21edAdapter::readId()
 {
     const uint64_t now = path_.clockTime();
@@ -438,6 +442,10 @@ void Disk21edAdapter::readId()
     }
     path_.intoStorage(data.data(), n);
     path_.transferEnded();
+    if (n >= kIdBytes) {
+        status_ |= kStatusRejected;
+        reg_[kRegResult] = kResultIdsOverrun;
+    }
     if (path_.eventsOn())
         path_.event(fmt::format("21ED: read ID, cylinder {} head {} sector {}", cylinder, head, sector));
 }

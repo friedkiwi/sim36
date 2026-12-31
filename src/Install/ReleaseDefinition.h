@@ -225,6 +225,8 @@ struct CspRoute {
     std::string microcodeAnswer;
     // False: the sign-on of the Reload does not ask that question.
     bool microcodeQuestion = true;
+    // SSP reports that the setup's microcode is another release's (SYS-3922).
+    bool levelMessage = false;
     // Licensed programs this route leaves out: LicensedProgram::name, reason.
     std::vector<std::pair<std::string, std::string>> skips;
     ReleaseStatus status = ReleaseStatus::Works;

@@ -400,6 +400,15 @@ TEST_CASE("21ED: command 01 without the flag does nothing; 13 reads one ID after
         CHECK(m[0x1003 + id * 4] == 0x20);
     }
     CHECK(m[0x1005] == (m[0x1001] + 1) % FixedDiskDrive::kSectorsPerTrack);
+
+    // 256 bytes of IDs move, and the command ends rejected.
+    b.clear();
+    b.toStorage(0x2000, 2, 128);
+    b.command(0x13, 0x00, 0x80);
+    CHECK(b.get(0x00) == 0x12);
+    CHECK(b.latched(0x06) == 0x08);
+    CHECK(m[0x20FE] == 0x09);
+    CHECK(m[0x20FF] == 0x20);
 }
 
 TEST_CASE("21ED: 11 verifies without moving data and leaves the arm on the last sector; 12 reads where the arm is")
