@@ -588,6 +588,13 @@ TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
     base.steps.push_back({StepKind::WaitScreen, "SIGN ON", "", 100, ""});
     base.steps.push_back({StepKind::Answer, "functional microcode", "Y", 0, ""});
     base.steps.push_back({StepKind::SelectPrograms, "MENU", "", 0, ""});
+    // Steps the native CSP needs and the microcode one doesn't.
+    base.expectedMessages.push_back("SYS-3922");
+    const std::vector<Step> native = {{StepKind::WaitScreen, "SYS-3922", "", 60, ""},
+                                      {StepKind::Send, "Enter", "", 0, ""},
+                                      {StepKind::WaitStopped, "IPL from disk", "", 60, ""},
+                                      {StepKind::EjectDiskette, "", "", 0, ""},
+                                      {StepKind::IplFromDisk, "", "", 0, ""}};
     LicensedProgram kept, dropped;
     kept.name = "RPG II";
     kept.items = {"RPG II"};
@@ -598,7 +605,9 @@ TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
     route.microcodeAnswer = "N";
     route.skips = {{"COBOL", "not on this route"}, {"BASIC", "no diskette"}};
 
-    const std::size_t steps = base.steps.size(), volumes = base.volumes.size();
+    const std::size_t steps = base.steps.size();
+    base.steps.insert(base.steps.end(), native.begin(), native.end());
+    const std::size_t volumes = base.volumes.size();
     const std::string id = base.id, title = base.title, model = base.model;
     const long long minimum = base.minimumDiskBytes;
     const ReleaseDefinition d = withCsp(base, route);
@@ -611,7 +620,8 @@ TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
     CHECK(d.firmware == std::vector<std::string>{"5362"});
     CHECK(d.minimumDiskBytes == 30LL << 20);
     CHECK(d.setup.volume == "DSKT01");
-    REQUIRE(d.steps.size() == steps);
+    REQUIRE(d.steps.size() == steps + 1);
+    CHECK(d.steps.back().kind == StepKind::EjectDiskette);
     CHECK(d.steps[steps - 3].timeoutSeconds == 300);
     CHECK(d.steps[steps - 2].value == "N");
     REQUIRE(d.programs.size() == 3);
@@ -628,6 +638,7 @@ TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
     CHECK(base.firmware.empty());
     CHECK(base.setup.empty());
     CHECK(base.volumes.size() == volumes);
+    CHECK(base.steps.size() == steps + native.size());
     CHECK(base.steps[steps - 3].timeoutSeconds == 100);
     CHECK(base.steps[steps - 2].value == "Y");
     CHECK(base.programs[1].skipped.empty());

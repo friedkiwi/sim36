@@ -1215,7 +1215,7 @@ ReleaseDefinition release51()
 // The licensed programs of r5.1-csp: those of r5, whose items and labels SSP
 // 5.1 uses on a 5362.  Utilities, RPG II, PC Support/36 and communications are
 // at R5 M1; the others exist in 8-inch only at R5 M0.  To leave one out, name
-// it in release51Route()'s skips.
+// it in release5Route()'s skips.
 void addEightInch51Programs(ReleaseDefinition& d)
 {
     const ReleaseDefinition m0 = release5();
@@ -1259,13 +1259,9 @@ ReleaseDefinition release51EightInch()
         {"07", "S36_R05.zip", "S36_R05/S36_150.IMD", ""},
     };
     d.iplVolume = "01";
-    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-5518", "SYS-5519", "SYS-5590"};
+    d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3922", "SYS-5518", "SYS-5519", "SYS-5590"};
     d.responders = {{"SYS-5518", "Enter"}, {"SYS-5519", "Enter"}};
-    // The setup wrote the CSP's microcode, so SSP shows SYS-3908 and no
-    // SYS-3922 (microcode level).
-    d.steps = generationStart(false);
-    d.steps.push_back(wait("SSP GENERATION AND RELOAD - MESSAGES", 300));
-    d.steps.push_back(press("Enter"));
+    d.steps = generationStart(true);
     finishInstallation(d, "OPER", "MSIPL from disk required");
     addEightInch51Programs(d);
     installPrograms(d, "OPER", "IPL from disk");
@@ -1310,8 +1306,9 @@ CspSetup customerSetup()
     return c;
 }
 
-// The setup diskettes of Release 5.10 (S36_130-132).
-CspRoute release51Route()
+// Release 5 and 5.1: the setup diskettes of Release 5.10 (S36_130-132).  The
+// zip holds only the first two of Release 5.00.
+CspRoute release5Route()
 {
     CspRoute r;
     r.volumes = {
@@ -1336,6 +1333,9 @@ CspRoute unconfirmedRoute()
 
 std::vector<ReleaseDefinition> build()
 {
+    CspRoute r5 = release5Route();
+    r5.status = ReleaseStatus::Blocked;
+    r5.blockedBy = kNotConfirmed;
     return {release1(),
             release2(),
             release3(),
@@ -1345,8 +1345,8 @@ std::vector<ReleaseDefinition> build()
             withCsp(release2(), unconfirmedRoute()),
             withCsp(release3(), unconfirmedRoute()),
             withCsp(release4(), unconfirmedRoute()),
-            withCsp(release5(), unconfirmedRoute()),
-            withCsp(release51EightInch(), release51Route())};
+            withCsp(release5(), r5),
+            withCsp(release51EightInch(), release5Route())};
 }
 
 std::string lower(std::string s)
@@ -1389,6 +1389,18 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
     if (!route.microcodeAnswer.empty())
         for (Step& s : d.steps)
             if (s.kind == StepKind::Answer && s.text == "functional microcode") s.value = route.microcodeAnswer;
+    // The setup wrote microcode, so SSP reports no microcode level error.
+    const auto level = std::find_if(d.steps.begin(), d.steps.end(),
+                                    [](const Step& s) { return s.kind == StepKind::WaitScreen && s.text == "SYS-3922"; });
+    if (level != d.steps.end()) d.steps.erase(level, level + 2);
+    // Enter at the end of CNFIGSSP IPLs the machine from the disk.
+    const auto stop = std::find_if(d.steps.begin(), d.steps.end(), [](const Step& s) {
+        return s.kind == StepKind::WaitStopped && s.text == "IPL from disk";
+    });
+    if (stop != d.steps.end()) {
+        d.steps.erase(std::find_if(stop, d.steps.end(), [](const Step& s) { return s.kind == StepKind::IplFromDisk; }));
+        d.steps.erase(stop);
+    }
     for (const auto& skip : route.skips) {
         const auto p = std::find_if(d.programs.begin(), d.programs.end(),
                                     [&skip](const LicensedProgram& l) { return l.name == skip.first; });
