@@ -8,3 +8,5 @@
 - Windows GUI: Alt+T shows the codes in a DisplayWrite/36 text.
 - DisplayWrite/36 on the console: Help keeps the text typed since the last key.
   A change to an existing line was lost.
+- Console: what is typed in a field stays when a program saves the screen and
+  shows it again, as for Help in DisplayWrite/36.

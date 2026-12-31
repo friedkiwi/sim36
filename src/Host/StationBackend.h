@@ -15,6 +15,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -269,6 +270,7 @@ public:
         Control,            // ATN / SRQ
         SaveResponse,       // opcode 04
         ReadScreenResponse, // the regen buffer answering an outstanding Read Screen
+        TypedScreen,        // the same, from the console's terminal for a Save Screen
         NegativeResponse,   // ERR flag: sense data for rejected output
         TestRequest,        // TRQ flag
         HelpInError,        // HLP flag
@@ -373,7 +375,18 @@ public:
     // are not cursor/AID input and must never occupy the input-field park.
     bool tryTakeUnsolicitedRequest(WorkstationRecordFlags& flags);
     bool tryReceive(WorkstationRecord& record);
-    bool tryTakeSaveScreen(std::vector<uint8_t>& body);
+    // What the console's terminal showed when the screen was saved: one byte
+    // a position, and the cursor.  No cells when it was not asked.
+    struct TypedScreen {
+        std::vector<uint8_t> cells;
+        int row = 0, col = 0;
+        // Into a decoded copy of the same screen.
+        void into(ConsoleDisplay& display) const;
+    };
+    bool tryTakeSaveScreen(std::vector<uint8_t>& body, TypedScreen* typed = nullptr);
+    // Until the console answers a Save Screen without its terminal; -1 when
+    // it is not waiting for one.
+    int millisecondsUntilSaveAnswer() const;
     bool tryTakeReadScreen(std::vector<uint8_t>& image);
     // Harness entry point: the monitor's `send <station> input` exercises the receive
     // path without a client attached, by the same route a client's records
@@ -395,6 +408,18 @@ private:
     // consoleGate_ held: the client's text lines go into console_.  Not done as
     // they arrive: a client on this machine can answer inside send().
     void takeClientInputLocked() const;
+    // The console's Save Screen.  Its terminal is asked for the characters
+    // typed there (Read Screen), when it is known to answer.  One in this
+    // program has answered when send() returns.  A TN5250 client is asked once
+    // after its first key, and from its answer on for every Save Screen; the
+    // answer has kSaveWait to come.  Without one the console's own copy is it.
+    static constexpr std::chrono::milliseconds kSaveWait{500};
+    void askClient();
+    bool askForScreen(TerminalSession& session);
+    // consoleGate_ held.
+    void finishSaveLocked();
+    // gate_ held: the answer is there, or is not waited for any longer.
+    bool saveDueLocked() const;
     // consoleGate_ held: send the console's image to a mirror client,
     // unlocked and followed by the outstanding read command when the guest
     // is reading.
@@ -412,6 +437,17 @@ private:
     std::deque<WorkstationRecord> saveResponses_;
     // Console only: what its client sent and console_ has not taken yet.
     mutable std::deque<std::vector<uint8_t>> clientInput_;
+    // With each of the console's saveResponses_.
+    std::deque<TypedScreen> savedTyped_;
+    // Read Screens the console's terminal has not answered, whether it ever
+    // did, and the Save Screen that waits for an answer.  gate_ held.
+    int asked_ = 0;
+    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false;
+    std::vector<uint8_t> clientCells_;
+    std::chrono::steady_clock::time_point saveDeadline_;
+    // Where the last input left the cursor, until the next output.
+    // consoleGate_ held.
+    mutable int clientRow_ = 0, clientCol_ = 0;
     // Read Screen: requests sent and not yet answered, and the answers not
     // yet taken.  A No-op record is input or a Read Screen answer depending
     // only on whether a Read Screen is outstanding, so the count is what

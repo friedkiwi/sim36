@@ -124,6 +124,8 @@ public:
     virtual bool connected() const = 0;
     // Records can flow both ways.
     virtual bool ready() const = 0;
+    // A terminal in this program: it has answered when send() returns.
+    virtual bool answersInSend() const { return false; }
     // Re-point this session's tracer; returns once no trace call through the
     // previous one is still running, so the caller may then destroy it.
     virtual void setTracer(monitor::Tracer* trace) = 0;

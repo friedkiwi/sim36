@@ -21,6 +21,8 @@
 #include "Machine/TwinaxPrinterHost.h"
 #include "Monitor/MachineSnapshot.h"
 #include "Storage/DiskBackend.h"
+#include "Storage/Ebcdic.h"
+#include "Host/LocalTerminalSession.h"
 #include "Host/Telnet5250Session.h"
 #include "Monitor/Tracer.h"
 
@@ -540,6 +542,182 @@ TEST_CASE("station backend: the console's Save Screen has the text its client se
     }
     session->dispose();
     session->waitForReader();
+}
+
+namespace {
+
+// "DOCA" in an eight-character field at 4,6, and one at 6,6 not to be typed in.
+const std::vector<uint8_t> kNamePanel = {0x04, 0x40, 0x04, 0x11, 0x00, 0x08, 0x11, 0x04, 0x05, 0x1D, 0x40, 0x00, 0x20,
+                                         0x00, 0x08, 0xC4, 0xD6, 0xC3, 0xC1, 0x11, 0x06, 0x05, 0x1D, 0x60, 0x00, 0x20,
+                                         0x00, 0x02, 0xC1, 0xC2};
+
+struct SavedConsole {
+    monitor::Tracer trace;
+    WorkstationBackend terminal{"127.0.0.1", 0, "test station", &trace, [] {}};
+    configuration::StationConfig config;
+    std::unique_ptr<devices::VirtualWorkstation> station;
+
+    SavedConsole()
+    {
+        terminal.attachConsole();
+        station = std::make_unique<devices::VirtualWorkstation>(config, terminal, trace);
+        REQUIRE(station->outputDataWithInvite(kNamePanel.data(), 0, static_cast<int>(kNamePanel.size())));
+    }
+    std::vector<uint8_t> screenWith(const char* name)
+    {
+        std::vector<uint8_t> cells = terminal.console()->copyScreenBytes();
+        const std::vector<uint8_t> typed = storage::Ebcdic::fromAscii(name);
+        std::copy(typed.begin(), typed.end(), cells.begin() + 3 * 80 + 5);
+        cells[5 * 80 + 5] = 0xE7;
+        return cells;
+    }
+    // The next panel, and the saved one again.
+    void overwriteAndRestore()
+    {
+        std::vector<uint8_t> body;
+        REQUIRE(station->tryTakeSaveScreen(body));
+        REQUIRE(body.size() > 4);
+        CHECK(std::vector<uint8_t>(body.begin(), body.begin() + 4) == std::vector<uint8_t>{0x04, 0x12, 0x04, 0x40});
+        const std::vector<uint8_t> blank = {0x04, 0x40};
+        REQUIRE(station->outputData(blank.data(), 0, 2));
+        REQUIRE(station->restoreScreen(body.data(), 0, static_cast<int>(body.size())));
+    }
+    void check(const std::string& name, bool modified, int row, int col)
+    {
+        for (const host::ConsoleDisplay* d : {terminal.console(), &station->deviceDisplay()}) {
+            CHECK(d->renderText().substr(3 * 81 + 5, name.size()) == name);
+            CHECK(d->renderText().substr(5 * 81 + 5, 2) == "AB");
+            REQUIRE(d->fields().size() == 2);
+            CHECK(d->fields()[0].mdt == modified);
+            CHECK_FALSE(d->fields()[1].mdt);
+            CHECK(d->cursorRow() == row);
+            CHECK(d->cursorCol() == col);
+        }
+    }
+};
+
+}  // namespace
+
+TEST_CASE("station backend: the console's Save Screen has what is typed on a terminal in this program")
+{
+    SavedConsole c;
+    auto session = std::make_shared<host::LocalTerminalSession>("test", &c.trace);
+    REQUIRE(c.terminal.adoptSession(session));
+    std::vector<uint8_t> cells = c.screenWith("NEWNAME");
+    int reads = 0;
+    session->attachTerminal({[&](const WorkstationRecord& r) {
+                                 if (r.opcode != WorkstationOpcode::ReadScreen) return;
+                                 reads++;
+                                 if (!cells.empty())
+                                     session->submit(WorkstationRecord(WorkstationOpcode::ReadScreen,
+                                                                       WorkstationRecordFlags::None, cells));
+                             },
+                             nullptr});
+    // Help: the cursor and the key alone.
+    REQUIRE(session->submit(keystroke(4, 13, 0xF3)));
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(reads == 1);
+    CHECK(c.terminal.millisecondsUntilSaveAnswer() == -1);
+    REQUIRE(c.terminal.pendingSaveScreens() == 1);
+    c.overwriteAndRestore();
+    c.check("NEWNAME", true, 4, 13);
+
+    // One that does not answer, and none: at once, the console's own.
+    cells.clear();
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(reads == 2);
+    CHECK(c.terminal.pendingSaveScreens() == 1);
+    c.overwriteAndRestore();
+    c.check("NEWNAME", true, 4, 13);
+    session->detachTerminal();
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(reads == 2);
+    CHECK(c.terminal.pendingSaveScreens() == 1);
+    session->dispose();
+}
+
+TEST_CASE("station backend: the console asks a TN5250 client that answers, and does not wait long")
+{
+    SavedConsole c;
+    Pair p;
+    auto session = readySession(p, c.trace);
+    REQUIRE(c.terminal.adoptSession(session));
+    Records r;
+    r.feed(p, 200);
+    const auto asked = [&] {
+        r.records.clear();
+        r.feed(p, 200);
+        return std::count_if(r.records.begin(), r.records.end(), [](const std::vector<uint8_t>& b) {
+            return b[9] == static_cast<uint8_t>(WorkstationOpcode::ReadScreen);
+        });
+    };
+    // Not known to answer: not waited for.
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 1);
+    std::vector<uint8_t> body;
+    REQUIRE(c.station->tryTakeSaveScreen(body));
+    CHECK(asked() == 0);
+
+    // The first key: it is asked once.  A key can still come before the answer.
+    p.write(clientRecord(WorkstationOpcode::PutGet, {4, 6, 0xF1}));
+    REQUIRE(waitFor([&] { return c.terminal.pendingInput() == 1; }));
+    CHECK(asked() == 1);
+    p.write(clientRecord(WorkstationOpcode::NoOperation, {4, 13, 0xF6}));
+    REQUIRE(waitFor([&] { return c.terminal.recordsReceived() == 2; }));
+    CHECK(asked() == 0);
+    p.write(clientRecord(WorkstationOpcode::NoOperation, c.screenWith("EARLY")));
+    REQUIRE(waitFor([&] { return c.terminal.recordsReceived() == 3; }));
+    std::vector<uint8_t> input;
+    REQUIRE(c.terminal.tryTakeInput(input));
+    CHECK(input.size() == 3);
+
+    // From now on a Save Screen waits for it.
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+    CHECK(c.terminal.millisecondsUntilSaveAnswer() > 0);
+    CHECK_FALSE(c.station->tryTakeSaveScreen(body));
+    CHECK(asked() == 1);
+    p.write(clientRecord(WorkstationOpcode::NoOperation, c.screenWith("NEWNAME")));
+    REQUIRE(waitFor([&] { return c.terminal.pendingSaveScreens() == 1; }));
+    c.overwriteAndRestore();
+    c.check("NEWNAME", true, 4, 13);
+
+    // It stops answering: the console's own after a while, then no wait.
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+    REQUIRE(waitFor([&] { return c.terminal.pendingSaveScreens() == 1; }));
+    c.overwriteAndRestore();
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 1);
+    REQUIRE(c.station->tryTakeSaveScreen(body));
+
+    // The late answer is neither a key nor a screen; after it, it is asked again.
+    const long long before = c.terminal.recordsReceived();
+    p.write(clientRecord(WorkstationOpcode::NoOperation, c.screenWith("LATE")));
+    REQUIRE(waitFor([&] { return c.terminal.recordsReceived() == before + 1; }));
+    while (c.terminal.tryTakeInput(input)) CHECK(input.size() == 3);
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+
+    // Output ends the wait, and so does a client that leaves or a reset.
+    const std::vector<uint8_t> more = {0x04, 0x11, 0x00, 0x00};
+    REQUIRE(c.terminal.sendDataStream(more.data(), 0, static_cast<int>(more.size())));
+    CHECK(c.terminal.pendingSaveScreens() == 1);
+    REQUIRE(c.station->tryTakeSaveScreen(body));
+    p.write(clientRecord(WorkstationOpcode::NoOperation, c.screenWith("LATE")));
+    REQUIRE(waitFor([&] { return c.terminal.recordsReceived() == before + 2; }));
+    REQUIRE(c.station->beginSaveScreen());
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+    CHECK(c.terminal.millisecondsUntilSaveAnswer() > 300);
+    ::close(p.client);
+    p.client = -1;
+    CHECK(waitFor([&] { return c.terminal.pendingSaveScreens() == 1; }, 250));
+    session->dispose();
+    session->waitForReader();
+    c.station->powerOn();
+    CHECK(c.terminal.pendingSaveScreens() == 0);
+    CHECK(c.terminal.millisecondsUntilSaveAnswer() == -1);
 }
 
 TEST_CASE("station backend: a TN5250 client's Read Screen answer is claimed by the outstanding request")

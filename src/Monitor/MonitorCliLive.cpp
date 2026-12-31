@@ -599,6 +599,11 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
         const int commMilliseconds = csp->millisecondsUntilNextCommTimer();
         if (commMilliseconds >= 0 && (waitMilliseconds < 0 || commMilliseconds < waitMilliseconds))
             waitMilliseconds = commMilliseconds;
+        for (const auto& s : m_.stations()) {
+            const int saveMilliseconds = s->backend().millisecondsUntilSaveAnswer();
+            if (saveMilliseconds >= 0 && (waitMilliseconds < 0 || saveMilliseconds < waitMilliseconds))
+                waitMilliseconds = saveMilliseconds;
+        }
         // Socket/session threads only ring this doorbell.  The loop wakes and
         // consumes their latched state above on this guest thread, preserving
         // the single-owner storage contract.  The live monitor rings the same

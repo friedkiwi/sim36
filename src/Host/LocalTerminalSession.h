@@ -56,6 +56,7 @@ public:
     bool readySignalled() const override { return true; }
     bool connected() const override { return !closed_; }
     bool ready() const override { return !closed_; }
+    bool answersInSend() const override;
     void setTracer(monitor::Tracer* trace) override { trace_.set(trace); }
     const std::string& peer() const override { return peer_; }
     const char* keeper() const override { return "the GUI"; }
@@ -82,7 +83,7 @@ private:
     // Each held while its side's callback runs, so replacing the callback
     // waits for one in progress.  Recursive: a callback may come back here.
     // Taken in the order terminal, station.
-    std::recursive_mutex terminalGate_;
+    mutable std::recursive_mutex terminalGate_;
     Terminal terminal_;
     std::deque<WorkstationRecord> held_;
     std::recursive_mutex stationGate_;

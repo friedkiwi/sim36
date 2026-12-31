@@ -44,6 +44,12 @@ void LocalTerminalSession::dropHeld()
     held_.clear();
 }
 
+bool LocalTerminalSession::answersInSend() const
+{
+    std::lock_guard<std::recursive_mutex> lock(terminalGate_);
+    return !closed_ && terminal_.record != nullptr;
+}
+
 bool LocalTerminalSession::submit(const WorkstationRecord& record)
 {
     trace_->ws("{}: RECV record opcode={} flags={} {} data bytes: body={}", label(), opcodeName(record.opcode),
