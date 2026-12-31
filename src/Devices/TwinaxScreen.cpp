@@ -84,6 +84,8 @@ void TwinaxScreen::reset()
     reading_ = false;
     request_ = Request::None;
     alarm_ = false;
+    keepsKeys_ = false;
+    kept_.clear();
 }
 
 void TwinaxScreen::put(uint8_t b)
@@ -309,12 +311,13 @@ void TwinaxScreen::apply(const uint8_t* data, int length)
     if (reading_ && aid_ == 0) unlock();
 }
 
-void TwinaxScreen::showText(const std::vector<uint8_t>& cells, int row, int col)
+void TwinaxScreen::showText(const std::vector<uint8_t>& cells, int row, int col, bool inserting)
 {
     if (wide_ || static_cast<int>(cells.size()) != size()) return;
     cells_ = cells;
     fields_.clear();
     text_ = true;
+    inserting_ = inserting;
     cursor_ = at(row, col);
     exitRequired_ = adjustPending_ = false;
 }
@@ -336,6 +339,14 @@ void TwinaxScreen::beginRead()
     reading_ = true;
     if (aid_ != 0) deliver();
     else unlock();
+    keepsKeys_ = keepsKeys_ && locked_;
+    if (!text_) kept_.clear();
+    while (!kept_.empty() && !inhibited()) {
+        const KeyMeaning k = kept_.front();
+        kept_.pop_front();
+        press(k);
+    }
+    if (inError()) kept_.clear();
 }
 
 void TwinaxScreen::cancelRead()
@@ -542,6 +553,7 @@ bool TwinaxScreen::restore(const uint8_t* data, int length)
     s.alt_ = alt_;
     s.messageWaiting_ = messageWaiting_;
     s.request_ = request_;
+    s.textKeys_ = std::move(textKeys_);
     *this = std::move(s);
     return true;
 }
@@ -768,17 +780,25 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::SystemRequest: request_ = Request::SystemRequest; return;
     case Key::Reset:
         clearError();
-        inserting_ = false;
+        if (!text_) inserting_ = false;
+        kept_.clear();
         return;
     default: break;
     }
-    if (inhibited()) return;
+    if (inhibited()) {
+        if (text_ && keepsKeys_ && !inError()) kept_.push_back(k);
+        return;
+    }
     switch (k.key) {
-    case Key::Aid: aid(k.value); return;
+    case Key::Aid:
+        keepsKeys_ = false;
+        aid(k.value);
+        return;
     case Key::Overrun: operatorError(1); return;
     case Key::Undefined: operatorError(k.value); return;
     default: break;
     }
+    if (text_) return textKey(k);
     const int width = cols();
     switch (k.key) {
     case Key::Up: move(cursor_ - width); return;
@@ -787,8 +807,6 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::Right: move(cursor_ + 1); return;
     default: break;
     }
-    // A text screen has no fields to work on.
-    if (text_) return operatorError(5);
     switch (k.key) {
     case Key::Character: type(k.value); break;
     case Key::FieldExit:
@@ -805,6 +823,15 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::Dup: duplicate(); break;
     default: break;
     }
+}
+
+void TwinaxScreen::textKey(const KeyMeaning& k)
+{
+    const TextAnswer answer = textKeys_ ? textKeys_(k.key, k.value) : TextAnswer{0, 5};
+    if (answer.error != 0) return operatorError(answer.error);
+    if (answer.aid == 0) return;
+    keepsKeys_ = true;
+    aid(answer.aid);
 }
 
 TwinaxScreen::Field* TwinaxScreen::fieldAt(int position)
@@ -1041,7 +1068,7 @@ void TwinaxScreen::home()
 void TwinaxScreen::aid(uint8_t code)
 {
     if (code != kAidAutoEnter) {
-        if (inserting_ && code != kAidEnter && functionKey(code) == 0) return operatorError(13);
+        if (inserting_ && !text_ && code != kAidEnter && functionKey(code) == 0) return operatorError(13);
         if (adjustPending_ && inputFieldAt(cursor_) != nullptr) return operatorError(20);
     }
     if (code == kAidEnter || code == kAidAutoEnter) {
@@ -1051,6 +1078,11 @@ void TwinaxScreen::aid(uint8_t code)
             cursor_ = f.start;
             return operatorError(missing ? 7 : 14);
         }
+    }
+    if (text_ && textKeys_) {
+        const TextAnswer answer = textKeys_(Key::Aid, code);
+        if (answer.error != 0) return operatorError(answer.error);
+        if (answer.aid == 0) return;
     }
     aid_ = code;
     lock();

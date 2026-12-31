@@ -135,6 +135,7 @@ add_library(sim36core STATIC
     src/Devices/IWorkStationBackend.cpp
     src/Devices/MediaSet.cpp
     src/Devices/TwinaxController.cpp
+    src/Devices/TextKeys.cpp
     src/Devices/TwinaxScreen.cpp
     src/Devices/TwinaxWorkstation.cpp
     src/Devices/VirtualDiskette.cpp
@@ -151,6 +152,7 @@ add_library(sim36core STATIC
     src/Firmware/FirmwareLocator.cpp
     src/Firmware/FirmwareTable.cpp
     src/Host/ConsoleDisplay.cpp
+    src/Host/ConsoleTextEditing.cpp
     src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
