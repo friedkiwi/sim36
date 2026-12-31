@@ -1034,9 +1034,9 @@ void MainWindow::refresh()
     const UINT state = !sessionOpen_          ? IDS_STATE_NONE
                        : busy                 ? IDS_STATE_BUSY
                        : shown_.running       ? IDS_STATE_RUNNING
-                       : shown_.poweredOff    ? IDS_STATE_POWERED_OFF
-                       : shown_.constructed   ? IDS_STATE_STOPPED
-                                              : IDS_STATE_CONFIGURABLE;
+                       // Off by POWER OFF is as good as not started: it needs an IPL.
+                       : shown_.constructed && !shown_.poweredOff ? IDS_STATE_STOPPED
+                                                                  : IDS_STATE_CONFIGURABLE;
     std::string media;
     for (const std::string& line : shown_.mediaLines) media += (media.empty() ? "" : "    ") + line;
     const std::wstring parts[] = {text(state), widen(media),
