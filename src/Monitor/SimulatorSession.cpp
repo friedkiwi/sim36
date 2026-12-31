@@ -1545,6 +1545,12 @@ SessionStatus SimulatorSession::status()
     now.poweredOff = !now.running && statusMonitor_ != nullptr && statusMonitor_->poweredOff();
     now.iplComplete = statusMonitor_ != nullptr && statusMonitor_->iplComplete();
     now.src = statusMonitor_ != nullptr ? statusMonitor_->displayedSrc() : -1;
+    if (statusMonitor_ != nullptr) {
+        using Check = machine::MachineState::CheckStop;
+        now.programCheck = statusMonitor_->checkStop() == Check::Program;
+        now.processorCheck = statusMonitor_->checkStop() == Check::Processor;
+        now.disketteRequests = statusMonitor_->disketteRequests();
+    }
     return now;
 }
 

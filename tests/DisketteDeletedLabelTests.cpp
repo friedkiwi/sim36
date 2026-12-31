@@ -128,10 +128,12 @@ TEST_CASE("diskette D1: a deleted label on head 0 ends the read 44 with the addr
     ImageFile file(releaseTwoLabels(128, kEightInch2d1024));
     Drive drive(file);
 
+    CHECK(drive.diskette.drive().requests() == 0);
     // The live labels read as before.
     CHECK(drive.read(DisketteIoBlock::kCommandReadData, 0, 15, 0, 0) == 0x40);
     CHECK(drive.at(0) == 0xC8);
     CHECK(drive.next() == std::vector<int>{0, 0, 16});
+    CHECK(drive.diskette.drive().requests() == 1);
 
     // Record 16 carries the mark: nothing is read, completion 44, the next
     // address is the first record of head 1 and the residual is X less the

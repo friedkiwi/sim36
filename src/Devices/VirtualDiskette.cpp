@@ -179,6 +179,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         command == DisketteIoBlock::kCommandControlStorageDf)
         return acknowledgeVirtualCspOperation(iob, command);
 
+    drive_.noteRequest();
     if (!hasMedium()) {
         // An empty drive is a normal machine state, not an emulator gap, so
         // the request is ANSWERED rather than refused: the guest is told the

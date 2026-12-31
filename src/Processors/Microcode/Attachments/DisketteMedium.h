@@ -55,6 +55,10 @@ public:
     bool writeProtected() const;
     bool twoSided() const;
 
+    // The controller asks the drive for something (not in the wrap, which
+    // never reaches it).
+    void noteRequest();
+
     // The first ID on physical track (cylinder, head) in rotation order,
     // the one a read ID finds.  False on a track with none.
     bool firstId(int cylinder, int head, SectorId& id) const;

@@ -184,6 +184,7 @@ TEST_CASE("msp: a refused SVC stops the processor and names the reason")
     MainStorageProcessor& msp = csp.mainStorage();
     CHECK_FALSE(msp.step());
     CHECK(msp.stopped());
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::Processor);
     CHECK(csp.lastR == 0x0F);
     CHECK(m.msp.iar == 0x1006);   // control returns after the last byte
     CHECK(msp.instructionsExecuted() == 1);
@@ -253,6 +254,9 @@ TEST_CASE("msp: Advanced/36 invalid-opcode escape obeys the request flag")
     csp.invalidOpcodeCheck = true;
     CHECK_FALSE(msp.step());
     CHECK(msp.stopped());
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::Program);
+    msp.start();
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::None);
     CHECK(m.msp.iar == 0x1006);       // the emulation saves the decoded next IAR even on error 15
     CHECK_FALSE(csp.invalidOpcodeCheck);  // the dispatcher consumes rb+0x30 bit 0
     CHECK(csp.lastInvalidResume == 0x1006);
@@ -314,6 +318,12 @@ TEST_CASE("msp: breakpoints halt before the fetch and step past once")
     CHECK(msp.step());
     CHECK_FALSE(msp.step());
     CHECK(msp.stopReason() == "breakpoint at 1004 (second)");
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::None);
+    msp.halt("nothing to run");   // the dispatcher's idle stop is no check
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::None);
+    msp.haltAtCheck("a check");
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::Processor);
+    msp.start();
     CHECK(m.readByte(0x2001) == 0);
     msp.start();
     CHECK(msp.step());          // steps past the breakpoint once
@@ -348,6 +358,7 @@ TEST_CASE("msp: a protected page is a level 5 interrupt, and an unmapped survivo
     // The operand is resolved for read before the instruction runs, so the
     // violation is reported as a read of the rightmost byte.
     CHECK(msp.stopReason().find("storage protection violation at 0801 (read)") == 0);
+    CHECK(m.checkStop() == machine::MachineState::CheckStop::Program);
     // The bytes before the fault were written, the rest were not.
     CHECK(m.readByte(0x8000 + 0x7FE) == 0);
     CHECK(m.readByte(0x8000 + 0x7FF) == 0);

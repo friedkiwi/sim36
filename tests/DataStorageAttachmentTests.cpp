@@ -745,6 +745,7 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage once
     CHECK(b.drive.controllerTraffic().readsIssued == 1);
     CHECK(b.drive.controllerTraffic().recordsRead == 2);
     CHECK(b.drive.controllerTraffic().writesIssued == 0);
+    CHECK(b.drive.requests() == 2);   // the seek and the read
 }
 
 TEST_CASE("diskette: read data into main storage goes through the I/O ATR group IOCL E names")
@@ -1307,6 +1308,7 @@ TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, w
         CHECK(rec[511] == 0xFF);
     }
     const std::vector<uint8_t> before = d.bytes();
+    const uint32_t requests = b.drive.requests();
 
     // The wrap (CA 80): a format of the cylinder the head is on with IDs of
     // the test's own, a write of one 128-byte sector, a read back.
@@ -1331,6 +1333,7 @@ TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, w
     for (int i = 0; i < 64; ++i) CHECK(b.channel.cs[0x6000 + i] == b.channel.cs[0x5000 + i]);
     b.drive.medium()->sync();
     CHECK(d.bytes() == before);
+    CHECK(b.drive.requests() == requests);
     // Out of the wrap the diskette's own cylinder 1 is there again.
     b.put(0xA, 0x10);
     b.toControlStorage(0x7000, 4, 128);

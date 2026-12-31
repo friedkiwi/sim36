@@ -112,6 +112,7 @@ public:
         stopped_ = false;
         stopReason_.clear();
         stoppedAtBreakpoint_ = false;
+        m_.noteCheckStop(machine::MachineState::CheckStop::None);
     }
     // Stopped by one of the operator's breakpoints (break, breakm), not by
     // the guest or the CSP.
@@ -122,6 +123,8 @@ public:
     // Stop with a stated reason: the control processor owns every
     // transition out of Running, including "nothing left to dispatch".
     void halt(const std::string& why) { stop(why); }
+    // The same for a machine check of its own.
+    void haltAtCheck(const std::string& why) { stop(why, machine::MachineState::CheckStop::Processor); }
 
     // Decode at a guest (real) address without executing or advancing.
     Instruction decode(int address);
@@ -167,7 +170,7 @@ private:
     bool atActiveBreakpoint(uint16_t iar, std::string& description);
     void applyPatchesAt(uint16_t iar);
     bool memberMatchesTraceFilter();
-    void stop(const std::string& why);
+    void stop(const std::string& why, machine::MachineState::CheckStop check = machine::MachineState::CheckStop::None);
     void stopAddressing();
     bool stopOnServiceFault(const std::string& call, bool serviced);
     bool recoverProtection(bool decoded = true);
