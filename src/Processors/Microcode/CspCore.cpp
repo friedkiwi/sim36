@@ -912,18 +912,17 @@ void CspCore::executeOp4(const CspInstruction& in)
     }
     case Op::LoadMainHalfword:
     case Op::StoreMainHalfword: {
-        // High byte at the lower address; R2 += 2 (01 §5.1).  Under a main
-        // storage prefix with R2 = EA the halfword is the aligned one holding
-        // EA, as for every prefixed main storage word (section 18.4).
-        uint16_t a = a2;
-        if (prefix_.active && !prefix_.controlStorage && in.r2() == 2) a = alignedHalfword(a);
+        // High byte at the lower address; R2 += 2 (01 §5.1).  The halfword is
+        // the aligned one holding the address, with or without a prefix; an
+        // odd R2 stays odd (section 18.4).
+        const uint16_t a = alignedHalfword(a2);
         if (in.operation == Op::LoadMainHalfword) {
             uint8_t high = 0;
             uint8_t low = 0;
             if (!readMain(a, high) || !readMain(static_cast<uint16_t>(a + 1), low)) return;
             // With R1 = R2 the loaded halfword stays in the register: the
             // address step is lost (section 18.4, INFERRED).
-            put(r2, static_cast<uint16_t>(a + 2));
+            put(r2, static_cast<uint16_t>(a2 + 2));
             put(r1, static_cast<uint16_t>((high << 8) | low));
             return;
         } else {
@@ -935,7 +934,7 @@ void CspCore::executeOp4(const CspInstruction& in)
             if (bad & 2) storedBadParity(a);
             else if (bad & 1) storedBadParity(static_cast<uint16_t>(a + 1));
         }
-        put(r2, static_cast<uint16_t>(a + 2));
+        put(r2, static_cast<uint16_t>(a2 + 2));
         return;
     }
     case Op::ReadMspRegister:
