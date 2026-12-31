@@ -547,9 +547,10 @@ reason, and may leave its setup empty.
 The unit tests check every definition. For example, each volume must have a
 source, each file a well-formed pin, and each model must exist. CI
 (`.github/workflows/autoinstall.yml`) installs every release whose status is
-`works`. Changing a definition to `works` adds it to CI. Because a `-csp`
-release takes much longer, a pull request installs only `r5.1-csp` of them and
-the weekly run installs all.
+`works`. Changing a definition to `works` adds it to CI. A pull
+request installs only the latest release, `r5.1` and `r5.1-csp`; the weekly
+run installs all. To try them all sooner, start the workflow by hand on your
+branch.
 
 The test gate `autoinstall_offline` runs a full installation from a local
 copy of the media, with `--offline`. Set `SIM36_AUTOINSTALL_MEDIA` to a

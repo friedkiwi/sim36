@@ -3,9 +3,9 @@ name: autoinstall
 # Installs every SSP release whose definition (src/Install/Releases.cpp) says
 # `works`, from a fresh `create`d disk to its success check.  A release whose
 # status is `blocked` is listed as skipped in the job summary; flipping it to
-# `works` adds it to the matrix with no change here.  A `-csp` release runs
-# IBM's own CSP microcode and takes far longer, so a pull request installs only
-# the one named in PR_CSP_RELEASE; the weekly run and a manual one install all.
+# `works` adds it to the matrix with no change here.  A pull request installs
+# only the latest release, on both CSPs (PR_RELEASES); the weekly run and a
+# manual one install all.
 #
 # The media come from bitsavers.  They are licensed IBM software: this
 # workflow never uploads a disk, diskette or downloaded file, as an artifact or
@@ -40,7 +40,7 @@ concurrency:
 
 env:
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
-  PR_CSP_RELEASE: r5.1-csp
+  PR_RELEASES: r5.1 r5.1-csp
 
 jobs:
   build:
@@ -89,7 +89,7 @@ jobs:
             "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.tsv"
           works=$(awk -F'\t' '$2 == "works" { print $1 }' "$RUNNER_TEMP/releases.tsv")
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            works=$(printf '%s\n' $works | awk -v keep="$PR_CSP_RELEASE" '!/-csp$/ || $1 == keep')
+            works=$(printf '%s\n' $works | awk -v keep=" $PR_RELEASES " 'index(keep, " " $1 " ")')
           fi
           {
             echo '### Releases'
