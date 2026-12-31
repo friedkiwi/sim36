@@ -68,6 +68,7 @@ const std::map<std::string, std::string> kExceptions = {
     {"reset", "acts on the machine"},
     {"boot", "acts on the machine"},
     {"autoinstall", "acts on disk0; the word is a release"},
+    {"savf", "the word is list, inspect or import"},
     {"trace", "the word is a trace class"},
     {"dump", "guest storage unless an object is named"},
     {"findmem", "guest storage"},
