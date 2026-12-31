@@ -108,6 +108,7 @@ struct SessionStatus {
 struct SavedConfig {
     std::string path;
     std::string settings;
+    bool opened = false;   // the session is this file's machine now: an import
 };
 
 // One place a terminal can connect to besides the station multiplexer.
@@ -358,7 +359,7 @@ private:
     static std::string disketteSize(const std::string& path);
     void saveConfig(const Args& a);
     // The definition as a command file, replacing `path` in one step.
-    void writeConfig(const std::string& path) const;
+    void writeConfig(const std::string& path);
     // savf list|inspect|import (SaveFileCommand.cpp)
     void saveFileCommand(const Args& a);
     std::string resolvePath(const std::string& path) const;

@@ -14,6 +14,7 @@
 
 #include <fmt/format.h>
 
+#include "Gui/Model/ImportReview.h"
 #include "Host/HostFile.h"
 #include "Host/OperatorIo.h"
 #include "Monitor/SimulatorSession.h"
@@ -700,6 +701,49 @@ TEST_CASE("savf import: nothing is overwritten without a yes")
     request.image = dir.file("n.img");
     CHECK_THROWS_WITH_AS(s.importSaveFile(request), doctest::Contains("was not replaced"), monitor::MonitorError);
     CHECK_FALSE(fs::exists(fs::u8path(request.image)));
+}
+
+TEST_CASE("savf import: the window's review and the file it has open afterwards")
+{
+    using gui::ImportStep;
+    using Steps = std::vector<ImportStep>;
+    Scratch dir;
+    Io io;
+    monitor::SimulatorSession s;
+    const std::string file = saved(dir, Machine()), image = dir.file("m.img");
+    auto plan = s.planSaveFileImport(file, "testm36", image);
+    CHECK((gui::importSteps(plan, false, false) == Steps{ImportStep::CreateDisk, ImportStep::CreateConfig}));
+    CHECK((gui::importSteps(plan, true, true) == Steps{ImportStep::DiscardSettings, ImportStep::DiscardEdits,
+                                                      ImportStep::CreateDisk, ImportStep::CreateConfig}));
+
+    s.execute("savf import \"" + file + "\" testm36 \"" + image + "\"");
+    s.execute("save config \"" + dir.file("copy.sim") + "\"");
+    const auto saves = s.takeSaved();
+    REQUIRE(saves.size() == 2);
+    CHECK(saves[0].opened);
+    CHECK(saves[0].path == plan.config);
+    CHECK(saves[0].settings == s.status().settings);
+    CHECK_FALSE(saves[1].opened);
+
+    // A yes covers what the review showed and nothing that came later.
+    plan = s.planSaveFileImport(file, "TESTM36", dir.file("n.img"));
+    auto request = gui::agreedImport(file, plan);
+    CHECK(request.machine == "TESTM36");
+    CHECK(request.replaceSession);
+    writeFile(dir.file("n.img"), "since then");
+    CHECK_THROWS_WITH_AS(s.importSaveFile(request), doctest::Contains("not overwritten"), monitor::MonitorError);
+    CHECK(readFile(dir.file("n.img")) == "since then");
+    CHECK(s.takeSaved().empty());
+
+    plan = s.planSaveFileImport(file, "TESTM36", image);
+    CHECK((gui::importSteps(plan, false, false) == Steps{ImportStep::OverwriteDisk, ImportStep::OverwriteConfig}));
+    plan.machineReset = true;
+    CHECK(gui::importSteps(plan, false, false).front() == ImportStep::ResetMachine);
+    plan.machineRunning = true;
+    CHECK(gui::importSteps(plan, false, false).front() == ImportStep::StopMachine);
+    request = gui::agreedImport(file, plan);
+    CHECK(request.overwriteFiles);
+    CHECK(request.resetMachine);
 }
 
 TEST_CASE("savf import: a damaged disk leaves no file")

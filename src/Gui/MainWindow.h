@@ -32,6 +32,7 @@ public:
     int run();
 
     HWND window() const override { return window_; }
+    HWND front() const override { return wizard_ != nullptr ? wizard_->window() : window_; }
     monitor::SessionController& controller() override { return *controller_; }
     void command(const std::string& line) override;
     void typed(const std::string& line) override;
@@ -78,6 +79,8 @@ private:
     // have.  Then `go`, unless something is missing and the user declines it.
     void beforeStart(std::function<void()> go);
     void onStarted(const std::string& file, const std::string& error, const std::string& settings);
+    // The session has this file's machine now.
+    void opened(const std::string& file, bool complete, const std::string& settings);
     void onEnded();
     void open(const std::wstring& file);
     // Then `saved`, when the file was written.
@@ -96,6 +99,8 @@ private:
     void leave(bool stops, std::function<void()> go);
     // Windows is shutting down.
     void endNow();
+    // Leaving now loses settings that the open file does not have.
+    bool unsaved(const monitor::SessionStatus& now) const;
     // Ask before saving over a file loses something in it.
     bool maySaveOver(const std::wstring& file);
     // Every page lets go of unfinished work.
@@ -107,6 +112,7 @@ private:
     void showBar(const std::wstring& label);
     void hideBar();
     void newMachine();
+    std::wstring fileName() const;
     void install(const NewMachineWizard::Choice& choice);
     void setInstalling(bool on);
     void showInstallReport(const host::InstallReport& done);
@@ -130,9 +136,10 @@ private:
     std::map<long long, Done> waiting_;
     std::wstring file_;
     OpenFile onDisk_;
+    const NewMachineWizard* wizard_ = nullptr;   // while it is open
     bool sessionOpen_ = false;
     monitor::SessionStatus shown_;
-    std::unique_ptr<TaskWindow> download_;   // the dialog of a download
+    std::unique_ptr<TaskWindow> dialog_;     // a download or an import
     std::unique_ptr<TaskWindow> bar_;        // an installation, above the tabs
     bool barTask_ = false;                   // the running task is shown in the bar
     bool installing_ = false;                // an installation has the machine

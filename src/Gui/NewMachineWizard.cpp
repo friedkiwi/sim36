@@ -1,7 +1,9 @@
 #include "Gui/NewMachineWizard.h"
 
 #include <filesystem>
+#include <utility>
 
+#include "Gui/Model/ImportReview.h"
 #include "Install/ReleaseDefinition.h"
 
 namespace sim36::gui {
@@ -10,7 +12,8 @@ std::wstring releaseName(const std::string& release) { return text(IDS_WIZARD_RE
 
 namespace {
 
-constexpr UINT kPageDialogs[] = {IDD_WIZARD_KIND, IDD_WIZARD_RELEASE, IDD_WIZARD_DISK, IDD_WIZARD_REVIEW};
+constexpr UINT kPageDialogs[] = {IDD_WIZARD_KIND,    IDD_WIZARD_RELEASE, IDD_WIZARD_FILE,
+                                  IDD_WIZARD_MACHINE, IDD_WIZARD_DISK,    IDD_WIZARD_REVIEW};
 
 // The releases that install, in the order they are listed.
 std::vector<const install::ReleaseDefinition*> offered()
@@ -62,6 +65,7 @@ std::optional<NewMachineWizard::Choice> NewMachineWizard::run()
     const INT_PTR end = DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_WIZARD), shell_.window(), frameProc,
                                         reinterpret_cast<LPARAM>(this));
     alive_.reset();
+    frame_ = nullptr;
     if (end != IDOK) return std::nullopt;
     return choice_;
 }
@@ -128,12 +132,19 @@ void NewMachineWizard::update()
 {
     choice_.kind = Button_GetCheck(item(StepKind, IDC_WIZARD_INSTALL)) == BST_CHECKED    ? Kind::Install
                    : Button_GetCheck(item(StepKind, IDC_WIZARD_EXISTING)) == BST_CHECKED ? Kind::Existing
+                   : Button_GetCheck(item(StepKind, IDC_WIZARD_IMPORT)) == BST_CHECKED   ? Kind::Import
                                                                                          : Kind::Empty;
-    const bool install = choice_.kind == Kind::Install;
-    SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK_LABEL), text(install ? IDS_WIZARD_NEW_DISK : IDS_WIZARD_OLD_DISK).c_str());
+    const bool install = choice_.kind == Kind::Install, import = choice_.kind == Kind::Import;
+    SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK_LABEL),
+                   text(install ? IDS_WIZARD_NEW_DISK : import ? IDS_WIZARD_IMPORT_DISK : IDS_WIZARD_OLD_DISK).c_str());
+    const monitor::SaveFileMachine* chosen = machine();
+    SetWindowTextW(item(StepMachine, IDC_WIZARD_PROBLEM), chosen == nullptr ? L"" : widen(chosen->problem).c_str());
     HWND next = GetDlgItem(frame_, IDC_WIZARD_NEXT);
-    SetWindowTextW(next, text(!last() ? IDS_WIZARD_NEXT : install ? IDS_WIZARD_INSTALL : IDS_WIZARD_FINISH).c_str());
-    const bool on = step_ == StepRelease  ? ListBox_GetCurSel(item(StepRelease, IDC_WIZARD_RELEASES)) >= 0
+    SetWindowTextW(next, text(!last() ? IDS_WIZARD_NEXT : install ? IDS_WIZARD_INSTALL : import ? IDS_WIZARD_IMPORT : IDS_WIZARD_FINISH).c_str());
+    const bool on = asking_               ? false
+                    : step_ == StepRelease ? ListBox_GetCurSel(item(StepRelease, IDC_WIZARD_RELEASES)) >= 0
+                    : step_ == StepFile    ? !windowText(item(StepFile, IDC_WIZARD_FILE)).empty()
+                    : step_ == StepMachine ? chosen != nullptr && chosen->problem.empty()
                     : step_ == StepDisk   ? !diskText().empty()
                     : step_ == StepReview ? ready_
                                           : true;
@@ -151,8 +162,10 @@ void NewMachineWizard::clicked(int id, int notification)
         if (IsWindowEnabled(GetDlgItem(frame_, IDC_WIZARD_NEXT))) next();
         break;
     case IDC_WIZARD_DISK_BROWSE: browse(); break;
+    case IDC_WIZARD_FILE_BROWSE: browseSaveFile(); break;
     case IDC_WIZARD_INSTALL:
     case IDC_WIZARD_EXISTING:
+    case IDC_WIZARD_IMPORT:
     case IDC_WIZARD_EMPTY:
         if (notification == BN_CLICKED) update();
         break;
@@ -160,8 +173,19 @@ void NewMachineWizard::clicked(int id, int notification)
         if (notification == LBN_SELCHANGE) update();
         if (notification == LBN_DBLCLK) next();
         break;
+    case IDC_WIZARD_MACHINES:
+        if (notification == LBN_SELCHANGE) {
+            forget();
+            update();
+        }
+        if (notification == LBN_DBLCLK) clicked(IDC_WIZARD_NEXT, BN_CLICKED);
+        break;
+    case IDC_WIZARD_FILE:
     case IDC_WIZARD_DISK:
-        if (notification == EN_CHANGE) update();
+        if (notification == EN_CHANGE) {
+            forget();
+            update();
+        }
         break;
     default: break;
     }
@@ -171,22 +195,26 @@ void NewMachineWizard::next()
 {
     switch (step_) {
     case StepKind:
-        if (choice_.kind == Kind::Install) {
-            show(StepRelease);
-        } else if (choice_.kind == Kind::Existing) {
-            // A name suggested for an installation is no existing disk.
-            if (diskText() == suggested_) SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK), L"");
-            show(StepDisk);
+        if (choice_.kind == Kind::Import) {
+            show(StepFile);
+        } else if (left_) {
+            leaveKind();
         } else {
-            EndDialog(frame_, IDOK);
+            open_.leave([this, alive = std::weak_ptr<int>(alive_)] {
+                if (alive.expired() || step_ != StepKind) return;
+                left_ = true;
+                leaveKind();
+            });
         }
         break;
+    case StepFile: listMachines(); break;
+    case StepMachine: chooseMachine(); break;
     case StepRelease: {
         const auto releases = offered();
         const int chosen = ListBox_GetCurSel(item(StepRelease, IDC_WIZARD_RELEASES));
         const install::ReleaseDefinition& d = *releases.at(static_cast<std::size_t>(chosen));
         choice_.install.release = d.id;
-        suggestDisk();
+        suggestDisk(text(IDS_WIZARD_DISK_NAME, widen(d.id)));
         show(StepDisk);
         break;
     }
@@ -194,6 +222,8 @@ void NewMachineWizard::next()
         choice_.disk = narrow(diskText());
         if (choice_.kind == Kind::Install) {
             review();
+        } else if (choice_.kind == Kind::Import) {
+            reviewImport();
         } else if (!exists(diskText())) {
             showError(frame_, text(IDS_NOT_FOUND, diskText()));
         } else {
@@ -204,29 +234,116 @@ void NewMachineWizard::next()
     }
 }
 
+// After the first page, when the open machine may go.
+void NewMachineWizard::leaveKind()
+{
+    if (choice_.kind == Kind::Install) {
+        show(StepRelease);
+    } else if (choice_.kind == Kind::Existing) {
+        // A name suggested for a new disk is no existing one.
+        if (diskText() == suggested_) SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK), L"");
+        show(StepDisk);
+    } else {
+        EndDialog(frame_, IDOK);
+    }
+}
+
 void NewMachineWizard::back()
 {
-    show(step_ == StepReview                                          ? StepDisk
+    forget();
+    show(step_ == StepReview                                  ? StepDisk
          : step_ == StepDisk && choice_.kind == Kind::Install ? StepRelease
-                                                                      : StepKind);
+         : step_ == StepDisk && choice_.kind == Kind::Import  ? StepMachine
+         : step_ == StepMachine                               ? StepFile
+                                                              : StepKind);
+}
+
+void NewMachineWizard::ask(monitor::SessionController::Work work, Shell::Done done)
+{
+    asking_ = true;
+    // A button that is off cannot keep the keyboard.
+    if (GetFocus() == GetDlgItem(frame_, IDC_WIZARD_NEXT)) SetFocus(GetNextDlgTabItem(pages_[step_], nullptr, FALSE));
+    update();
+    shell_.run(std::move(work),
+               [this, done = std::move(done), asked = ++asked_, alive = std::weak_ptr<int>(alive_)](const Shell::Result& result) {
+                   if (alive.expired() || asked != asked_) return;
+                   asking_ = false;
+                   done(result);
+                   update();
+               });
+}
+
+void NewMachineWizard::forget()
+{
+    ++asked_;
+    asking_ = false;
+}
+
+// ---- the save file --------------------------------------------------------------
+
+void NewMachineWizard::browseSaveFile()
+{
+    HWND edit = item(StepFile, IDC_WIZARD_FILE);
+    const std::wstring path = chooseFile(frame_, false, IDS_FILTER_SAVE_FILE, windowText(edit));
+    if (!path.empty()) SetWindowTextW(edit, path.c_str());
+}
+
+void NewMachineWizard::listMachines()
+{
+    file_ = narrow(windowText(item(StepFile, IDC_WIZARD_FILE)));
+    auto found = std::make_shared<monitor::SaveFileContents>();
+    ask([found, file = file_](monitor::SimulatorSession& session) { *found = session.listSaveFile(file); },
+        [this, found](const Shell::Result& result) {
+            if (!result.ok() || found->machines.empty()) {
+                showError(frame_, result.ok() ? text(IDS_WIZARD_NO_MACHINE, widen(file_)) : failureText(result));
+                return;
+            }
+            machines_ = found->machines;
+            HWND list = item(StepMachine, IDC_WIZARD_MACHINES);
+            ListBox_ResetContent(list);
+            for (const monitor::SaveFileMachine& m : machines_) ListBox_AddString(list, widen(m.name).c_str());
+            ListBox_SetCurSel(list, 0);
+            show(StepMachine);
+        });
+}
+
+const monitor::SaveFileMachine* NewMachineWizard::machine() const
+{
+    const int at = ListBox_GetCurSel(item(StepMachine, IDC_WIZARD_MACHINES));
+    return at >= 0 && at < static_cast<int>(machines_.size()) ? &machines_[static_cast<std::size_t>(at)] : nullptr;
+}
+
+void NewMachineWizard::chooseMachine()
+{
+    // The import names the image after the machine.
+    auto plan = std::make_shared<monitor::SaveFileImportPlan>();
+    ask([plan, file = file_, name = machine()->name](
+            monitor::SimulatorSession& session) { *plan = session.planSaveFileImport(file, name); },
+        [this, plan](const Shell::Result& result) {
+            if (!result.ok()) {
+                showError(frame_, failureText(result));
+                return;
+            }
+            suggestDisk(std::filesystem::u8path(plan->image).filename().wstring());
+            show(StepDisk);
+        });
 }
 
 // Unless the operator chose a name.
-void NewMachineWizard::suggestDisk()
+void NewMachineWizard::suggestDisk(const std::wstring& name)
 {
     const std::wstring now = diskText();
     if (!now.empty() && now != suggested_) return;
     const std::wstring folder = documentsFolder();
-    if (folder.empty()) return;
-    suggested_ = folder + L"\\" + text(IDS_WIZARD_DISK_NAME, widen(choice_.install.release));
+    suggested_ = folder.empty() || name.empty() ? std::wstring() : folder + L"\\" + name;
     SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK), suggested_.c_str());
 }
 
 void NewMachineWizard::browse()
 {
     // The review says what happens to a file that is there.
-    const bool install = choice_.kind == Kind::Install;
-    const std::wstring path = chooseFile(frame_, install, IDS_FILTER_DISK, install ? diskText() : std::wstring(), L"img", false);
+    const bool fresh = choice_.kind != Kind::Existing;
+    const std::wstring path = chooseFile(frame_, fresh, IDS_FILTER_DISK, fresh ? diskText() : std::wstring(), L"img", false);
     if (!path.empty()) SetWindowTextW(item(StepDisk, IDC_WIZARD_DISK), path.c_str());
 }
 
@@ -238,8 +355,7 @@ void NewMachineWizard::review()
     SetWindowTextW(item(StepReview, IDC_WIZARD_REVIEW), L"");
     show(StepReview);
     auto plan = std::make_shared<monitor::AutoInstallPlan>();
-    shell_.run(
-        [plan, release = choice_.install.release, disk = choice_.disk](monitor::SimulatorSession& session) {
+    ask([plan, release = choice_.install.release, disk = choice_.disk](monitor::SimulatorSession& session) {
             // The installation runs in a new session, so the plan is made
             // for one.  Only the open session can tell its own hold on the
             // disk from another emulator's.
@@ -250,8 +366,7 @@ void NewMachineWizard::review()
             plan->machineReset = here.machineReset;
             plan->machineRunning = here.machineRunning;
         },
-        [this, plan, alive = std::weak_ptr<int>(alive_)](const Shell::Result& result) {
-            if (alive.expired() || step_ != StepReview) return;
+        [this, plan](const Shell::Result& result) {
             if (!result.ok()) plan->problem = narrow(failureText(result));
             showPlan(*plan);
         });
@@ -276,9 +391,54 @@ void NewMachineWizard::showPlan(const monitor::AutoInstallPlan& plan)
         choice_.install.resetMachine = false;   // a new session has none
         ready_ = true;
     }
+    showReview(lines);
+}
+
+void NewMachineWizard::showReview(const std::wstring& lines)
+{
     SetWindowTextW(item(StepReview, IDC_WIZARD_REVIEW), lines.c_str());
     update();
     if (ready_) SetFocus(GetDlgItem(frame_, IDC_WIZARD_NEXT));
+}
+
+void NewMachineWizard::reviewImport()
+{
+    ready_ = false;
+    SetWindowTextW(item(StepReview, IDC_WIZARD_REVIEW), L"");
+    show(StepReview);
+    auto plan = std::make_shared<monitor::SaveFileImportPlan>();
+    ask([plan, file = file_, name = machine()->name, disk = choice_.disk](
+            monitor::SimulatorSession& session) { *plan = session.planSaveFileImport(file, name, disk); },
+        [this, plan](const Shell::Result& result) {
+            if (!result.ok()) plan->problem = narrow(failureText(result));
+            showImport(*plan);
+        });
+}
+
+void NewMachineWizard::showImport(const monitor::SaveFileImportPlan& plan)
+{
+    if (!plan.problem.empty()) {
+        showReview(widen(plan.problem));
+        return;
+    }
+    const std::optional<std::wstring> unsaved = open_.unsaved();
+    std::wstring lines;
+    for (const ImportStep step : importSteps(plan, unsaved.has_value(), open_.edited())) {
+        switch (step) {
+        case ImportStep::StopMachine: lines += text(IDS_REVIEW_STOP); break;
+        case ImportStep::ResetMachine: lines += text(IDS_REVIEW_RESET); break;
+        case ImportStep::DiscardSettings: lines += text(IDS_REVIEW_UNSAVED, *unsaved); break;
+        case ImportStep::DiscardEdits: lines += text(IDS_REVIEW_EDITS); break;
+        case ImportStep::CreateDisk: lines += text(IDS_REVIEW_CREATE, widen(plan.image)); break;
+        case ImportStep::OverwriteDisk: lines += text(IDS_REVIEW_OVERWRITE, widen(plan.image)); break;
+        case ImportStep::CreateConfig: lines += text(IDS_REVIEW_CREATE_CONFIG, widen(plan.config)); break;
+        case ImportStep::OverwriteConfig: lines += text(IDS_REVIEW_OVERWRITE_CONFIG, widen(plan.config)); break;
+        }
+        lines += L"\r\n";
+    }
+    choice_.import = agreedImport(file_, plan);
+    ready_ = true;
+    showReview(lines);
 }
 
 }  // namespace sim36::gui

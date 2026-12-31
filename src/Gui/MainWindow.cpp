@@ -174,7 +174,7 @@ int MainWindow::run()
 
 bool MainWindow::translate(MSG& m)
 {
-    if (download_ && download_->translate(m)) return true;
+    if (dialog_ && dialog_->translate(m)) return true;
     if (networkTerminals_ && networkTerminals_->translate(m)) return true;
     if (m.message < WM_KEYFIRST || m.message > WM_KEYLAST) return false;
     if (GetAncestor(m.hwnd, GA_ROOT) != window_) return false;
@@ -500,7 +500,7 @@ void MainWindow::track(long long item, Done done) { waiting_[item] = std::move(d
 void MainWindow::report(const Result& result)
 {
     if (result.error.empty()) return;
-    showError(window_, widen(result.failure.reason.empty() ? result.error : result.failure.reason));
+    showError(front(), failureText(result));
 }
 
 void MainWindow::command(const std::string& line) { perform(line, true); }
@@ -523,6 +523,9 @@ void MainWindow::perform(const std::string& line, bool showErrors)
         });
     };
     if (verb == "quit" || verb == "panic") leave(false, std::move(submit));
+    else if (verb == "savf" && words.size() > 1 && monitor::toLower(words[1]) == "import") {
+        if (pagesMayClose()) submit();
+    }
     else if (verb == "ipl") beforeStart(std::move(submit));
     else submit();
 }
@@ -599,7 +602,14 @@ void MainWindow::poll(monitor::SessionController::Work work, Done done)
 void MainWindow::onFinished(long long item, const Result& result)
 {
     if (!controller_) return;   // Windows is logging off
-    for (const monitor::SavedConfig& s : result.saved) onDisk_.commandSaved(s.path, s.settings);
+    for (const monitor::SavedConfig& s : result.saved) {
+        if (s.opened) {
+            onDisk_.opening(s.path);
+            opened(s.path, true, s.settings);
+        } else {
+            onDisk_.commandSaved(s.path, s.settings);
+        }
+    }
     const auto it = waiting_.find(item);
     if (it != waiting_.end()) {
         const Done done = std::move(it->second);
@@ -612,15 +622,20 @@ void MainWindow::onFinished(long long item, const Result& result)
 void MainWindow::onStarted(const std::string& file, const std::string& error, const std::string& settings)
 {
     sessionOpen_ = true;
+    opened(file, error.empty(), settings);
+    // The new session may have brought pages.
+    if (installing_) setInstalling(true);
+    if (!error.empty()) showError(window_, text(IDS_FILE_STOPPED, widen(error)));
+}
+
+void MainWindow::opened(const std::string& file, bool complete, const std::string& settings)
+{
     file_ = widen(file);
-    onDisk_.opened(error.empty(), settings);
+    onDisk_.opened(complete, settings);
     updateTitle();
     for (auto& page : pages_) page->sessionStarted();
     networkTerminals_->sessionStarted();
     refresh();
-    // The new session may have brought pages.
-    if (installing_) setInstalling(true);
-    if (!error.empty()) showError(window_, text(IDS_FILE_STOPPED, widen(error)));
 }
 
 void MainWindow::onEnded()
@@ -633,13 +648,12 @@ void MainWindow::onEnded()
     else DestroyWindow(window_);
 }
 
-void MainWindow::updateTitle()
+std::wstring MainWindow::fileName() const
 {
-    const std::size_t slash = file_.find_last_of(L"\\/");
-    const std::wstring name = file_.empty() ? text(IDS_UNTITLED)
-                              : slash == std::wstring::npos ? file_ : file_.substr(slash + 1);
-    SetWindowTextW(window_, text(IDS_TITLE_FILE, name).c_str());
+    return file_.empty() ? text(IDS_UNTITLED) : file_.substr(file_.find_last_of(L"\\/") + 1);
 }
+
+void MainWindow::updateTitle() { SetWindowTextW(window_, text(IDS_TITLE_FILE, fileName()).c_str()); }
 
 void MainWindow::open(const std::wstring& file)
 {
@@ -650,7 +664,7 @@ void MainWindow::open(const std::wstring& file)
 void MainWindow::save(bool as, std::function<void()> saved)
 {
     std::wstring file = file_;
-    if (as || file.empty()) file = chooseFile(window_, true, IDS_FILTER_CONFIG, file_, L"sim");
+    if (as || file.empty()) file = chooseFile(front(), true, IDS_FILTER_CONFIG, file_, L"sim");
     if (file.empty() || !maySaveOver(file)) return;
     track(controller_->submit("save config " + quotedPath(file) + " --force"), [this, file, saved](const Result& result) {
         if (!result.ok()) {
@@ -751,13 +765,13 @@ void MainWindow::configureStations()
 bool MainWindow::maySaveOver(const std::wstring& file)
 {
     const OpenFile::Overwrite state = onDisk_.overwrite(narrow(file));
-    if (state == OpenFile::Overwrite::Unread) return askYesNo(window_, text(IDS_SAVE_UNREAD));
-    if (state == OpenFile::Overwrite::Changed && !askYesNo(window_, text(IDS_SAVE_CHANGED))) return false;
+    if (state == OpenFile::Overwrite::Unread) return askYesNo(front(), text(IDS_SAVE_UNREAD));
+    if (state == OpenFile::Overwrite::Changed && !askYesNo(front(), text(IDS_SAVE_CHANGED))) return false;
     FileLoss loss;
     try {
         loss = fileLoss(monitor::CommandFileReview::unsavedLines(narrow(file)));
     } catch (const std::exception& e) {
-        showError(window_, widen(e.what()));
+        showError(front(), widen(e.what()));
         return false;
     }
     if (!loss.any()) return true;
@@ -766,7 +780,7 @@ bool MainWindow::maySaveOver(const std::wstring& file)
     if (loss.comments) add(text(IDS_LOSS_COMMENTS));
     if (loss.credential) add(text(IDS_LOSS_CREDENTIAL));
     for (const std::string& verb : loss.commands) add(widen(verb));
-    return askYesNo(window_, text(IDS_SAVE_LOSS, what));
+    return askYesNo(front(), text(IDS_SAVE_LOSS, what));
 }
 
 bool MainWindow::pagesMayClose()
@@ -779,6 +793,11 @@ bool MainWindow::pagesMayGoWithout(UINT question)
     return std::all_of(pages_.begin(), pages_.end(), [question](const auto& page) { return page->mayGoWithout(question); });
 }
 
+bool MainWindow::unsaved(const monitor::SessionStatus& now) const
+{
+    return sessionOpen_ && now.open && onDisk_.unsaved(now.settings);
+}
+
 void MainWindow::leave(bool stops, std::function<void()> go)
 {
     if (!pagesMayClose()) return;
@@ -789,11 +808,10 @@ void MainWindow::leave(bool stops, std::function<void()> go)
     }
     const monitor::SessionStatus now = controller_->status();
     const bool busy = controller_->busy();
-    if (stops && now.running && !askYesNo(window_, text(IDS_EXIT_RUNNING))) return;
-    if (stops && !now.running && busy && !askYesNo(window_, text(IDS_EXIT_BUSY))) return;
-    if (sessionOpen_ && now.open && onDisk_.unsaved(now.settings)) {
-        const std::wstring name = file_.empty() ? text(IDS_UNTITLED) : file_.substr(file_.find_last_of(L"\\/") + 1);
-        const int answer = MessageBoxW(window_, text(IDS_SAVE_CHANGES, name).c_str(), text(IDS_APP_TITLE).c_str(),
+    if (stops && now.running && !askYesNo(front(), text(IDS_EXIT_RUNNING))) return;
+    if (stops && !now.running && busy && !askYesNo(front(), text(IDS_EXIT_BUSY))) return;
+    if (unsaved(now)) {
+        const int answer = MessageBoxW(front(), text(IDS_SAVE_CHANGES, fileName()).c_str(), text(IDS_APP_TITLE).c_str(),
                                        MB_YESNOCANCEL | MB_ICONQUESTION);
         if (answer == IDYES) {
             // The save waits for the command that is running.
@@ -831,7 +849,7 @@ void MainWindow::menuCommand(int id)
         return;
     }
     switch (id) {
-    case IDM_FILE_NEW: leave(true, [this] { newMachine(); }); break;
+    case IDM_FILE_NEW: newMachine(); break;
     case IDM_FILE_OPEN: {
         const std::wstring file = chooseFile(window_, false, IDS_FILTER_CONFIG);
         if (!file.empty()) leave(true, [this, file] { open(file); });
@@ -901,13 +919,15 @@ void MainWindow::onTasks()
             const bool over = std::any_of(events.begin() + static_cast<std::ptrdiff_t>(i), events.end(),
                                           [](const TaskEvent& n) { return n.what == TaskEvent::What::Ended; });
             if (over) continue;
-            download_ = std::make_unique<TaskWindow>(window_, TaskWindow::Form::Dialog, [this] { controller_->cancel(); });
-            download_->begin(widen(e.label));
+            const bool import = e.kind == host::TaskKind::Import;
+            dialog_ = std::make_unique<TaskWindow>(window_, TaskWindow::Form::Dialog, [this] { controller_->cancel(); },
+                                                   import ? text(IDS_IMPORT) : std::wstring());
+            dialog_->begin(import ? text(IDS_IMPORTING, widen(e.label)) : widen(e.label));
         } else if (e.what == TaskEvent::What::Advanced) {
-            TaskWindow* shown = barTask_ ? bar_.get() : download_.get();
+            TaskWindow* shown = barTask_ ? bar_.get() : dialog_.get();
             if (shown != nullptr) shown->advance(e.progress);
         } else {
-            download_.reset();
+            dialog_.reset();
             if (barTask_ && !installing_) hideBar();
             if (std::exchange(barTask_, false)) leaveMedia();
             updateQuiet();
@@ -940,8 +960,25 @@ void MainWindow::hideBar()
 
 void MainWindow::newMachine()
 {
-    const std::optional<NewMachineWizard::Choice> choice = NewMachineWizard(*this).run();
+    NewMachineWizard wizard(*this, {[this](std::function<void()> go) { leave(true, std::move(go)); },
+                                    [this]() -> std::optional<std::wstring> {
+                                        if (!unsaved(controller_->status())) return std::nullopt;
+                                        return fileName();
+                                    },
+                                    [this] {
+                                        return std::any_of(pages_.begin(), pages_.end(),
+                                                           [](const auto& page) { return page->edited(); });
+                                    }});
+    wizard_ = &wizard;
+    const std::optional<NewMachineWizard::Choice> choice = wizard.run();
+    wizard_ = nullptr;
     if (!choice) return;
+    if (choice->kind == NewMachineWizard::Kind::Import) {
+        // As `savf import` typed in the monitor, after its question: onTasks
+        // shows either and onFinished opens the new machine.
+        run([request = choice->import](monitor::SimulatorSession& session) { session.importSaveFile(request); });
+        return;
+    }
     open(L"");
     if (choice->kind == NewMachineWizard::Kind::Install) {
         install(*choice);

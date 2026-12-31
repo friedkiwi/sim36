@@ -193,7 +193,7 @@ public:
         : target_(target),
           temporary_(target.parent_path() /
                      fs::u8path("." + target.filename().u8string() + "." + host::HostFile::randomHex(16) + ".tmp")),
-          file_(std::fopen(temporary_.string().c_str(), "wbx"))
+          file_(host::HostFile::createNew(temporary_))
     {
         if (!file_) throw failure("cannot create", std::strerror(errno));
     }
@@ -234,7 +234,8 @@ public:
 private:
     MonitorError failure(const char* what, const std::string& why) const
     {
-        return MonitorError(fmt::format("savf: {} {}: {}", what, target_.u8string(), why));
+        const std::string problem = fmt::format("{} {}: {}", what, target_.u8string(), why);
+        return MonitorError("savf: " + problem, problem);
     }
 
     fs::path target_;
@@ -400,6 +401,7 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
         for (const configuration::ConfigProblem& p : applyConfiguration(std::move(machine)))
             result.warnings.push_back(p.message);
         writeConfig(plan.config);
+        saved_.back().opened = true;
     });
     return result;
 }

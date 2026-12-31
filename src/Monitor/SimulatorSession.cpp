@@ -1939,7 +1939,7 @@ void SimulatorSession::saveConfig(const Args& a)
     writeConfig(path);
 }
 
-void SimulatorSession::writeConfig(const std::string& path) const
+void SimulatorSession::writeConfig(const std::string& path)
 {
     const std::string replay = replayText(definition_);
     std::filesystem::path directory = std::filesystem::path(path).parent_path();
