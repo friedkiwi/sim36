@@ -83,7 +83,7 @@ sim36> autoinstall r5.1-csp
 
 | id | Release | Setup diskettes | State |
 |---|---|---|---|
-| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5`: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
+| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5` except the online information of DW/36, which stops at SYS-1305 on SSP 5.1: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
 | `r5-csp`, `r4-csp`, `r3-csp`, `r2-csp` | as `r5`, `r4`, `r3` and `r2` | | blocked: no confirmed installation yet |
 
 `r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
