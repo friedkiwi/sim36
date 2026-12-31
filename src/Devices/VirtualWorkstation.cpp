@@ -332,6 +332,7 @@ bool VirtualWorkstation::tryTakeInput(std::vector<uint8_t>& stream)
         return true;
     }
     if (!backend_->tryTakeInput(stream)) return false;
+    deviceDisplay_.takeTextInput(stream);
     inputRecords_++;
     inviteOutstanding_ = false;
     activeReadMode_ = 0;
@@ -391,6 +392,7 @@ bool VirtualWorkstation::tryCompleteInviteResponse()
     // strand its own attention; it completes the invite once reported.
     if (backend_->inputStatusPending()) return false;
     if (!backend_->tryTakeInput(response)) return false;
+    deviceDisplay_.takeTextInput(response);
     bool superseded = hasRetainedInput_;
     retainedDeviceInput_ = std::move(response);
     hasRetainedInput_ = true;

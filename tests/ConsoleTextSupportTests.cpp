@@ -745,3 +745,34 @@ TEST_CASE("console text support: the home position sent back is the program's, n
     CHECK(d.textHomeRow() == 4);
     CHECK(d.textHomeCol() == 6);
 }
+
+TEST_CASE("console text support: a line sent stays on the screen that is saved, and is not sent again")
+{
+    // The program marks a line changed when it writes it back.
+    Display screen = editing({textLine(3, "OLD|", 0x98), textLine(4, "#")});
+    Display core = editing({textLine(3, "OLD|", 0x98), textLine(4, "#")});
+    screen.setCursor(3, 2);
+    type(screen, "MORE ");
+    core.takeTextInput(screen.buildInput(0xF3));
+    screen.clearPending();
+    CHECK(content(core, 3) == "MORE OLD|");
+    CHECK(content(core, 4) == "#");
+
+    Display restored(0, false);
+    restored.apply(core.screenImage(false));
+    CHECK(content(restored, 3) == "MORE OLD|");
+    for (const Display* d : {&screen, &core, &restored}) CHECK((d->textLines()[2].f1 & 0x18) == 0);
+    CHECK(restored.buildInput(0xF1).size() == 3 + 12 + 16);
+
+    // Not a text answer, one cut short, and a row without text.
+    core.takeTextInput({3, 2, 0xF1});
+    std::vector<uint8_t> cut = screen.buildInput(0xF1);
+    cut.resize(9);
+    core.takeTextInput(cut);
+    type(screen, "X");
+    std::vector<uint8_t> elsewhere = screen.buildInput(0xF1);
+    elsewhere[3 + 12 + 4] = 9;
+    core.takeTextInput(elsewhere);
+    CHECK(content(core, 3) == "MORE OLD|");
+    CHECK(content(core, 9).empty());
+}

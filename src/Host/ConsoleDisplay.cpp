@@ -1001,16 +1001,43 @@ std::vector<uint8_t> ConsoleDisplay::buildInput(uint8_t aid) const
     return bytes;
 }
 
+// F1 of a line the operator changed.  The controller clears both bits when
+// it has sent the line.
+namespace {
+constexpr uint8_t kLineChanged = 0x18;
+}
+
 void ConsoleDisplay::clearPending()
 {
     // A READ TEXT SCREEN has carried the modified lines.
     textKey_ = 0;
-    for (ConsoleTextLine& line : textLines_) line.f1 = static_cast<uint8_t>(line.f1 & ~0x10);
+    for (ConsoleTextLine& line : textLines_) line.f1 = static_cast<uint8_t>(line.f1 & ~kLineChanged);
     for (ConsoleField& f : fields_) {
         f.pending.clear();
         f.hasPending = false;
         f.mdt = false;
     }
+}
+
+void ConsoleDisplay::takeTextInput(const std::vector<uint8_t>& record)
+{
+    constexpr std::size_t kField = 3, kLines = kField + 12, kLineFields = 13;
+    if (!textMode_ || record.size() < kLines || record[kField + 2] != 0xD9 || record[kField + 3] != 0x32) return;
+    const std::size_t end = std::min(record.size(), kField + static_cast<std::size_t>(record[kField] << 8 | record[kField + 1]));
+    const std::size_t lengthBytes = textFormat_.size() > 6 && (textFormat_[6] & 0x40) != 0 ? 2 : 1;
+    std::size_t p = kLines;
+    while (p + lengthBytes <= end) {
+        const std::size_t length = lengthBytes == 2 ? static_cast<std::size_t>(record[p] << 8 | record[p + 1]) : record[p];
+        if (length < lengthBytes + kLineFields || p + length > end) break;
+        const std::size_t h = p + lengthBytes;
+        const int row = record[h + 2] << 8 | record[h + 3];
+        const std::size_t cells = std::min(length - lengthBytes - kLineFields, static_cast<std::size_t>(kCols));
+        if (row >= 1 && row <= kRows && textLines_[static_cast<std::size_t>(row - 1)].defined)
+            for (std::size_t n = 0; n < static_cast<std::size_t>(kCols); ++n)
+                poke(row, static_cast<int>(n) + 1, n < cells ? record[h + kLineFields + n] : static_cast<uint8_t>(0x00));
+        p += length;
+    }
+    clearPending();
 }
 
 bool ConsoleDisplay::tryParseAid(const std::string& name, uint8_t& aid)
