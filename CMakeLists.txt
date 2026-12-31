@@ -183,6 +183,7 @@ add_library(sim36core STATIC
     src/Install/Sha256.cpp
     src/Install/ZipArchive.cpp
     src/Monitor/AutoInstallCommand.cpp
+    src/Monitor/SaveFileCommand.cpp
     src/Monitor/FirmwareCommand.cpp
     src/Monitor/CommandLine.cpp
     src/Monitor/CommandRegistry.cpp
@@ -285,6 +286,8 @@ add_library(sim36core STATIC
     src/Storage/TapeManifest.cpp
     src/Storage/Ebcdic.cpp
     src/Storage/Library.cpp
+    src/Storage/M36Object.cpp
+    src/Storage/SaveFile.cpp
     src/Storage/MicrocodeDiskette.cpp
     src/Storage/Vtoc.cpp
     src/Storage/WorkStationConfiguration.cpp
@@ -449,6 +452,7 @@ add_executable(sim36_tests
     tests/DisketteTrackFormatTests.cpp
     tests/EbcdicTests.cpp
     tests/BlankMediaTests.cpp
+    tests/SaveFileTests.cpp
     tests/CommandSyntaxTests.cpp
     tests/FixedDiskTests.cpp
     tests/FileNotFoundErrorTests.cpp
