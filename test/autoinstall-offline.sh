@@ -4,8 +4,8 @@
 # SIM36_AUTOINSTALL_MEDIA  a folder holding the bitsavers files the release
 #                          needs, under their own names (S36-5.25.zip,
 #                          S36_R01.zip, ...; subfolders are searched).  Unset:
-#                          the gate is skipped, as it is when a file is
-#                          missing.  The files are licensed IBM media and
+#                          the gate is skipped, as a -csp release's is
+#                          when a file is missing.  The files are licensed IBM media and
 #                          never part of the repository.
 # SIM36_AUTOINSTALL_RELEASE  the release to install (default r5.1)
 # S36_PORT_BASE            the multiplexer port (default 2300)
@@ -110,6 +110,7 @@ printf 'autoinstall media %s\nquit\n' "$RELEASE" | "$SIM36" -c "$TMP/list.sim" |
 # shellcheck disable=SC2013  # file names without blanks
 for name in $(awk '$2 ~ /^[0-9a-f]+$/ && length($2) == 64 { print $1 }' "$TMP/media.txt"); do
     if [ ! -e "$TMP/cache/downloads/$name" ]; then
+        [ -n "$csp" ] || { echo "FAIL: $name is not in SIM36_AUTOINSTALL_MEDIA"; exit 1; }
         echo "SKIP: $name is not in SIM36_AUTOINSTALL_MEDIA"
         exit 77
     fi
