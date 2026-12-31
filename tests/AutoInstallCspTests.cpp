@@ -384,6 +384,41 @@ TEST_CASE("autoinstall on the microcode CSP: a key's echo is no invitation, and 
     CHECK_THROWS_AS(target->panelLoad(1, "0000"), monitor::MonitorError);
 }
 
+TEST_CASE("autoinstall: the message-waiting light of the console on either CSP")
+{
+    using Station = processors::microcode::TwinaxDisplayStation;
+    Scratch dir;
+    QuietIo io;
+    writeFile(dir.path / "ros.bin", std::string(8192, '\0'));
+    Session session(dir);
+    monitor::SimulatorSession& s = session.s;
+    s.execute("create disk0 \"" + dir.file("disk.img") + "\" 60M");
+    const std::unique_ptr<install::InstallTarget> target = Access::target(s);
+    SUBCASE("microcode: the display station's indicator")
+    {
+        s.execute("set machine csp-type microcode");
+        s.execute("set firmware 5362 \"" + dir.file("ros.bin") + "\"");
+        s.execute("ipl pause");
+        Station* console = Access::machine(s).twinaxConsole();
+        REQUIRE(console != nullptr);
+        CHECK_FALSE(target->messageWaiting());
+        console->receive({Station::kWriteControlDataIndicators, 0x80});
+        CHECK(target->messageWaiting());
+        console->receive({Station::kWriteControlDataIndicators, 0x02});   // another light
+        CHECK_FALSE(target->messageWaiting());
+    }
+    SUBCASE("advanced36: the console's own")
+    {
+        s.execute("ipl pause");
+        machine::Machine& m = Access::machine(s);
+        REQUIRE(m.twinaxConsole() == nullptr);
+        CHECK_FALSE(target->messageWaiting());
+        for (const auto& station : m.stations())
+            if (station->backend().isConsoleAttachment()) station->backend().setMessageWaiting(true);
+        CHECK(target->messageWaiting());
+    }
+}
+
 TEST_CASE("autoinstall plan: a microcode release's ROS, disk size and CSP change")
 {
     Scratch dir;
