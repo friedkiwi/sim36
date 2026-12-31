@@ -257,6 +257,10 @@ def twx1_session(sim, terminal, work, ros, checkpoint):
         port = s.getsockname()[1]
     script = os.path.join(work, 'twx1.sim')
     with open(script, 'w') as f:
+        # The checkpoint has the panel card's program running when the gate has it.
+        panel = os.environ.get('SIM36_FIRMWARE_5362_PANEL')
+        if panel:
+            f.write('set firmware 5362-panel "%s"\n' % panel)
         f.write('set terminal multiplex off\nset firmware 5362 "%s"\nset terminal twx1 0 listen 127.0.0.1:%d\n'
                 'load snapshot "%s"\nstart\n' % (ros, port, checkpoint))
     keys = ['settle 20 5', 'screen', 'unplug', 'sleep 4', 'plug', 'sleep 1', 'settle 20 5', 'screen', 'type OPER'] + \
