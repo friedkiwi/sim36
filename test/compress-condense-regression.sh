@@ -9,9 +9,7 @@
 #
 # The licensed SSP 7.5 volume also runs one command after a STOP SYSTEM that
 # nobody helps along: console mode and SYS-5677 have to come up without
-# another key.  The extra Enter above hides the failure where the console
-# comes back as SUB CONSOLE and STOP SYSTEM never completes
-# (As36WorkStation.cpp, deliverWorkStationControllerFunction).
+# another key.  The extra Enter above would hide a system that needs one.
 set -eu
 cd "$(dirname "$0")/.."
 . test/gate-common.sh

@@ -126,9 +126,9 @@ class Operator:
     def stop_system(self, timeout=300):
         """STOP SYSTEM the way autoinstall powers a volume down
         (src/Install/Releases.cpp, powerDown): Sys Req, STOP SYSTEM typed at
-        the cursor (the MAIN command line, or console mode's own when that
-        came up at once), Enter, then console mode shows SYS-5677 "STOP
-        SYSTEM command has completed" once it is read (an Enter)."""
+        the cursor (console mode's command line), Enter, then console mode
+        shows SYS-5677 "STOP SYSTEM command has completed" once it is read
+        (an Enter)."""
         self.session.attention(system_request=True)
         self.type_at_cursor("STOP SYSTEM")
         self.session.press("Enter")
@@ -142,9 +142,12 @@ class Operator:
         console mode, type the command on its command line, then only watch.
         Console mode and the SYS-5677 message must both come up with no
         further key; stop_system() presses Enter for them, which hides a
-        system that needs it.  The command line is SSP 7.5's (row 23)."""
+        system that needs it.  The command line is SSP 7.5's (row 23).
+        MAIN's own text holds "System" and, not displayed, "Sub Console":
+        only the exact capitals of the title say that console mode is up.
+        A command typed on MAIN before that can be lost."""
         self.session.attention(system_request=True)
-        self.session.wait_for_text("SYSTEM", timeout=30)
+        self.wait_for("CONSOLE", 30)
         self.session.type_at(23, 6, "STOP SYSTEM")
         self.session.press("Enter")
         self.session.wait_for_text("STOP SYSTEM command has completed", timeout=timeout)
