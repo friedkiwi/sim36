@@ -11,7 +11,8 @@
 //   C2  the data latch.
 //   C4  status: 01 the chip's interrupt, 08 at speed (CA 10 with a diskette
 //       in; in the diagnostic wrap, the last index period in the window),
-//       02 / 04 the diagnostic speed check's fast / slow; bits 10 and 01
+//       02 / 04 the speed check's fast / slow (04 also stopped: no
+//       diskette, or one taken out since the last write); bits 10 and 01
 //       written force the device's request, until IOCL D 01 on the
 //       attachment clears them.  A write restarts the speed check and clears
 //       the head-wear counter.
@@ -77,10 +78,16 @@ private:
     void resultReady(const std::vector<uint8_t>& result) override;
     void recordsMoved(bool write, long long records) override;
 
+    // A diskette put in or taken out while the drive turns stops the index
+    // pulses: the speed check latches slow until C4 is written.
+    void noticeChange();
+    bool turning() const { return (reg_[0xA] & 0x10) != 0; }
+
     void indexPulse();
     void serializerStrobe(uint8_t value);
 
     StorageDataPath& path_;
+    devices::DisketteDrive* drive_;
     DisketteMedium medium_;
     FloppyController fdc_;
     std::array<uint8_t, 32> reg_{};
@@ -92,6 +99,8 @@ private:
     bool indexSeen_ = false;
     bool measuredAtSpeed_ = false;
     uint64_t lastIndex_ = 0;
+    bool stopped_ = false;
+    uint64_t changesSeen_ = 0;
 };
 
 }  // namespace sim36::processors::microcode

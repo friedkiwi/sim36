@@ -813,7 +813,8 @@ TEST_CASE("diskette: an ImageDisk capture mounts from memory, keeps its deleted-
                 REQUIRE(flat->readRecord(c, h, r, b));
                 CHECK(a == b);
                 CHECK(capture->deletedMark(c, h, r) == (marks.count({c, h, r}) != 0));
-                CHECK_FALSE(flat->deletedMark(c, h, r));
+                // The flat image's deleted labels, by their EBCDIC 'D'.
+                CHECK(flat->deletedMark(c, h, r) == (c == 0 && b.front() == 0xC4));
                 marked += capture->deletedMark(c, h, r) ? 1 : 0;
             }
     CHECK(marked == 5);
@@ -1410,6 +1411,80 @@ TEST_CASE("dlc 6: diagnostic index pulses step the wear counter and time the spe
     CHECK(b.get(0x4) == 0x08);
     b.put(0xA, 0x00);
     CHECK(b.get(0x4) == 0x00);
+}
+
+TEST_CASE("dlc 6: a diskette change shows as slow until C4 is written")
+{
+    Bench b;
+    // A diskette put in while the drive is off is no change to report.
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    CHECK(b.get(0x4) == 0x08);
+    SUBCASE("out and in with nothing between")
+    {
+        b.drive.eject();
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("one diskette for another")
+    {
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("an empty drive reads slow even after a write")
+    {
+        b.drive.eject();
+        CHECK(b.get(0x4) == 0x04);
+        b.put(0x4, 0x00);
+        CHECK(b.get(0x4) == 0x04);
+        b.drive.insert(TestDiskette().open(true));
+    }
+    CHECK(b.get(0x4) == 0x04);
+    CHECK(b.get(0x4) == 0x04);   // a read keeps it
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
+TEST_CASE("dlc 6: a checkpoint keeps a diskette change the CSP has not seen")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    a.drive.eject();
+    a.drive.insert(TestDiskette().open(true));
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(in.atEnd());
+    CHECK(b.get(0x4) == 0x04);
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
+TEST_CASE("dlc 6: restoring a checkpoint is no diskette change")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    CHECK(a.get(0x4) == 0x08);
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    // The restore puts the diskette in a drive that may turn already, and
+    // the change is not a new one afterwards.
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(b.get(0x4) == 0x08);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CHECK(b.get(0x4) == 0x04);
 }
 
 // ---- the configured machine ----------------------------------------------------

@@ -155,8 +155,10 @@ public:
         int start = 0;
         std::vector<uint8_t> bytes;
     };
-    // The fields of an input record, after its cursor and AID bytes.
-    static std::vector<Content> contents(const Station& station, const std::vector<uint8_t>& record);
+    // The fields of an input record, after its cursor and AID bytes.  A
+    // client's record gives each field's address; the monitor's console sends
+    // the contents of all of `fields`, one after the other.
+    static std::vector<Content> contents(const Station& station, const std::vector<uint8_t>& record, const Fields& fields);
     // The keys that make the fields show `contents`, going from field to
     // field as the controller moves the cursor, then the AID key's codes.
     static std::vector<uint8_t> keysForInput(const Station& station, const Fields& fields,

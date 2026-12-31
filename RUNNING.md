@@ -124,9 +124,9 @@ The packaged archives on the releases page contain the same binary with
 
 SIM/36 ships no System/36 volume.  `autoinstall` can build one from the
 public distribution diskettes on bitsavers, fetched on your request (see
-`docs/autoinstall.md`; `autoinstall list` shows which releases install on
-this build).  `savf import` takes one from an OS/400 save file that holds an
-Advanced/36 machine (see `docs/savf.md`).  Otherwise put a volume image at `var/as36.img`
+`docs/autoinstall.md`; `autoinstall list` shows the releases).  `savf import`
+takes one from an OS/400 save file that holds an Advanced/36 machine (see
+`docs/savf.md`).  Otherwise put a volume image at `var/as36.img`
 (the appliance startup file attaches `../var/as36.img` relative to `etc/`),
 or point the `attach disk0` line of your own command file at it.
 

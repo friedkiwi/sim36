@@ -40,7 +40,7 @@ mkdir -p "$OUT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP" "$volume.part"' EXIT
 mkdir -p "$TMP/cache/downloads"
-find "$MEDIA" -maxdepth 4 -type f \( -name '*.zip' -o -name '*.IMD' \) | while read -r f; do
+find "$MEDIA" -maxdepth 4 -type f \( -name '*.zip' -o -name '*.IMD' -o -name '*.bin' \) | while read -r f; do
     name=$(basename "$f")
     [ -e "$TMP/cache/downloads/$name" ] || ln -s "$f" "$TMP/cache/downloads/$name" 2>/dev/null ||
         cp "$f" "$TMP/cache/downloads/$name"
@@ -52,10 +52,17 @@ if command -v cygpath >/dev/null 2>&1; then
     part=$(cygpath -m "$part")
 fi
 rm -f "$volume.part"
+echo "set terminal multiplex off" > "$TMP/quiet.sim"
+size=$(printf 'autoinstall media %s\nquit\n' "$release" | "$SIM36" -c "$TMP/quiet.sim" |
+    sed -n 's/^disk size: \([0-9]*M\).*/\1/p')
+if [ -z "$size" ]; then
+    echo "FAIL: 'autoinstall media $release' shows no disk size"
+    exit 1
+fi
 cat > "$TMP/run.sim" <<SIM
 set terminal multiplex off
 set autoinstall cache $cache
-create disk0 $part 200M
+create disk0 $part $size
 autoinstall $release --offline --yes
 quit
 SIM

@@ -143,41 +143,55 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::ReadMessages:
         return fmt::format("read the console's messages for up to {}s until W1 shows '{}'", s.timeoutSeconds, s.text);
     case StepKind::PowerOff: return "power the machine off";
+    case StepKind::PanelLoad: return fmt::format("press panel Load, function {}, data {}", s.text, s.value);
+    case StepKind::WaitSrc: return fmt::format("wait up to {}s for SRC {}", s.timeoutSeconds, s.text);
     }
     return "?";
 }
 
 InstallFailure InstallEngine::run()
 {
-    inserted_ = d_.iplVolume;
-    return runSteps(d_.steps, "", checkPrograms_, true);
+    inserted_ = d_.setup.empty() ? d_.iplVolume : d_.setup.volume;
+    return runSteps(d_.steps, "", checkPrograms_, true, !d_.setup.empty());
 }
 
 InstallFailure InstallEngine::runChecks()
 {
     inserted_.clear();
-    return runSteps(d_.signOn, " (sign-on)", true, false);
+    return runSteps(d_.signOn, " (sign-on)", true, false, false);
 }
 
 InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const char* firstLabel, bool programChecks,
-                                       bool verifyInstalled)
+                                       bool verifyInstalled, bool withSetup)
 {
     InstallFailure failure;
     checkBaseline_ = t_.condition().checks;
-    std::vector<std::pair<const Step*, std::string>> all;
-    const std::size_t total = first.size() + d_.successCheck.size() +
-                              (programChecks ? d_.programChecks.size() : 0) + d_.shutdown.size();
-    std::size_t index = 0;
-    for (const Step& s : first) all.push_back({&s, fmt::format("step {} of {}{}", ++index, total, firstLabel)});
-    for (const Step& s : d_.successCheck) all.push_back({&s, fmt::format("step {} of {} (success check)", ++index, total)});
-    if (programChecks)
-        for (const Step& s : d_.programChecks)
-            all.push_back({&s, fmt::format("step {} of {} (licensed program check)", ++index, total)});
-    for (const Step& s : d_.shutdown) all.push_back({&s, fmt::format("step {} of {} (shutdown)", ++index, total)});
+    struct Entry {
+        const Step* step;
+        const char* label;
+        Stage stage;
+    };
+    std::vector<Entry> all;
+    const auto add = [&all](const std::vector<Step>& steps, const char* label, Stage stage) {
+        for (const Step& s : steps) all.push_back({&s, label, stage});
+    };
+    std::vector<Step> reload;
+    if (withSetup) {
+        reload = {{StepKind::InsertVolume, d_.iplVolume, "", 0, ""},
+                  {StepKind::PanelLoad, "2", "0000", 0, "Reload from volume " + d_.iplVolume}};
+        add(d_.setup.steps, " (CSP setup)", Stage::Setup);
+        add(reload, " (CSP setup)", Stage::Setup);
+    }
+    add(first, firstLabel, Stage::Install);
+    add(d_.successCheck, " (success check)", Stage::Install);
+    if (programChecks) add(d_.programChecks, " (licensed program check)", Stage::Install);
+    add(d_.shutdown, " (shutdown)", Stage::Shutdown);
+    const std::size_t total = all.size();
     int number = 0;
     const Step* firstShutdown = d_.shutdown.empty() || !verifyInstalled ? nullptr : &d_.shutdown.front();
-    for (const auto& entry : all) {
-        if (entry.first == firstShutdown) {
+    for (const Entry& entry : all) {
+        const Step& step = *entry.step;
+        if (&step == firstShutdown) {
             // Every program the definition installs must have said so.
             for (const LicensedProgram& p : d_.programs) {
                 if (!p.skipped.empty()) continue;
@@ -192,12 +206,15 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
                     }
             }
         }
-        currentStep_ = entry.second + ": " + describe(*entry.first);
-        t_.step(++number, static_cast<int>(total), entry.first->what);
+        stage_ = entry.stage;
+        currentStep_ = fmt::format("step {} of {}{}: {}", ++number, total, entry.label, describe(step));
+        t_.step(number, static_cast<int>(total), step.what);
         try {
             checkCancelled();
-            if (!entry.first->what.empty()) t_.progress(entry.first->what);
-            runStep(*entry.first);
+            if (!step.what.empty()) t_.progress(step.what);
+            runStep(step);
+        } catch (const PoweredOff&) {
+            continue;
         } catch (const host::Cancelled&) {
             failure.cancelled = true;
             failure.step = currentStep_;
@@ -208,7 +225,9 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
             failure.reason = a.reason;
             failure.hint = a.hint;
             try {
-                failure.screen = t_.screen().visibleText();
+                failure.screen = a.screen.empty() ? t_.screen().visibleText() : a.screen;
+                const std::string src = t_.condition().src;
+                if (!src.empty() && !contains(failure.reason, "SRC " + src)) failure.reason += "; SRC " + src;
             } catch (const std::exception& e) {
                 failure.screen = std::string("(W1 could not be read: ") + e.what() + ")";
             }
@@ -230,8 +249,41 @@ void InstallEngine::pause(int milliseconds)
     checkCancelled();
 }
 
+bool InstallEngine::poweredOff(const MachineCondition& c) const
+{
+    return stage_ == Stage::Shutdown && !c.running && c.cspStop == processors::microcode::CspStop::PowerOff;
+}
+
+void InstallEngine::checkMachine(const MachineCondition& c, bool mayStop) const
+{
+    if (c.checks > checkBaseline_)
+        throw Abort{"machine check: " + c.lastCheck, "use `panic` to capture the diagnostics"};
+    if (poweredOff(c)) throw PoweredOff{};
+    if (!c.running && !mayStop)
+        throw Abort{"the machine stopped" + (c.src.empty() ? std::string() : " with SRC " + c.src) +
+                        (c.stopReason.empty() ? std::string() : ": " + c.stopReason),
+                    "the step did not complete"};
+}
+
+void InstallEngine::loaded(const std::string& before)
+{
+    const MachineCondition c = t_.condition();
+    checkBaseline_ = c.checks;
+    answeredScreen_.clear();
+    staleScreen_ = c.src.empty() ? std::string() : before;
+}
+
+bool InstallEngine::stale(const std::string& text)
+{
+    if (staleScreen_.empty()) return false;
+    if (text == staleScreen_) return true;
+    staleScreen_.clear();
+    return false;
+}
+
 void InstallEngine::runStep(const Step& s)
 {
+    if (s.kind != StepKind::PowerOff && poweredOff(t_.condition())) throw PoweredOff{};
     switch (s.kind) {
     case StepKind::WaitScreen:
     case StepKind::WaitStopped:
@@ -260,6 +312,15 @@ void InstallEngine::runStep(const Step& s)
     case StepKind::PowerOff:
         t_.powerOff();
         return;
+    case StepKind::PanelLoad: {
+        const std::string before = t_.screen().visibleText();
+        t_.panelLoad(std::stoi(s.text), s.value);
+        loaded(before);
+        return;
+    }
+    case StepKind::WaitSrc:
+        waitForSrc(s);
+        return;
     case StepKind::InsertVolume:
         insert(s.text);
         return;
@@ -267,12 +328,13 @@ void InstallEngine::runStep(const Step& s)
         t_.ejectDiskette();
         inserted_.clear();
         return;
-    case StepKind::IplFromDisk:
+    case StepKind::IplFromDisk: {
+        const std::string before = t_.screen().visibleText();
         t_.iplFromDisk();
-        checkBaseline_ = t_.condition().checks;
+        loaded(before);
         inserted_.clear();
-        answeredScreen_.clear();
         return;
+    }
     }
 }
 
@@ -350,7 +412,7 @@ void InstallEngine::selectPrograms(const Step& s)
                     throw Abort{"CNFIGSSP never offered " + p.name, "the panels name it differently on this release"};
             return;
         }
-        service(snap, true);
+        service(snap, t_.condition(), false);
         for (const LicensedProgram& p : d_.programs) {
             if (!p.skipped.empty()) continue;
             for (const std::string& item : p.items) {
@@ -397,8 +459,11 @@ ScreenSnapshot InstallEngine::invitedScreen()
     for (;;) {
         const bool before = t_.inputInvited();
         ScreenSnapshot snap = settledScreen();
-        if (before && t_.inputInvited()) return snap;
-        if (!t_.condition().running)
+        const MachineCondition c = t_.condition();
+        // The microcode CSP's keyboard can stay open on a stopped machine.
+        if (!c.src.empty()) checkMachine(c, false);
+        if (before && t_.inputInvited() && !stale(snap.visibleText())) return snap;
+        if (!c.running)
             throw Abort{"the machine stopped while W1 waited for input", "the previous step ended the system"};
         if (t_.now() > deadline)
             throw Abort{fmt::format("W1 never invited input in {} s", kInviteSeconds),
@@ -447,17 +512,25 @@ void InstallEngine::insert(const std::string& key)
     inserted_ = v->key;
 }
 
-bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
+bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap)
 {
     const std::string text = snap.visibleText();
+    if (stage_ == Stage::Setup || stale(text)) {
+        checkMachine(c, mayStop);
+        return false;
+    }
     for (const std::string& m : sysMessages(text)) {
         if (std::find(d_.expectedMessages.begin(), d_.expectedMessages.end(), m) != d_.expectedMessages.end()) continue;
         const KnownDamage* known = nullptr;
         for (const KnownDamage& k : d_.knownDamage)
             if (k.message == m && contains(text, k.text)) known = &k;
-        if (known == nullptr)
-            throw Abort{"SSP reported " + m + ", which this installation does not expect",
-                        "see W1's text above"};
+        if (known == nullptr) {
+            if (!settledSnap) {
+                const ScreenSnapshot after = settledScreen();
+                return service(after, t_.condition(), mayStop, true);
+            }
+            throw Abort{"SSP reported " + m + ", which this installation does not expect", "see W1's text above", text};
+        }
         const std::string note = fmt::format("{} ({}) went past: volume {} is damaged; {}", m, known->text,
                                              known->volume, known->consequence);
         if (std::find(workarounds_.begin(), workarounds_.end(), note) == workarounds_.end()) {
@@ -465,13 +538,7 @@ bool InstallEngine::service(const ScreenSnapshot& snap, bool expectRunning)
             t_.progress("known damage: " + note);
         }
     }
-    const MachineCondition c = t_.condition();
-    if (c.checks > checkBaseline_)
-        throw Abort{"machine check: " + c.lastCheck,
-                    "use `panic` to capture the diagnostics"};
-    if (expectRunning && !c.running)
-        throw Abort{"the machine stopped" + (c.stopReason.empty() ? std::string() : ": " + c.stopReason),
-                    "the step did not complete"};
+    checkMachine(c, mayStop);
 
     noteInstalled(text);
     // A licensed-program diskette: SSP names its label and volume and
@@ -570,32 +637,33 @@ void InstallEngine::waitFor(const Step& s)
             lastText = snap.visibleText();
             quietSince = t_.now();
         }
-        if (s.kind == StepKind::WaitScreen && contains(snap.visibleText(), s.text)) {
+        const bool old = stale(lastText);
+        if (s.kind == StepKind::WaitScreen && !old && contains(snap.visibleText(), s.text)) {
             const ScreenSnapshot settled = settledScreen();
-            service(settled, true);
+            service(settled, t_.condition(), false);
             if (contains(settled.visibleText(), s.text)) {
                 if (verbose_) t_.progress("W1 shows '" + s.text + "'");
                 return;
             }
             continue;
         }
+        const MachineCondition c = t_.condition();
+        // A CSP that stopped itself (a halt, a power-off) is not SSP's stop.
+        const bool mayStop = s.kind == StepKind::WaitStopped && c.cspStop == processors::microcode::CspStop::None;
         if (s.kind == StepKind::WaitStopped) {
-            const MachineCondition c = t_.condition();
-            if (c.checks > checkBaseline_)
-                throw Abort{"machine check: " + c.lastCheck,
-                            "use `panic` to capture the diagnostics"};
+            checkMachine(c, mayStop);
             if (!c.running) return;
             // Some releases end the generation by waiting for the operator
             // to press Load rather than stopping: the step names the panel
             // text (searched with non-display fields, since the panel keeps
             // its completion lines there), and W1 must stay unchanged for
             // kQuietSeconds.
-            if (!s.text.empty() && contains(snap.allText(), s.text) && t_.now() - quietSince >= kQuietSeconds) {
+            if (!s.text.empty() && !old && contains(snap.allText(), s.text) && t_.now() - quietSince >= kQuietSeconds) {
                 if (verbose_) t_.progress("W1 shows '" + s.text + "' and SSP waits for the operator");
                 return;
             }
         }
-        const bool acted = service(snap, s.kind == StepKind::WaitScreen);
+        const bool acted = service(snap, c, mayStop);
         if (!acted && t_.now() > deadline)
             throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
                         s.kind == StepKind::WaitStopped
@@ -605,13 +673,34 @@ void InstallEngine::waitFor(const Step& s)
     }
 }
 
+void InstallEngine::waitForSrc(const Step& s)
+{
+    const double deadline = t_.now() + s.timeoutSeconds;
+    double since = -1;   // when the SRC came up; negative while it is not
+    for (;;) {
+        const MachineCondition c = t_.condition();
+        if (c.src == s.text) {
+            checkMachine(c, c.cspStop != processors::microcode::CspStop::PowerOff);
+            if (since < 0) since = t_.now();
+            if (t_.now() - since >= kSettleMilliseconds / 1000.0) return;
+        } else {
+            since = -1;
+            if (service(t_.screen(), c, false)) continue;
+            if (t_.now() > deadline)
+                throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
+                            "the SRC never came up; W1 may be waiting for an answer"};
+        }
+        pause(kPollMilliseconds);
+    }
+}
+
 void InstallEngine::readMessages(const Step& s)
 {
     const double deadline = t_.now() + s.timeoutSeconds;
     for (;;) {
         const ScreenSnapshot snap = settledScreen();
-        service(snap, true);
-        if (contains(snap.visibleText(), s.text)) {
+        service(snap, t_.condition(), false);
+        if (!stale(snap.visibleText()) && contains(snap.visibleText(), s.text)) {
             if (verbose_) t_.progress("W1 shows '" + s.text + "'");
             return;
         }

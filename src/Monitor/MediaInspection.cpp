@@ -325,8 +325,8 @@ std::string disketteMap(DisketteBackend& d)
     if (d.heldTracks() > 0)
         out += fmt::format("  held tracks     {}\n", d.heldTracks());
 
-    // Deleted-data marks: a capture brings them, a flat image has only the
-    // ones written since it was inserted.
+    // Deleted-data marks: a capture brings them, a flat image has the
+    // ones its deleted labels stand for and the ones written since.
     std::vector<std::string> deleted;
     for (int c = 0; c < g.cylinders(); ++c)
         for (int h = 0; h < g.heads(); ++h)
