@@ -4,11 +4,19 @@
 #include <utility>
 
 #include "Gui/Model/ImportReview.h"
+#include "Gui/Model/ReleaseLabel.h"
 #include "Install/ReleaseDefinition.h"
 
 namespace sim36::gui {
 
-std::wstring releaseName(const std::string& release) { return text(IDS_WIZARD_RELEASE, widen(release.substr(1))); }
+std::wstring releaseName(const std::string& release)
+{
+    const install::ReleaseDefinition* d = install::findRelease(release);
+    if (d == nullptr) return widen(release);
+    const ReleaseLabel label = releaseLabel(*d);
+    return label.cspModel.empty() ? text(IDS_WIZARD_RELEASE, widen(label.number))
+                                  : text(IDS_WIZARD_RELEASE_CSP, widen(label.number), widen(label.cspModel));
+}
 
 namespace {
 
