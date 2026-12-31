@@ -83,8 +83,9 @@ sim36> autoinstall r5.1-csp
 
 | id | Release | Setup diskettes | State |
 |---|---|---|---|
-| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5`: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
-| `r5-csp`, `r4-csp`, `r3-csp`, `r2-csp` | as `r5`, `r4`, `r3` and `r2` | | blocked: no confirmed installation yet |
+| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5` except DisplayWrite/36 (SSP 5.1 stops at SYS-1305 with the R5 M0 diskettes) and external disk support: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
+| `r5-csp` | as `r5` | the same DSKT01-03 of Release 5.10 (the file has no complete 5.00 set) | blocked: no confirmed installation yet; it leaves external disk support out |
+| `r4-csp`, `r3-csp`, `r2-csp` | as `r4`, `r3` and `r2` | | blocked: no confirmed installation yet |
 
 `r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
 SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364, so the two sets of
