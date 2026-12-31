@@ -55,9 +55,7 @@ As36ControlStorageProcessor::As36ControlStorageProcessor(machine::MachineState& 
       // native pool grows in 64 KB units up to its ceiling, and the machine's
       // wider backing keeps resident module frames above that ceiling.
       heap_(m, kSystemQueueSpace, kSystemQueueSpaceBytes, std::min(m.backingBytes(), kNativeSystemQueueHigh), trace),
-      // Control storage, not guest storage: SVC 04's transfer control table
-      // pointer lives here and nowhere else.
-      directArea_(), aces_(m, heap_, trace), transients_(*this, trace),
+      aces_(m, heap_, trace), transients_(*this, trace),
       // The control processor constructs the processor it owns.
       msp_(std::make_unique<MainStorageProcessor>(m, *this, trace))
 {
@@ -124,22 +122,26 @@ bool As36ControlStorageProcessor::refuseText(const std::string& reason)
 
 // ---- stage A ----------------------------------------------------------------
 
+// Nothing of the last run survives.  Main storage has to go too: SSP and this
+// model both keep what they find in low storage, such as the task work area
+// queue at header 46.
+void As36ControlStorageProcessor::powerOnReset(const std::function<void()>& clearScheduledEvents)
+{
+    m_.powerOn();
+    static_cast<As36PowerOnState&>(*this) = As36PowerOnState();
+    transients_.reset();
+    devices_.powerOn();
+    IControlProcessor::powerOnReset(clearScheduledEvents);
+}
+
 // Vacuous by construction: there is no control storage to load microcode
 // into and no microcode to load.  Kept explicit so a microcode
 // implementation has somewhere to put its equivalent.
 void As36ControlStorageProcessor::bringUpControlProcessor()
 {
-    systemPowerOffRequested_ = false;
     heap_.reset();
     // The ACEs live in the pool the line above just rebuilt.
     aces_.reset();
-    systemMeasurementEnabled_ = false;
-    pendingDeviceAces_.clear();
-    deferredWsInput_.clear();
-    nativeTransferContinuations_.clear();
-    currentTransientProgramBlock_ = 0;
-    displacedTransientImages_.clear();
-    devices_.resetPendingIo();
     trace_.csp("control processor bring-up: native, no microcode to load");
 
     // The panel's IPL-source switch is latched into control storage at
@@ -170,13 +172,6 @@ void As36ControlStorageProcessor::bringUpControlProcessor()
 // here.
 void As36ControlStorageProcessor::iplMainProcessor()
 {
-    wsPresentByTask_.clear();
-    transferredWorkStationTub_ = 0;
-    transferredAutoSignOn_ = false;
-    transferredWorkStations_.clear();
-    pendingTransferredWorkStationTub_ = 0;
-    pendingTransferAutoSignOn_ = false;
-    lastM36WorkStationTransferPostedGuestWork_ = false;
     GuestLowStorage::HostInfo host;
     host.present = cfg_.machineModel().hostedM36;
     host.model = cfg_.hostModel;

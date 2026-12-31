@@ -158,6 +158,21 @@ void TwinaxWorkstation::powerOff()
     trace().ws("station {}: powered off; invite, read mode and input discarded", id());
 }
 
+void TwinaxWorkstation::powerOn()
+{
+    VirtualWorkstation::powerOn();
+    forgetInput();
+    bool ring;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        powerOffPending_ = false;
+        // As found() reports a display that answers.
+        ring = attention_ = online_ && !isConsole();
+    }
+    wake();
+    if (ring) doorbell_();
+}
+
 void TwinaxWorkstation::endSession(const std::string& why)
 {
     forgetInput();

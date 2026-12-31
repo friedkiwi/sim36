@@ -30,7 +30,7 @@ const char* putWithInviteReadModeName(PutWithInviteReadMode mode)
 
 VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg, host::WorkstationBackend& backend,
                                        monitor::Tracer& trace)
-    : cfg_(cfg), backend_(&backend), trace_(trace), deviceDisplay_(0, false)
+    : cfg_(cfg), backend_(&backend), trace_(trace)
 {
 }
 
@@ -68,6 +68,12 @@ bool VirtualWorkstation::attentionPending() const { return backend_->attentionPe
 bool VirtualWorkstation::takePowerOffPending() { return backend_->takePowerOffPending(); }
 bool VirtualWorkstation::powerOffPending() const { return backend_->powerOffPending(); }
 bool VirtualWorkstation::powerCyclePending() const { return backend_->powerCyclePending(); }
+
+void VirtualWorkstation::powerOn()
+{
+    static_cast<DisplayDeviceState&>(*this) = DisplayDeviceState();
+    backend_->resetForMachine();
+}
 
 void VirtualWorkstation::powerOff()
 {

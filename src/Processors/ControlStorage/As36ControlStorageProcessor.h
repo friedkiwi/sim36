@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,6 +35,7 @@
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
 #include "Processors/ControlStorage/ActionControlElementQueue.h"
+#include "Processors/ControlStorage/As36PowerOnState.h"
 #include "Processors/ControlStorage/BasicAssist.h"
 #include "Processors/ControlStorage/DirectArea.h"
 #include "Processors/ControlStorage/FortranAssist.h"
@@ -41,7 +43,6 @@
 #include "Processors/ControlStorage/GuestLowStorage.h"
 #include "Processors/ControlStorage/IControlStorageProcessor.h"
 #include "Processors/ControlStorage/MicrocodeDirectory.h"
-#include "Processors/ControlStorage/AtrFile.h"
 #include "Processors/ControlStorage/TaskWorkArea.h"
 #include "Processors/ControlStorage/TransientArea.h"
 #include "Processors/MainStorageProcessor.h"
@@ -51,14 +52,7 @@ namespace sim36::monitor { class MonitorCli; }
 
 namespace sim36::processors::controlstorage {
 
-// A member whose bytes the loader has read, keyed by its program block.
-struct LoadedMember {
-    std::string name;        // 5-character member name from the load header
-    long long extentSector;  // 0-based extent the bytes were read from
-    int logicalBase;         // guest address the member runs at (pb+12 << 11)
-};
-
-class As36ControlStorageProcessor : public IControlStorageProcessor, public TransientHost {
+class As36ControlStorageProcessor : public IControlStorageProcessor, public TransientHost, public As36PowerOnState {
 public:
     // Phase 1 is the boot record plus the 15 sectors after it, read as one
     // flat 4 KB control storage transient.  0-based, so 8191.
@@ -111,6 +105,7 @@ public:
     std::string modelName() const override { return "advanced36"; }
     As36ControlStorageProcessor* nativeModel() override { return this; }
     MainStorageProcessor& mainStorage() override { return *msp_; }
+    void powerOnReset(const std::function<void()>& clearScheduledEvents) override;
     void bringUpControlProcessor() override;
     void iplMainProcessor() override;
     void controlStorageTerminate() override;
@@ -178,9 +173,6 @@ private:
     // The data set IPL removable media carry phase 1 in.
     static constexpr const char* kIplDataSet = "#IPLBOOT";
     GuestLowStorage::DiskRecords unitDefinitionDiskRecords(const std::vector<uint8_t>& onVolume);
-    // The disk records the table this IPL walked carries; the attachment map
-    // follows them.
-    GuestLowStorage::DiskRecords diskRecords_ = GuestLowStorage::DiskRecords::Advanced36;
     void loadPhase1FromDiskette(uint8_t* buf, int bytes);
     void loadPhase1FromTape(uint8_t* buf, int bytes);
     void postInitialTask();
@@ -204,12 +196,6 @@ private:
     bool dequeueBlock(int headerField, int block, int chainField);
     bool chainStepValid(int at, int steps, int headerField);
     static constexpr int kChainWalkLimit = 100000;
-    // What the last chainStepValid failure found, so a caller can tell a
-    // corrupt chain from an ordinary "already queued" / "not queued" answer.
-    std::string chainCorruption_;
-    // A machine check raised inside a supervisor call that the call itself
-    // cannot return: svc() refuses the call with it.
-    std::string pendingMachineCheck_;
     void stopForCorruptQueue(const std::string& what);
 
     // ---- SVC 06 and 07 --------------------------------------------------
@@ -263,13 +249,9 @@ private:
     bool resolveDeviceBuffer(int rb, int field, int length, std::vector<std::pair<int, int>>& extents, std::string& why);
     bool blockStorageExtents(int block, int displacement, int length, std::vector<std::pair<int, int>>& extents,
                              std::string& why);
-    // The request block whose device call is being serviced, or 0.
-    int deviceBufferRequestBlock_ = 0;
-    std::string deviceBufferRefusal_;
     friend struct WorkSpaceTestAccess;
 
     // ---- the module storage arena -------------------------------------------
-    static constexpr int kModuleStorageLow = 0x700000, kModuleStorageHigh = 0x800000;
     int allocateModuleStorage(int pages, const std::string& call);
     bool ensureModuleStoragePages(int block, int pages, const std::string& call);
     void returnModuleStorage(int at, int bytes);
@@ -302,6 +284,7 @@ private:
     void readyQueueInsert(int tb, uint8_t flags);
     void dispatchIfRequested(const std::string& call);
     static constexpr int kTaskReadyQueue = 40, kTaskPriorityQueue = 39;
+    static constexpr int kDispatchDepthLimit = 16;
 
     // ---- device path ------------------------------------------------------
     bool deviceSvc(SvcRequest& req, int ace);
@@ -346,51 +329,14 @@ private:
     storage::DiskBackend& disk_;
     monitor::Tracer& trace_;
     GuestHeap heap_;
-    DirectArea directArea_;
     BasicAssist basicAssist_;
     FortranAssist fortranAssist_;
     ActionControlElementQueue aces_;
     TransientArea transients_;
-    AtrFilePool atrFiles_;
-    TaskWorkArea twa_;
     std::unique_ptr<MainStorageProcessor> msp_;
-    std::string lastRefusal_;
-
-    int currentTaskBlock_ = 0;
-    int currentRequestBlock_ = 0;
-    bool inSupervisorCall_ = false;
-    bool redispatch_ = false;
-    bool systemPowerOffRequested_ = false;
-    int dispatchDepth_ = 0;
-    static constexpr int kDispatchDepthLimit = 16;
-    int currentTransientProgramBlock_ = 0;
-    // The image a system transient had in the area when another load
-    // displaced it, keyed by its program block: what the area would still
-    // hold for it had the displacing load not happened.  A reacquire puts
-    // this back rather than the disk copy, because SSP transients keep
-    // working storage inside their own image.
-    struct DisplacedTransientImage {
-        int sector = 0;
-        int sectors = 0;
-        std::vector<uint8_t> bytes;
-    };
-    std::map<int, DisplacedTransientImage> displacedTransientImages_;
-
-    // Retained device ACEs, keyed by IOB: a request the device could not
-    // complete synchronously keeps its element until the response arrives.
-    std::map<int, int> pendingDeviceAces_;
-
-    // Work spaces, keyed by the storage block's guest address.
-    std::map<int, std::unique_ptr<WorkSpaceHeap>> workSpaces_;
-    // Module residency: program block -> real address of its bytes; storage
-    // block -> per-page frames.
-    std::map<int, int> moduleStorage_;
-    std::map<int, int> workSpaceStorage_;
-    std::map<int, std::vector<int>> workSpaceStoragePages_;
-    std::vector<std::pair<int, int>> moduleStorageFree_;   // (address, bytes), sorted
-    std::map<int, int> moduleStorageSize_;
-    int moduleStorageNext_ = kModuleStorageLow;
-    std::map<int, LoadedMember> memberByProgramBlock_;
+    // Everything else the processor holds is in As36PowerOnState.  A member
+    // added here needs a reason to outlive a power-on, or its own reset in
+    // powerOnReset or bringUpControlProcessor.
 };
 
 }  // namespace sim36::processors::controlstorage

@@ -16,11 +16,6 @@
     // anything but the running owner's block, or a load over a running owner,
     // is a control processor machine check.
 public:
-    enum class LiveOwnerState : uint8_t { Idle = 0, Running = 1, Saved = 2 };
-    struct LiveOwner {
-        LiveOwnerState state = LiveOwnerState::Running;
-        int requestBlock = 0;
-    };
     LiveOwner liveOwner() const { return liveOwner_; }
     static const char* liveOwnerName(LiveOwnerState s);
     std::string describeLiveOwner() const;
@@ -48,18 +43,6 @@ public:
     bool monitorSupervisorCall(SvcRequest& req);
 
 private:
-    LiveOwner liveOwner_;
-    bool hostDispatchPending_ = false;
-    // The no-task exit was taken inside the current supervisor context: the
-    // owner becomes Idle when that context closes, unless a later dispatch
-    // in the same context selects a task.
-    bool parkPending_ = false;
-    // An ownership or queue machine check stopped the machine outside a
-    // supervisor call: not an idle park a later event may resume.
-    bool ownerCheckStopped_ = false;
-    // monitorSupervisorCall is running a call at the idle park.
-    bool monitorCallAtPark_ = false;
-
     void saveRegisters(int rb);
     void restoreRegisters(int rb);
     // A request block's register save area and stamped call, rb+7..39, as

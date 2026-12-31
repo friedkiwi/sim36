@@ -181,6 +181,10 @@ void MainStorageProcessor::reset()
     stoppedAtBreakpoint_ = false;
     atPreemptionPoint_ = true;
     instructions_ = 0;
+    iarWritten_ = false;
+    // A breakpoint the last run stopped at must stop the next one too.
+    haveResumePastBreak_ = false;
+    lastBreakpointDescription_.clear();
 }
 
 void MainStorageProcessor::restoreCheckpoint(bool stopped, const std::string& reason, long long instructions,

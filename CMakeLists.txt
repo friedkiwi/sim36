@@ -481,6 +481,7 @@ add_executable(sim36_tests
     tests/StationAccessTests.cpp
     tests/TapeTests.cpp
     tests/LiveOwnerTests.cpp
+    tests/SecondIplTests.cpp
     tests/WorkSpaceTests.cpp
     tests/MediaInspectionTests.cpp
     tests/VtocTests.cpp

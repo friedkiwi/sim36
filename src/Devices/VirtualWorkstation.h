@@ -48,7 +48,45 @@ enum class PutWithInviteReadMode { ReadInputFields20, StructuredField21 };
 const char* workstationOutputModeName(WorkstationOutputMode mode);
 const char* putWithInviteReadModeName(PutWithInviteReadMode mode);
 
-class VirtualWorkstation {
+// What the display device knows of the guest, its screen image included.  A
+// power-on assigns a new one.
+class DisplayDeviceState {
+public:
+    // Guest address of this station's terminal unit block, once phase 2 has
+    // built it.  Zero until then.
+    int tubAddress = 0;
+
+protected:
+    // The device owns a screen image and format table independently of the
+    // attached terminal: it needs that state to turn a Read-MDT wire reply
+    // into command 42's contiguous all-fields result.
+    host::ConsoleDisplay deviceDisplay_{0, false};
+    PutWithInviteReadMode inviteReadMode_ = PutWithInviteReadMode::ReadInputFields20;
+    bool inviteOutstanding_ = false;
+    uint8_t activeReadMode_ = 0;
+    // The device keeps received input independently of the live asynchronous
+    // put/get operation: moving a response here is what prevents one record
+    // from completing two successive A7s while preserving it for Read Input.
+    bool hasRetainedInput_ = false;
+    std::vector<uint8_t> retainedDeviceInput_;
+    // The read operation which produced retainedDeviceInput_. D932 replies
+    // are structured fields and must not go through DP-mode field compaction.
+    uint8_t retainedReadMode_ = 0;
+    struct SavedDisplayState {
+        std::vector<uint8_t> terminalBody;
+        host::ConsoleDisplay::RetainedState display;
+    };
+    std::deque<host::ConsoleDisplay::RetainedState> pendingScreenSaveStates_;
+    std::deque<SavedDisplayState> savedDisplayStates_;
+    static constexpr int kSavedDisplayStateLimit = 16;
+    long long outputDataStreams_ = 0;
+    long long outputDataBytes_ = 0;
+    long long inputRecords_ = 0;
+    bool hasLastOutput_ = false;
+    std::vector<uint8_t> lastOutputDataStream_;
+};
+
+class VirtualWorkstation : public DisplayDeviceState {
 public:
     // The backend is borrowed and outlives this station: the session
     // chassis owns it, or the machine's media set does.
@@ -73,10 +111,6 @@ public:
     // station address 0."
     bool isConsole() const { return cfg_.port == 0 && cfg_.address == 0; }
     bool isPrinter() const;
-
-    // Guest address of this station's terminal unit block, once phase 2 has
-    // built it.  Zero until then.
-    int tubAddress = 0;
 
     WorkstationOutputMode outputMode() const { return outputMode_; }
     PutWithInviteReadMode inviteReadMode() const { return inviteReadMode_; }
@@ -110,6 +144,9 @@ public:
     // that belonged to the switched-off terminal dies; the transport is not
     // touched because a new client may already own the socket.
     virtual void powerOff();
+    // The machine powers on: the device as a new machine has it.  A terminal
+    // that is attached stays, and is reported to the guest again.
+    virtual void powerOn();
     virtual int listenPort() const;
     virtual void start();
 
@@ -203,34 +240,8 @@ private:
     configuration::StationConfig cfg_;
     host::WorkstationBackend* backend_;
     monitor::Tracer& trace_;
-    // The device owns a screen image and format table independently of the
-    // attached terminal: it needs that state to turn a Read-MDT wire reply
-    // into command 42's contiguous all-fields result.
-    host::ConsoleDisplay deviceDisplay_;
+    // The operator's setting, which outlives a power-on.
     WorkstationOutputMode outputMode_ = WorkstationOutputMode::PassThrough;
-    PutWithInviteReadMode inviteReadMode_ = PutWithInviteReadMode::ReadInputFields20;
-    bool inviteOutstanding_ = false;
-    uint8_t activeReadMode_ = 0;
-    // The device keeps received input independently of the live asynchronous
-    // put/get operation: moving a response here is what prevents one record
-    // from completing two successive A7s while preserving it for Read Input.
-    bool hasRetainedInput_ = false;
-    std::vector<uint8_t> retainedDeviceInput_;
-    // The read operation which produced retainedDeviceInput_. D932 replies
-    // are structured fields and must not go through DP-mode field compaction.
-    uint8_t retainedReadMode_ = 0;
-    struct SavedDisplayState {
-        std::vector<uint8_t> terminalBody;
-        host::ConsoleDisplay::RetainedState display;
-    };
-    std::deque<host::ConsoleDisplay::RetainedState> pendingScreenSaveStates_;
-    std::deque<SavedDisplayState> savedDisplayStates_;
-    static constexpr int kSavedDisplayStateLimit = 16;
-    long long outputDataStreams_ = 0;
-    long long outputDataBytes_ = 0;
-    long long inputRecords_ = 0;
-    bool hasLastOutput_ = false;
-    std::vector<uint8_t> lastOutputDataStream_;
 };
 
 }  // namespace sim36::devices

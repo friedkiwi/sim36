@@ -20,11 +20,39 @@
 
 namespace sim36::devices {
 
+// What a slot knows of its device and of the guest.  A power-on puts back the
+// one the slot was built with.
+class WorkStationSlotState {
+public:
+    bool isPrinter = false;
+    // The two record bytes that code resolves to, from SSP's own table.
+    DeviceCodes::Entry device;
+
+    // The display behind this slot was switched off after having been bound:
+    // the native active object is null again, as it is after the session
+    // ends.  Until the next action-0 bind every command to the unit is
+    // rejected with the "device not attached" control field.
+    bool displayDetached = false;
+
+    // Guest address of this station's unit block once SSP has built one and
+    // named it in an IOB.  Zero until then: the emulator learns it, it does
+    // not choose it.
+    int unitBlockAddress = 0;
+
+protected:
+    bool internalRendererBound_ = false;
+    bool transferRendererBound_ = false;
+    bool configured_ = false;
+    bool nativeActive_ = false;
+    bool hasConfigurationRecord_ = false;
+    std::vector<uint8_t> configurationRecord_;
+};
+
 // One (port, address) slot on the controller, and whatever terminal is bound
 // to it.  The machine's model is a persistent slot with sessions attached
 // and detached, not a device created and destroyed, so a disconnected
 // station is an idle slot, never a missing one.
-class WorkStationSlot {
+class WorkStationSlot : public WorkStationSlotState {
 public:
     // Six bytes: the configuration reader writes them as a word plus a
     // halfword out of the device object and the configurer writes the same
@@ -59,15 +87,11 @@ public:
 
     const int port;
     const int address;
-    bool isPrinter;
     // True when the host acquired this physical display before SSP work
     // station configuration.
     const bool signOnAtIpl;
     // SC21-9052's device code as configured: the label, not a byte.
     const std::string deviceCode;
-    // The two record bytes that code resolves to, from SSP's own table.
-    DeviceCodes::Entry device;
-
     // The host end.  On a cable both are there and `isPrinter` says which
     // is in use; otherwise only that one is.
     IWorkStationBackend* backend() const { return backend_.get(); }
@@ -87,17 +111,6 @@ public:
     // Exact command-82 eligibility: a device is reported only when its native
     // active object exists.
     bool activeForReadCurrentConfiguration() const { return nativeActive_; }
-
-    // The display behind this slot was switched off after having been bound:
-    // the native active object is null again, as it is after the session
-    // ends.  Until the next action-0 bind every command to the unit is
-    // rejected with the "device not attached" control field.
-    bool displayDetached = false;
-
-    // Guest address of this station's unit block once SSP has built one and
-    // named it in an IOB.  Zero until then: the emulator learns it, it does
-    // not choose it.
-    int unitBlockAddress = 0;
 
     // The host end's name, whichever kind this slot is.
     std::string backendName() const { return isPrinter ? printer_->name() : backend_->name(); }
@@ -121,6 +134,7 @@ public:
     // without manufacturing a native active object, which is command 81's
     // job alone.
     void activateAtIpl(bool acquiredHri);
+    void powerOn() { static_cast<WorkStationSlotState&>(*this) = built_; }
     // On a cable, before SSP has configured the slot: take the kind of what
     // answers there now.  Nothing changes elsewhere.
     void settleKind();
@@ -137,12 +151,7 @@ private:
     std::unique_ptr<IWorkStationBackend> backend_;
     std::unique_ptr<IPrinterBackend> printer_;
     std::function<std::string()> printerCode_;
-    bool internalRendererBound_ = false;
-    bool transferRendererBound_ = false;
-    bool configured_ = false;
-    bool nativeActive_ = false;
-    bool hasConfigurationRecord_ = false;
-    std::vector<uint8_t> configurationRecord_;
+    const WorkStationSlotState built_;
 };
 
 class WorkStationController {
@@ -172,6 +181,7 @@ public:
     explicit WorkStationController(monitor::Tracer& trace) : trace_(trace) {}
 
     void attach(std::unique_ptr<WorkStationSlot> slot);
+    void powerOn();
 
     // Slots in the same address order as the machine's configuration reader:
     // controller index first, then the 8-by-7 port/address grid.

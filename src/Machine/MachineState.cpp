@@ -144,6 +144,14 @@ bool MachineState::translate(uint16_t logical, int atrBase, bool forWrite, int& 
     return true;
 }
 
+void MachineState::powerOn()
+{
+    std::fill(mainStorage_.begin(), mainStorage_.end(), static_cast<uint8_t>(0));
+    std::fill(std::begin(atr), std::end(atr), static_cast<uint16_t>(0));
+    clearFault();
+    m36Src_ = -1;
+}
+
 void MachineState::setAtrFormat(AtrFormat f, uint16_t width)
 {
     atrFormat_ = f;

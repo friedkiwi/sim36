@@ -118,6 +118,11 @@ public:
     uint8_t* raw() { return mainStorage_.data(); }
     const uint8_t* raw() const { return mainStorage_.data(); }
 
+    // The power-on state: main storage and the ATRs as the constructor leaves
+    // them, and no SRC posted.  Not a guest write, so watches do not see it.
+    // The clock runs on, and the watches and the check history stay.
+    void powerOn();
+
     // ---- guest storage access ------------------------------------------
     bool inRange(int addr, int len) const
     {

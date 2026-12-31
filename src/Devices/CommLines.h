@@ -203,6 +203,9 @@ public:
 
     // The machine's lines (S/36 line numbers), each with nothing connected.
     void configure(const std::vector<int>& lines);
+    // Every line as a new machine has it: closed, its call ended and its link
+    // down until the guest enables it.  The backends stay.
+    void powerOn();
     void setAdapter(Adapter adapter) { adapter_ = adapter; }
     Adapter adapter() const { return adapter_; }
     // Carry `line` over a backend.  The doorbell is rung (from any thread)

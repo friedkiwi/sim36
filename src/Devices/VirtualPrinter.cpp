@@ -61,6 +61,13 @@ bool VirtualPrinter::endJob(const char* reason)
     return backend_->endJob();
 }
 
+void VirtualPrinter::powerOn()
+{
+    backend_->endMachineJob();
+    static_cast<PrinterDeviceState&>(*this) = PrinterDeviceState();
+    backend_->resetForMachine();
+}
+
 void VirtualPrinter::detach() { backend_->detach(); }
 
 void VirtualPrinter::restoreCheckpoint(int pub, long long outputStreams, long long outputBytes,

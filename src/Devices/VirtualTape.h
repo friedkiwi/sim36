@@ -126,7 +126,18 @@ public:
     static const char* commandName(int command);
 };
 
-class VirtualTape {
+// What the tape device knows of the guest's requests.  A power-on assigns a
+// new one.
+class TapeDeviceState {
+protected:
+    long long readsIssued_ = 0, writesIssued_ = 0, controlOps_ = 0, unmappedCommands_ = 0;
+    std::vector<uint8_t> lastRead_;
+    std::vector<uint8_t> activeHeaderLabels_;
+    bool reloadDataRead_ = false;
+    bool hasLastRead_ = false;
+};
+
+class VirtualTape : public TapeDeviceState {
 public:
     // The drive is the machine's (MediaSet); this is the native CSP's
     // request layer over it.  Without a drive to borrow, as in a test that
@@ -168,6 +179,8 @@ public:
     // Execute the IOB at `iob`.  False when the request was refused; the
     // completion code has been posted either way.
     bool execute(int iob, uint8_t qByte);
+    // As a new machine has it; what is outside the device stays.
+    void powerOn() { static_cast<TapeDeviceState&>(*this) = TapeDeviceState(); }
 
 private:
     bool read(int iob, int command, int length, int bufferField);
@@ -202,11 +215,6 @@ private:
     // when drive_ is bound to it.
     std::unique_ptr<TapeDrive> ownDrive_;
     TapeDrive& drive_;
-    long long readsIssued_ = 0, writesIssued_ = 0, controlOps_ = 0, unmappedCommands_ = 0;
-    std::vector<uint8_t> lastRead_;
-    std::vector<uint8_t> activeHeaderLabels_;
-    bool reloadDataRead_ = false;
-    bool hasLastRead_ = false;
 };
 
 }  // namespace sim36::devices
