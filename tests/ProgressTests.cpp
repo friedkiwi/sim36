@@ -72,6 +72,14 @@ public:
         events.push_back(end == host::TaskEnd::Succeeded ? "succeeded" : end == host::TaskEnd::Failed ? "failed" : "cancelled");
     }
 
+    void installBegan(const std::string& release) override { events.push_back("began " + release); }
+    void installEnded(const host::InstallReport& r) override
+    {
+        report = r;
+        events.push_back(r.end == host::TaskEnd::Succeeded ? "ended" : r.end == host::TaskEnd::Failed ? "ended failed" : "ended cancelled");
+    }
+
+    host::InstallReport report;
     std::string text;
     std::vector<std::string> events;
     std::vector<host::TaskProgress> advances;
@@ -451,5 +459,22 @@ TEST_CASE("autoinstall plan: files, disk and problems, without a question or a c
     CHECK_THROWS_AS(s.autoInstall(request), host::Cancelled);
     CHECK(readFile(disk).substr(0, 4) == "data");
     CHECK(s.definition().volumePath.empty());
-    CHECK(io.events.empty());
+    CHECK(io.events == std::vector<std::string>{"began " + d->id, "ended cancelled"});
+
+    // The command and the dialog's request report the same installation.
+    io.cancellation().reset();
+    io.events.clear();
+    CHECK_THROWS_AS(s.autoInstall(request), monitor::MonitorError);
+    const std::vector<std::string> asked = io.events;
+    const host::InstallReport first = io.report;
+    CHECK(asked.front() == "began " + d->id);
+    CHECK(asked.back() == "ended failed");
+    CHECK_FALSE(first.failure.reason.empty());
+    s.execute("attach disk0 \"" + disk.u8string() + "\" rw");
+    io.events.clear();
+    CHECK_THROWS_AS(s.execute("autoinstall r5 --yes --offline"), monitor::MonitorError);
+    CHECK(io.events == asked);
+    CHECK(io.report.failure.reason == first.failure.reason);
+    CHECK(io.report.release == first.release);
+    CHECK(io.report.disk == first.disk);
 }

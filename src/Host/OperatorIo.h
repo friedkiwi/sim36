@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -92,6 +93,16 @@ struct FaultReport {
     std::string file;   // where the panic dump goes; empty: a new file in the temporary folder
 };
 
+// How an installation ended, for a summary.
+struct InstallReport {
+    std::string release, disk;              // the release as `autoinstall` names it
+    TaskEnd end = TaskEnd::Succeeded;
+    TaskFailure failure;                    // Failed only
+    std::vector<std::string> installed;     // licensed programs
+    std::vector<std::string> skipped;       // "name (reason)"
+    std::vector<std::string> workarounds;   // damaged media gone past
+};
+
 class OperatorIo {
 public:
     virtual ~OperatorIo() = default;
@@ -124,6 +135,10 @@ public:
     virtual void taskBegan(TaskKind, const std::string& /*label*/) {}
     virtual void taskAdvanced(const TaskProgress&) {}
     virtual void taskEnded(TaskEnd, const TaskFailure& /*failure*/) {}
+    // Around a whole installation with its downloads, whoever asked for it: a
+    // command, a command file or a dialog.  All was agreed to before.
+    virtual void installBegan(const std::string& /*release*/) {}
+    virtual void installEnded(const InstallReport&) {}
     // What the core's long work checks.
     CancellationToken& cancellation() { return cancellation_; }
 

@@ -19,7 +19,6 @@ public:
         Kind kind = Kind::Install;
         std::string disk;                    // empty for Empty
         monitor::AutoInstallRequest install; // Install only
-        std::wstring title;                  // the release's
     };
 
     explicit NewMachineWizard(Shell& shell) : shell_(shell) {}
@@ -55,6 +54,9 @@ private:
     // Lives as long as the dialog; an answer after it is dropped.
     std::shared_ptr<int> alive_;
 };
+
+// "r5.1" as the user reads it.
+std::wstring releaseName(const std::string& release);
 
 // What an installation ended with, in a dialog.
 void showInstallEnd(HWND owner, const std::wstring& heading, const std::wstring& details);

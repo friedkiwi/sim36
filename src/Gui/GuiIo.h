@@ -44,6 +44,8 @@ public:
     void taskAdvanced(const host::TaskProgress& progress) override;
     // The failure comes with the command's result.
     void taskEnded(host::TaskEnd end, const host::TaskFailure& failure) override;
+    void installBegan(const std::string& release) override;
+    void installEnded(const host::InstallReport& report) override;
 
     // ---- the window thread
     std::string takeOutput();

@@ -60,7 +60,8 @@ private:
     bool complete_ = true;
 };
 
-// The command line ends the session: `quit` or `panic`, in any spelling.
-bool endsSession(const std::string& line);
+// The command of a line by its own name, whatever the spelling: "quit" for
+// `EXIT`.  Empty when there is none.
+std::string commandVerb(const std::string& line);
 
 }  // namespace sim36::gui

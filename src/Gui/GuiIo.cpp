@@ -136,6 +136,22 @@ void GuiIo::taskEnded(host::TaskEnd end, const host::TaskFailure& /*failure*/)
     put(std::move(e));
 }
 
+void GuiIo::installBegan(const std::string& release)
+{
+    TaskEvent e;
+    e.what = TaskEvent::What::InstallBegan;
+    e.label = release;
+    put(std::move(e));
+}
+
+void GuiIo::installEnded(const host::InstallReport& report)
+{
+    TaskEvent e;
+    e.what = TaskEvent::What::InstallEnded;
+    e.report = report;
+    put(std::move(e));
+}
+
 std::vector<TaskEvent> GuiIo::takeTasks()
 {
     std::lock_guard<std::mutex> lock(gate_);

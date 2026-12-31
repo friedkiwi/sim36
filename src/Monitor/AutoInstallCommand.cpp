@@ -571,6 +571,38 @@ AutoInstallResult SimulatorSession::autoInstall(const AutoInstallRequest& reques
 AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinition& d,
                                                    const AutoInstallRequest& request)
 {
+    host::OperatorIo& io = host::OperatorIo::current();
+    host::InstallReport report;
+    report.release = d.id;
+    report.disk = autoInstallDisk(request.disk);
+    io.installBegan(d.id);
+    try {
+        AutoInstallResult result = runInstallation(d, request);
+        report.installed = result.installed;
+        report.skipped = result.skipped;
+        report.workarounds = result.workarounds;
+        io.installEnded(report);
+        return result;
+    } catch (const host::Cancelled&) {
+        report.end = host::TaskEnd::Cancelled;
+        io.installEnded(report);
+        throw;
+    } catch (const host::TaskError& e) {
+        report.end = host::TaskEnd::Failed;
+        report.failure = e.failure();
+        io.installEnded(report);
+        throw;
+    } catch (const std::exception& e) {
+        report.end = host::TaskEnd::Failed;
+        report.failure.reason = e.what();
+        io.installEnded(report);
+        throw;
+    }
+}
+
+AutoInstallResult SimulatorSession::runInstallation(const install::ReleaseDefinition& d,
+                                                    const AutoInstallRequest& request)
+{
     // ---- media: download (one file at a time) and verify, then convert
     AutoInstallTarget target(*this);
     install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), request.offline);

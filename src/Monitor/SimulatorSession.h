@@ -325,7 +325,9 @@ private:
     void autoinstall(const Args& a);
     void checkInstalled(const std::string& id, bool verbose);
     void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
+    // Every installation goes through here.
     AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
+    AutoInstallResult runInstallation(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
     AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
                                        AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
     std::string autoInstallDisk(const std::string& named) const;

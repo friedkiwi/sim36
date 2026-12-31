@@ -443,12 +443,14 @@ TEST_CASE("the open file: unsaved settings, a file read in part, and one another
     CHECK(f.overwrite(path) == Overwrite::Safe);
     std::filesystem::remove_all(folder);
 
-    CHECK(gui::endsSession(" QUIT"));
-    CHECK(gui::endsSession("exit"));
-    CHECK(gui::endsSession("panic"));
-    CHECK_FALSE(gui::endsSession("show quit"));
-    CHECK_FALSE(gui::endsSession("'"));
-    CHECK_FALSE(gui::endsSession(""));
+    CHECK(gui::commandVerb(" QUIT") == "quit");
+    CHECK(gui::commandVerb("exit") == "quit");
+    CHECK(gui::commandVerb("panic") == "panic");
+    CHECK(gui::commandVerb("IPL pause") == "ipl");
+    CHECK(gui::commandVerb("stop") == "stop");
+    CHECK(gui::commandVerb("show quit") == "show");
+    CHECK(gui::commandVerb("'").empty());
+    CHECK(gui::commandVerb("").empty());
 }
 
 TEST_CASE("what saving over a file loses")

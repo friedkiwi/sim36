@@ -73,10 +73,9 @@ private:
     void track(long long item, Done done);
     void onFinished(long long item, const Result& result);
     void report(const Result& result);
-    // `ipl` or `ipl pause`, after offering a download of the IPL ROS that the
-    // machine needs and does not have.
-    void ipl(const std::string& line);
-    // Then `go`, unless something is missing and the user declines it.
+    void perform(const std::string& line, bool showErrors);
+    // Offers a download of the IPL ROS that the machine needs and does not
+    // have.  Then `go`, unless something is missing and the user declines it.
     void beforeStart(std::function<void()> go);
     void onStarted(const std::string& file, const std::string& error, const std::string& settings);
     void onEnded();
@@ -110,7 +109,7 @@ private:
     void newMachine();
     void install(const NewMachineWizard::Choice& choice);
     void setInstalling(bool on);
-    void installEnded(const NewMachineWizard::Choice& choice, const Result& result, const monitor::AutoInstallResult& done);
+    void installEnded(const host::InstallReport& done);
 
     GuiIo& io_;
     std::unique_ptr<monitor::SessionController> controller_;
@@ -134,10 +133,11 @@ private:
     bool sessionOpen_ = false;
     monitor::SessionStatus shown_;
     std::unique_ptr<TaskWindow> download_;   // the dialog of a download
-    std::wstring installTitle_;              // what the bar calls it
     std::unique_ptr<TaskWindow> bar_;        // an installation, above the tabs
     bool barTask_ = false;                   // the running task is shown in the bar
-    bool installing_ = false;                // the wizard's installation has the machine
+    bool installing_ = false;                // an installation has the machine
+    std::wstring installTitle_;              // the release it installs
+    bool installReported_ = false;           // it began, so its end is shown
     bool installStarted_ = false;            // its disk is being written
 };
 

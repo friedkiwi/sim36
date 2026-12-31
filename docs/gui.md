@@ -50,6 +50,9 @@ Both programs open and save the same command files (`save config`).
 - `save config` drops comments and commands such as `ipl`. The GUI warns
   before it replaces a file that holds more than `save config` would write,
   that was not read to its end, or that another program has changed.
+- A command does the same from a button, a menu and the monitor: all go through
+  `MainWindow::perform`. Only a typing error shows in the monitor and not in a
+  message box.
 - Exit, Open, New, `quit` and `panic` ask to save settings that the file does
   not have. A changed diskette or tape alone does not count.
 - The window position, the recent images and Station Configuration are
@@ -288,6 +291,9 @@ Built: `Gui/NewMachineWizard`, and `Gui/TaskWindow` for progress.
 File > New Machine: install SSP, use an existing disk, or start empty. The
 install wizard asks for the release, then the disk, then shows what will be
 downloaded, erased or reset. That page is the only confirmation.
+
+`autoinstall` typed in the monitor installs on the machine as it is; from there
+on the two are the same.
 
 The installation runs on the Console tab under a progress bar, with the
 keyboard locked and only Cancel active. It ends with a summary, or

@@ -6,6 +6,8 @@
 
 namespace sim36::gui {
 
+std::wstring releaseName(const std::string& release) { return text(IDS_WIZARD_RELEASE, widen(release.substr(1))); }
+
 namespace {
 
 constexpr UINT kPageDialogs[] = {IDD_WIZARD_KIND, IDD_WIZARD_RELEASE, IDD_WIZARD_DISK, IDD_WIZARD_REVIEW};
@@ -17,11 +19,6 @@ std::vector<const install::ReleaseDefinition*> offered()
     for (const install::ReleaseDefinition& d : install::releases())
         if (d.status == install::ReleaseStatus::Works) out.push_back(&d);
     return out;
-}
-
-std::wstring releaseName(const install::ReleaseDefinition& d)
-{
-    return text(IDS_WIZARD_RELEASE, widen(d.id.substr(1)));   // "r5.1"
 }
 
 bool exists(const std::wstring& path)
@@ -106,7 +103,7 @@ void NewMachineWizard::start(HWND dialog)
     const bool running = shell_.controller().status().running;
     ShowWindow(item(StepKind, IDC_WIZARD_RUNNING), running ? SW_SHOW : SW_HIDE);
     HWND list = item(StepRelease, IDC_WIZARD_RELEASES);
-    for (const install::ReleaseDefinition* d : offered()) ListBox_AddString(list, releaseName(*d).c_str());
+    for (const install::ReleaseDefinition* d : offered()) ListBox_AddString(list, releaseName(d->id).c_str());
     ListBox_SetCurSel(list, 0);
     show(StepKind);
 }
@@ -189,7 +186,6 @@ void NewMachineWizard::next()
         const int chosen = ListBox_GetCurSel(item(StepRelease, IDC_WIZARD_RELEASES));
         const install::ReleaseDefinition& d = *releases.at(static_cast<std::size_t>(chosen));
         choice_.install.release = d.id;
-        choice_.title = releaseName(d);
         suggestDisk();
         show(StepDisk);
         break;

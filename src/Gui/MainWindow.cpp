@@ -497,23 +497,27 @@ void MainWindow::report(const Result& result)
     showError(window_, widen(result.failure.reason.empty() ? result.error : result.failure.reason));
 }
 
-void MainWindow::command(const std::string& line)
-{
-    track(controller_->submit(line), [this](const Result& result) { report(result); });
-}
+void MainWindow::command(const std::string& line) { perform(line, true); }
 
-void MainWindow::typed(const std::string& line)
+void MainWindow::typed(const std::string& line) { perform(line, false); }
+
+// The one way to a command, from a button, a menu or the monitor.
+void MainWindow::perform(const std::string& line, bool showErrors)
 {
-    if (endsSession(line)) {
-        leave(false, [this, line] { controller_->submit(line); });
+    const std::string verb = commandVerb(line);
+    // It would wait for the long command that it is to stop.
+    if (verb == "stop" && controller_->busy()) {
+        controller_->cancel();
         return;
     }
-    controller_->submit(line);
-}
-
-void MainWindow::ipl(const std::string& line)
-{
-    beforeStart([this, line] { command(line); });
+    auto submit = [this, line, showErrors] {
+        track(controller_->submit(line), [this, showErrors](const Result& result) {
+            if (showErrors) report(result);
+        });
+    };
+    if (verb == "quit" || verb == "panic") leave(false, std::move(submit));
+    else if (verb == "ipl") beforeStart(std::move(submit));
+    else submit();
 }
 
 void MainWindow::startMachine(monitor::SessionController::Work work)
@@ -831,18 +835,12 @@ void MainWindow::menuCommand(int id)
         if (pagesMayGoWithout(IDS_CONFIG_SAVE_WITHOUT)) save(id == IDM_FILE_SAVE_AS);
         break;
     case IDM_FILE_EXIT: SendMessageW(window_, WM_CLOSE, 0, 0); break;
-    case IDM_MACHINE_IPL: ipl("ipl"); break;
-    case IDM_MACHINE_IPL_PAUSE: ipl("ipl pause"); break;
+    case IDM_MACHINE_IPL: command("ipl"); break;
+    case IDM_MACHINE_IPL_PAUSE: command("ipl pause"); break;
     case IDM_MACHINE_START: command("start"); break;
-    case IDM_MACHINE_STOP:
-        // A long command first: `stop` would wait for it.
-        if (controller_->busy()) controller_->cancel();
-        else command("stop");
-        break;
+    case IDM_MACHINE_STOP: command("stop"); break;
     case IDM_MACHINE_RESET: command("reset"); break;
-    case IDM_MACHINE_PANIC:
-        leave(false, [this] { command("panic"); });
-        break;
+    case IDM_MACHINE_PANIC: command("panic"); break;
     case IDM_DISKETTE_NEW:
     case IDM_TAPE_NEW: {
         const std::string line = NewMediumDialog(id == IDM_TAPE_NEW, shown_.model).run(window_);
@@ -865,14 +863,23 @@ void MainWindow::menuCommand(int id)
 void MainWindow::onTasks()
 {
     const std::vector<TaskEvent> events = io_.takeTasks();
+    const host::InstallReport* ended = nullptr;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const TaskEvent& e = events[i];
-        if (e.what == TaskEvent::What::Began) {
+        if (e.what == TaskEvent::What::InstallBegan) {
+            installStarted_ = false;
+            installReported_ = true;
+            installTitle_ = releaseName(e.label);
+            showBar(text(IDS_INSTALL_PREPARING));
+            setInstalling(true);
+        } else if (e.what == TaskEvent::What::InstallEnded) {
+            ended = &e.report;
+        } else if (e.what == TaskEvent::What::Began) {
             barTask_ = installing_ || e.kind == host::TaskKind::Install;
             if (barTask_) {
                 installStarted_ = e.kind == host::TaskKind::Install;
                 updateQuiet();
-                showBar(installStarted_ ? installTitle_ : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
+                showBar(installing_ && installStarted_ ? installTitle_ : installStarted_ ? widen(e.label) : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
                 continue;
             }
             // One that is over already needs no dialog.
@@ -891,11 +898,13 @@ void MainWindow::onTasks()
             updateQuiet();
         }
     }
+    // Last: its dialog waits for the user.
+    if (ended != nullptr) installEnded(*ended);
 }
 
 void MainWindow::updateQuiet()
 {
-    // Also an installation that was typed in the monitor.
+    // `autoinstall check` is a task too, without an installation.
     for (TerminalPage* t : terminals_) t->setQuiet(installing_ || barTask_);
 }
 
@@ -927,19 +936,20 @@ void MainWindow::newMachine()
         }, nullptr);
 }
 
+// As `autoinstall` typed in the monitor, on a new machine and without its
+// question: onTasks shows either.
 void MainWindow::install(const NewMachineWizard::Choice& choice)
 {
-    installStarted_ = false;
-    installTitle_ = choice.title;
-    showBar(text(IDS_INSTALL_PREPARING));
-    setInstalling(true);
-    auto done = std::make_shared<monitor::AutoInstallResult>();
+    installReported_ = false;
     run(
-        [request = choice.install, done](monitor::SimulatorSession& session) {
+        [request = choice.install](monitor::SimulatorSession& session) {
             session.applyConfiguration(sim36::gui::newMachine({}));
-            *done = session.autoInstall(request);
+            session.autoInstall(request);
         },
-        [this, choice, done](const Result& result) { installEnded(choice, result, *done); });
+        [this](const Result& result) {
+            // Refused before it began.
+            if (!installReported_) report(result);
+        });
 }
 
 void MainWindow::setInstalling(bool on)
@@ -950,8 +960,7 @@ void MainWindow::setInstalling(bool on)
     if (on && consolePage() != nullptr) selectPage(*consolePage());
 }
 
-void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Result& result,
-                              const monitor::AutoInstallResult& done)
+void MainWindow::installEnded(const host::InstallReport& done)
 {
     setInstalling(false);
     hideBar();
@@ -959,8 +968,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
     updateQuiet();
     leaveMedia();
     refresh();
-    std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";
-    if (result.cancelled) {
+    std::wstring details = text(IDS_END_DISK, widen(done.disk)) + L"\r\n";
+    if (done.end == host::TaskEnd::Cancelled) {
         // Nothing to say when nothing was written.
         if (installStarted_) showInstallEnd(window_, text(IDS_INSTALL_INCOMPLETE), details);
         return;
@@ -973,17 +982,17 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
         details += L"\r\n" + text(id) + L"\r\n";
         for (const std::string& n : names) details += L"    " + widen(withoutAsides(n)) + L"\r\n";
     };
-    if (!result.ok()) {
-        line(IDS_END_STEP, result.failure.step);
-        line(IDS_END_REASON, result.failure.reason.empty() ? result.error : result.failure.reason);
-        line(IDS_END_HINT, result.failure.hint);
+    if (done.end == host::TaskEnd::Failed) {
+        line(IDS_END_STEP, done.failure.step);
+        line(IDS_END_REASON, done.failure.reason);
+        line(IDS_END_HINT, done.failure.hint);
         showInstallEnd(window_, text(IDS_INSTALL_FAILED), details);
         return;
     }
     list(IDS_END_INSTALLED, done.installed);
     list(IDS_END_SKIPPED, done.skipped);
     list(IDS_END_WORKAROUNDS, done.workarounds);
-    showInstallEnd(window_, text(IDS_INSTALL_DONE, choice.title), details);
+    showInstallEnd(window_, text(IDS_INSTALL_DONE, releaseName(done.release)), details);
 }
 
 void MainWindow::refresh()
