@@ -137,6 +137,7 @@ int chooseReleaseMachine(configuration::EmulatorConfig& c, const install::Releas
         c.iplSourceName = "disk";
         c.iplOption = 0;
     }
+    if (d.mainStorageKb != 0) c.mainStorageKb = d.mainStorageKb;
     return c.dropStorageTheModelLacks();
 }
 
@@ -710,6 +711,7 @@ void SimulatorSession::setReleaseMachine(const install::ReleaseDefinition& d,
     requireConfigurable();
     const std::string cspChange = autoInstallCspChange(d);
     if (!cspChange.empty()) host::print("autoinstall: {}\n", cspChange);
+    if (d.mainStorageKb != 0) host::print("autoinstall: main storage {}K\n", d.mainStorageKb);
     if (const int dropped = chooseReleaseMachine(definition_, d))
         host::print("main storage {}K is not a {} size; using its largest, {}K\n", dropped, definition_.model,
                     definition_.maxMainStorageKb());

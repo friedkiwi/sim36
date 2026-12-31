@@ -99,6 +99,8 @@ What differs from the other releases:
 - **The disk is 60M or 120M.** The microcode takes the kind of drive from the
   size, so no other size will do. `autoinstall media <release>` shows the
   size to create.
+- **The main storage** is set too where a release needs a particular size
+  (`set machine storage`), and `save config` keeps it.
 - **The 5362's IPL ROS** (`8264791.bin`) is part of the media. A copy SIM/36
   already finds is used; otherwise it is downloaded with the diskettes. See
   [firmware.md](firmware.md).

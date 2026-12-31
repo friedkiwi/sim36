@@ -1369,6 +1369,7 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
     d.model = "5362";
     d.cspType = "microcode";
     d.firmware = {"5362"};
+    d.mainStorageKb = route.mainStorageKb;
     d.diskSizes = route.diskSizes;
     if (!route.diskSizes.empty())
         d.minimumDiskBytes = *std::min_element(route.diskSizes.begin(), route.diskSizes.end());
@@ -1516,6 +1517,9 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
     if (!cspKnown) problem("unknown csp-type '" + d.cspType + "'");
     else if (!CspTypeTable::supportsModel(d.cspType, d.model))
         problem("csp-type " + d.cspType + " does not run model " + d.model);
+    if (d.mainStorageKb != 0 && configuration::ModelTable::isKnown(d.model) &&
+        !configuration::ModelTable::isStorageSize(d.model, d.mainStorageKb))
+        problem(fmt::format("main storage {}K is not a {} size", d.mainStorageKb, d.model));
     std::set<long long> sizes;
     for (const long long size : d.diskSizes) {
         if (size <= 0 || size < d.minimumDiskBytes) problem(fmt::format("disk size {} is below the minimum", size));
