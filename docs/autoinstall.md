@@ -172,7 +172,8 @@ lights the console's message-waiting indicator; console mode shows the
 message once the console is read again, so `autoinstall` presses Enter on
 the empty console command line first.
 On the microcode CSP Sys Req takes effect at the next Enter, so there console
-mode comes up first and STOP SYSTEM is typed in it.
+mode comes up first and STOP SYSTEM is typed in it. `autoinstall` then presses
+Enter when the message-waiting indicator is on.
 
 For the communications features on the 8-inch releases, and what works on
 them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).

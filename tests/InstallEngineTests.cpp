@@ -72,6 +72,8 @@ public:
         return false;
     }
     bool inputInvited() override { return clock >= busyUntil; }
+    bool light = false;                            // message waiting
+    bool messageWaiting() override { return light; }
     void sendKey(const std::string& key) override
     {
         log.push_back("key " + key);
@@ -882,6 +884,112 @@ TEST_CASE("step engine: WaitSrc wants its code up for the settle time, running o
         const InstallFailure f = runSrcWait(c);
         REQUIRE(f.failed);
         CHECK(f.reason == "timed out after 60s; SRC 1111");
+    }
+}
+
+TEST_CASE("step engine: a message is judged on the settled screen")
+{
+    // The microcode CSP paints a message and its text a row at a time.
+    ReleaseDefinition d = engineRelease();
+    d.steps = {{StepKind::WaitScreen, "NEXT PANEL", "", 60, ""}};
+    d.successCheck.clear();
+    d.shutdown.clear();
+    d.responders = {{"Invalid directory entry", "Enter"}};
+    d.knownDamage = {{"01", "SYS-2520", "#ONLPD --Invalid directory entry", "its text is lost"}};
+    const auto prepare = [](TimedConsole& c) {
+        c.panels["blank"] = {{}, {}, nullptr};
+        c.panels["half"] = {{"SYS-2520 Options ( 123 )"}, {}, nullptr};
+        c.panels["whole"] = {{"SYS-2520 Options ( 123 )", "#ONLPD --Invalid directory entry"},
+                             {},
+                             [](FakeConsole& f) { f.show("next"); }};
+        c.panels["other"] = {{"SYS-2520 Options ( 123 )", "#OTHER --Invalid library"}, {}, nullptr};
+        c.panels["next"] = {{"NEXT PANEL"}, {}, nullptr};
+        c.show("blank");
+        c.at[5] = [](TimedConsole& t) { t.show("half"); };
+    };
+    {
+        // The text comes a poll later: the declared damage, and its answer.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.25] = [](TimedConsole& t) { t.show("whole"); };
+        InstallEngine engine(d, c, kVolumes);
+        const InstallFailure f = engine.run();
+        INFO(f.reason);
+        CHECK_FALSE(f.failed);
+        CHECK(engine.workarounds().size() == 1);
+        CHECK(c.log == std::vector<std::string>{"key Enter"});
+    }
+    {
+        // Another text stops it, and the report has that text.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.25] = [](TimedConsole& t) { t.show("other"); };
+        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP reported SYS-2520, which this installation does not expect");
+        CHECK(f.screen.find("#OTHER --Invalid library") != std::string::npos);
+        CHECK(c.log.empty());
+    }
+    {
+        // The message is gone again.
+        TimedConsole c;
+        prepare(c);
+        c.at[5.5] = [](TimedConsole& t) { t.show("blank"); };
+        c.at[20] = [](TimedConsole& t) { t.show("next"); };
+        CHECK_FALSE(InstallEngine(d, c, kVolumes).run().failed);
+    }
+    {
+        // A screen that never settles does not hold up the failure.
+        TimedConsole c;
+        prepare(c);
+        for (int i = 0; i < 400; i++)
+            c.at[5.25 + i * 0.25] = [i](TimedConsole& t) {
+                t.panels["half"].rows = {"SYS-2520 Options ( 123 )", std::to_string(i)};
+            };
+        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
+        REQUIRE(f.failed);
+        CHECK(f.reason == "SSP reported SYS-2520, which this installation does not expect");
+        CHECK(c.clock < 45);
+    }
+}
+
+TEST_CASE("step engine: ReadMessages presses Enter once the message-waiting light is on, and again for the next one")
+{
+    ReleaseDefinition d = engineRelease();
+    d.steps = {{StepKind::ReadMessages, "5677", "", 60, ""}};
+    d.signOn.clear();
+    d.successCheck.clear();
+    d.shutdown.clear();
+    const auto run = [&d](FakeConsole& c) {
+        c.panels["log"].rows = {"STOP SYSTEM"};
+        c.panels["other"].rows = {"ANOTHER MESSAGE"};
+        c.panels["done"].rows = {"MESSAGE 5677"};
+        c.panels["log"].enter = [](FakeConsole& f) { f.light ? f.show("other") : f.show("log"); };
+        c.panels["other"].enter = [](FakeConsole& f) { f.light = false; f.show("done"); };
+        c.show("log");
+        InstallEngine e(d, c, {});
+        return e.run();
+    };
+    {
+        TimedConsole c;
+        c.at[20] = [](TimedConsole& t) { t.light = true; };
+        CHECK_FALSE(run(c).failed);
+        CHECK(c.log == std::vector<std::string>{"key Enter", "key Enter"});
+        CHECK(c.clock >= 20);
+    }
+    {
+        FakeConsole c;
+        c.light = true;
+        CHECK_FALSE(run(c).failed);
+        CHECK(c.log == std::vector<std::string>{"key Enter", "key Enter"});
+        CHECK(c.clock < 20);
+    }
+    {
+        FakeConsole c;
+        const InstallFailure f = run(c);
+        REQUIRE(f.failed);
+        CHECK(f.reason == "timed out after 60s");
+        CHECK(c.log.empty());
     }
 }
 

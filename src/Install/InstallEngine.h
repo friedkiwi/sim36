@@ -72,6 +72,8 @@ public:
     // On the microcode CSP: the console's keyboard is not inhibited and no
     // key is still queued.  A repaint, such as a key's echo, is no invitation.
     virtual bool inputInvited() = 0;
+    // Microcode CSP only: W1's message-waiting light is on.
+    virtual bool messageWaiting() { return false; }
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
@@ -171,6 +173,7 @@ public:
 private:
     struct Abort {
         std::string reason, hint;
+        std::string screen = {};   // the screen it was judged on; empty: the one W1 shows
     };
     // The microcode CSP powered the machine off during the shutdown: the
     // rest of the shutdown's screens will not come.
@@ -181,6 +184,7 @@ private:
     void runStep(const Step& s);
     void waitFor(const Step& s);
     void waitForSrc(const Step& s);
+    void readMessages(const Step& s);
     // Throws Abort on a new machine check, and on a stopped machine unless
     // `mayStop`; PoweredOff when the shutdown has powered it off.
     void checkMachine(const MachineCondition& c, bool mayStop) const;
@@ -193,8 +197,9 @@ private:
     void pause(int milliseconds);
     void checkCancelled() const;
     // One poll while waiting: false when nothing was done.  Throws as
-    // checkMachine does.
-    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop);
+    // checkMachine does.  A message it does not expect is judged again on
+    // the settled screen (`settledSnap`): a message and its text can arrive apart.
+    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap = false);
     void send(const std::string& key);
     // A settled W1 the guest invites input on.  Throws Abort.
     ScreenSnapshot invitedScreen();

@@ -649,14 +649,15 @@ void powerDown(ReleaseDefinition& d)
 }
 
 // The same on the microcode CSP.  The controller holds Sys Req until Enter,
-// which brings console mode up; STOP SYSTEM is typed there, and the Enter
-// after SYS-5676 shows SYS-5677.
+// which brings console mode up; STOP SYSTEM is typed there.  SYS-5677 comes
+// after SYS-5676 with the message-waiting light, and only an Enter after that
+// shows it.
 void powerDownMicrocode(ReleaseDefinition& d)
 {
     addMessages(d, {"SYS-5676", "SYS-5677", "SYS-5668"});
     d.shutdown = {press("SysReq"), press("Enter"), wait("CONSOLE", 300, "console mode"),
-                  command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"), wait("5676", 300), press("Enter"),
-                  wait("5677", 300, "SYS-5677 in console mode"),
+                  command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"), wait("5676", 300),
+                  Step{StepKind::ReadMessages, "5677", "", 300, "SYS-5677 in console mode"},
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
@@ -1690,18 +1691,22 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         for (const Step& s : steps) {
             if (s.kind == StepKind::InsertVolume && d.volume(s.text) == nullptr)
                 problem(std::string(where) + " inserts volume " + s.text + ", which has no source");
-            if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc) {
+            if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc || s.kind == StepKind::ReadMessages) {
                 if (!microcode) problem(std::string(where) + " needs the microcode CSP");
+            }
+            if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc) {
                 if (s.kind == StepKind::PanelLoad && s.text != "1" && s.text != "2" && s.text != "3")
                     problem(std::string(where) + " presses Load with function '" + s.text + "', not 1, 2 or 3");
                 if (!fourHexDigits(s.kind == StepKind::PanelLoad ? s.value : s.text))
                     problem(std::string(where) + " needs four upper-case hex digits");
             }
-            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped || s.kind == StepKind::WaitSrc) &&
+            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped || s.kind == StepKind::WaitSrc ||
+                 s.kind == StepKind::ReadMessages) &&
                 s.timeoutSeconds <= 0)
                 problem(std::string(where) + " waits without a timeout");
             if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::Answer || s.kind == StepKind::Send ||
-                 s.kind == StepKind::TypeAtCursor || s.kind == StepKind::SelectPrograms) && s.text.empty())
+                 s.kind == StepKind::TypeAtCursor || s.kind == StepKind::SelectPrograms ||
+                 s.kind == StepKind::ReadMessages) && s.text.empty())
                 problem(std::string(where) + " has a step with no text");
             if (s.value.find("{date}") != std::string::npos && d.iplDate.empty())
                 problem(std::string(where) + " types {date} but the definition has no IPL date");

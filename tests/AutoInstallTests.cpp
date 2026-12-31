@@ -884,7 +884,8 @@ TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
             std::vector<std::string> texts;
             for (const Step& s : d.shutdown) texts.push_back(s.text);
             CHECK(texts == std::vector<std::string>{"SysReq", "Enter", "CONSOLE", "STOP SYSTEM", "Enter", "5676",
-                                                    "Enter", "5677", ""});
+                                                    "5677", ""});
+            CHECK(d.shutdown[6].kind == StepKind::ReadMessages);
             CHECK(d.shutdown.back().kind == StepKind::PowerOff);
             continue;
         }

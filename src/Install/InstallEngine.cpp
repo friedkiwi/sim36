@@ -143,6 +143,8 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::PowerOff: return "power the machine off";
     case StepKind::PanelLoad: return fmt::format("press panel Load, function {}, data {}", s.text, s.value);
     case StepKind::WaitSrc: return fmt::format("wait up to {}s for SRC {}", s.timeoutSeconds, s.text);
+    case StepKind::ReadMessages:
+        return fmt::format("read W1's messages for up to {}s until it shows '{}'", s.timeoutSeconds, s.text);
     }
     return "?";
 }
@@ -223,7 +225,7 @@ InstallFailure InstallEngine::runSteps(const std::vector<Step>& first, const cha
             failure.reason = a.reason;
             failure.hint = a.hint;
             try {
-                failure.screen = t_.screen().visibleText();
+                failure.screen = a.screen.empty() ? t_.screen().visibleText() : a.screen;
                 const std::string src = t_.condition().src;
                 if (!src.empty() && !contains(failure.reason, "SRC " + src)) failure.reason += "; SRC " + src;
             } catch (const std::exception& e) {
@@ -315,6 +317,9 @@ void InstallEngine::runStep(const Step& s)
     }
     case StepKind::WaitSrc:
         waitForSrc(s);
+        return;
+    case StepKind::ReadMessages:
+        readMessages(s);
         return;
     case StepKind::InsertVolume:
         insert(s.text);
@@ -507,7 +512,7 @@ void InstallEngine::insert(const std::string& key)
     inserted_ = v->key;
 }
 
-bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop)
+bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap)
 {
     const std::string text = snap.visibleText();
     if (stage_ == Stage::Setup || stale(text)) {
@@ -519,9 +524,13 @@ bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& 
         const KnownDamage* known = nullptr;
         for (const KnownDamage& k : d_.knownDamage)
             if (k.message == m && contains(text, k.text)) known = &k;
-        if (known == nullptr)
-            throw Abort{"SSP reported " + m + ", which this installation does not expect",
-                        "see W1's text above"};
+        if (known == nullptr) {
+            if (!settledSnap) {
+                const ScreenSnapshot after = settledScreen();
+                return service(after, t_.condition(), mayStop, true);
+            }
+            throw Abort{"SSP reported " + m + ", which this installation does not expect", "see W1's text above", text};
+        }
         const std::string note = fmt::format("{} ({}) went past: volume {} is damaged; {}", m, known->text,
                                              known->volume, known->consequence);
         if (std::find(workarounds_.begin(), workarounds_.end(), note) == workarounds_.end()) {
@@ -682,6 +691,25 @@ void InstallEngine::waitForSrc(const Step& s)
                             "the SRC never came up; W1 may be waiting for an answer"};
         }
         pause(kPollMilliseconds);
+    }
+}
+
+void InstallEngine::readMessages(const Step& s)
+{
+    const double deadline = t_.now() + s.timeoutSeconds;
+    for (;;) {
+        const ScreenSnapshot snap = settledScreen();
+        service(snap, t_.condition(), false);
+        if (!stale(snap.visibleText()) && contains(snap.visibleText(), s.text)) {
+            if (verbose_) t_.progress("W1 shows '" + s.text + "'");
+            return;
+        }
+        if (t_.now() > deadline)
+            throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
+                        t_.messageWaiting() ? "W1 has a message waiting, but never showed the text"
+                                            : "W1 never got the message; a job may still be running"};
+        if (t_.messageWaiting() && t_.inputInvited()) send("Enter");
+        else pause(kPollMilliseconds);
     }
 }
 
