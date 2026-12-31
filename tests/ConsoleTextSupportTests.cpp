@@ -450,6 +450,38 @@ TEST_CASE("console text support: a full line asks for a word wrap and the cursor
     before.apply(stream({writeText(0x00, 4, 6, {textLine(3, "ONES TWO THREE |"), textLine(4, "FOUR#")}), writeText(0x28, 0, 0, {})}, false));
     CHECK(at(before, 3, 6));
 
+    // The home position, or the line, in a later write of the answer.
+    const auto noHome = [](const std::vector<std::vector<uint8_t>>& lines) {
+        std::vector<uint8_t> f = writeText(0x00, 1, 1, lines);
+        f[9] = f[11] = 0;
+        return f;
+    };
+    Display second = editing({textLine(3, "ONE TWO THREE FOUR#")});
+    second.setCursor(3, 18);
+    type(second, "S");
+    second.apply(stream({noHome({textLine(3, "ONE TWO THREE |")})}, false));
+    CHECK(at(second, 3, 2));
+    second.apply(stream({writeText(0x00, 4, 7, {textLine(4, "FOSUR#")}), writeText(0x28, 0, 0, {})}, false));
+    CHECK(at(second, 4, 5));
+    second.apply(stream({writeText(0x00, 5, 7, {textLine(5, "FOSUR#")}), writeText(0x28, 0, 0, {})}, false));
+    CHECK(at(second, 5, 5));
+    // The next key ends it.
+    second.editText(TextKey::Left);
+    second.apply(stream({writeText(0x28, 0, 0, {})}, false));
+    CHECK(at(second, 5, 7));
+
+    Display late = editing({textLine(3, "ONE TWO THREE FOUR#")});
+    late.setCursor(3, 5);
+    type(late, "S");
+    std::vector<uint8_t> other = textLine(3, "ZERO|");
+    other[10] = 0x77;   // another line's id
+    late.apply(stream({writeText(0x00, 5, 6, {other, textLine(5, "FOUR#")})}, false));
+    CHECK(at(late, 5, 6));
+    std::vector<uint8_t> moved = textLine(4, "ONES TWO THREE |");
+    moved[10] = 0x03;   // the wrapped line's
+    late.apply(stream({noHome({moved}), writeText(0x28, 0, 0, {})}, false));
+    CHECK(at(late, 4, 6));
+
     // One word as long as the line is split.
     Display one = editing({textLine(3, "ABCDEFGHIJKLMNOPQR#")});
     one.editText(TextKey::End);
@@ -574,6 +606,19 @@ TEST_CASE("console text support: the functions of Cmd and a letter")
     CHECK(press(d, 'P').aid == 0xE7);
     CHECK(press(d, 'N').aid == 0xE0);
     CHECK(press(d, 'A').error == 3);
+
+    // Reverse image with both would be nondisplay.
+    std::vector<uint8_t> reversed = textLine(3, "A#");
+    reversed[14] = 0x21;
+    reversed.insert(reversed.begin() + 15, 0x23);
+    reversed[0] = static_cast<uint8_t>(reversed.size());
+    Display r = editing({reversed});
+    r.setCursor(3, 2);
+    CHECK(press(r, 'U').error == 0);
+    CHECK(cell(r, 2) == 0x28);
+    r.setCursor(3, 2);
+    press(r, 'B');
+    CHECK(cell(r, 2) == 0x28);
 
     d.setCursor(1, 1);
     CHECK(press(d, 'B').error == 5);
