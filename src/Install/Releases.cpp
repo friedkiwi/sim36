@@ -1212,27 +1212,30 @@ ReleaseDefinition release51()
 
 // ---- SSP 5.1 for the 5360 and 5362 (8-inch, 5727-SS1 R5 M1)
 
-// The licensed programs of r5.1-csp.
+// The licensed programs of r5.1-csp: those of r5, whose items and labels SSP
+// 5.1 uses on a 5362.  Utilities, RPG II, PC Support/36 and communications are
+// at R5 M1; the others exist in 8-inch only at R5 M0.  To leave one out, name
+// it in release51Route()'s skips.
 void addEightInch51Programs(ReleaseDefinition& d)
 {
-    d.programs = {
-        skipped("Additional SSP help text", kNotConfirmed),
-        skipped("Online information support (reading and printing)", kNotConfirmed),
-        skipped("IDDU and its online information", kNotConfirmed),
-        skipped("Utilities: DFU, WSU, SEU and its source formats, SDA (5727-UT1)", kNotConfirmed),
-        skipped("RPG II (5727-RG1)", kNotConfirmed),
-        skipped("COBOL (5727-CB1)", kNotConfirmed),
-        skipped("DisplayWrite/36, its online information and English dictionary (5727-WP1)", kNotConfirmed),
-        skipped("Query/36 and its online information (5727-QU1)", kNotConfirmed),
-        skipped("PC Support/36 (5727-WS1)", kNotConfirmed),
-        skipped("Additional SSP support and tape support (features 6101, 6102)", kNotConfirmed),
-        skipped("Communications (feature 6001)", kNotConfirmed),
-        skipped("Display station pass-through and MSRJE (features 6079, 6004)", kNotConfirmed),
-        skipped("3270 device emulation (feature 6003)",
-                "the only capture (5360_stage_3/ssp_r5/3270EM.IMD) has an unreadable sector inside EMBSC"),
-        skipped("BASIC", "no 8-inch Release 5 BASIC diskette on bitsavers"),
-        skipped("SSP-ICF (features 6266-6272)", "no bitsavers set holds the SSP-ICF feature diskettes"),
-    };
+    const ReleaseDefinition m0 = release5();
+    const std::string z = "S36_R05.zip";
+    d.files = m0.files;
+    d.programs = m0.programs;
+    addRange(d, "5727-SS1", z, "S36_R05", 144, 154);
+    addRange(d, "5727-UT1", z, "S36_R05", 234, 235);
+    addRange(d, "5727-RG1", z, "S36_R05", 236, 236);
+    addSet(d, "5727-WS1", z, {"S36_R05/S36_239.IMD", "S36_R05/S36_238.IMD", "S36_R05/S36_237.IMD"});
+    addRange(d, "5727-SS1/FEAT-6001", z, "S36_R05", 240, 241);
+    for (const char* label : {"5727-CB1", "5727-WP1", "5727-WP2/FEAT-6038", "5727-QU1", "5727-SS1/FEAT-6079",
+                              "5727-SS1/FEAT-6004", "5727-SS1/FEAT-6101", "5727-SS1/FEAT-6102"})
+        for (const VolumeSource& v : m0.volumes)
+            if (v.key.rfind(std::string(label) + ",", 0) == 0) d.volumes.push_back(v);
+    for (const char* name : {"COBOL", "DisplayWrite/36", "DW/36", "Query/36", "Additional SSP support", "Tape support",
+                             "Display station pass-through", "MSRJE"})
+        for (LicensedProgram& p : d.programs)
+            if (p.skipped.empty() && p.name.rfind(name, 0) == 0)
+                p.substitution = "the 8-inch R5 M0 diskettes: no 8-inch R5 M1 copy is on bitsavers";
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
@@ -1248,7 +1251,6 @@ ReleaseDefinition release51EightInch()
     d.minimumDiskBytes = 60 * kMegabyte;
     d.stations = {{"0.1", "printer", "the 8-inch releases print to a system printer at IPL"}};
     d.iplDate = "121687";
-    d.files = {r05Zip()};
     d.volumes = {
         {"01", "S36_R05.zip", "S36_R05/S36_144.IMD", ""},
         {"02", "S36_R05.zip", "S36_R05/S36_145.IMD", ""},
@@ -1266,7 +1268,9 @@ ReleaseDefinition release51EightInch()
     d.steps.push_back(press("Enter"));
     finishInstallation(d, "OPER", "MSIPL from disk required");
     addEightInch51Programs(d);
+    installPrograms(d, "OPER", "IPL from disk");
     checkWithStatusUsers(d);
+    addProgramChecks(d, false, true, false, true);
     return d;
 }
 
