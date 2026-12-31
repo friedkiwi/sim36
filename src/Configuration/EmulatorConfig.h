@@ -110,6 +110,11 @@ struct CommLineConfig {
     // The public snusnu concentrator, used when no URL is configured (as
     // snusnu's own router does).  Connecting to it needs a router token.
     static constexpr const char* kDefaultSnusnuUrl = "wss://snusnu.crusty.computer/router/v1/ws";
+    // The partner used when none is configured: the concentrator's own APING
+    // service.
+    static constexpr const char* kDefaultSnusnuPartner = "SNUSNU.PING";
+    // The snusnuPartner of a line that only answers calls.
+    static constexpr const char* kNoSnusnuPartner = "none";
 
     int line = kDefaultLine;
     // "sdlc" is the only protocol modelled: an SNA/SDLC line on the 2609's
@@ -134,7 +139,8 @@ struct CommLineConfig {
     std::string snusnuCaFile;
     // NETID.CP to present before the guest's XID3 has named its CP.
     std::string snusnuLocalCp;
-    // NETID.NAME of the route a circuit is opened to when the guest calls.
+    // NETID.NAME of the route a circuit is opened to when the guest calls;
+    // empty selects kDefaultSnusnuPartner, kNoSnusnuPartner answers only.
     std::string snusnuPartner;
 
     static bool isProtocol(const std::string& value);
@@ -145,6 +151,12 @@ struct CommLineConfig {
 
     std::string id() const { return "line" + std::to_string(line); }
     std::string effectiveUrl() const { return snusnuUrl.empty() ? kDefaultSnusnuUrl : snusnuUrl; }
+    // The NETID.NAME to call, or empty for a line that only answers.
+    std::string effectivePartner() const
+    {
+        if (snusnuPartner == kNoSnusnuPartner) return {};
+        return snusnuPartner.empty() ? kDefaultSnusnuPartner : snusnuPartner;
+    }
     bool hasToken() const { return !snusnuTokenSource.empty() || (snusnuToken && !snusnuToken->empty()); }
     // "env:NAME", "file:PATH", "(entered, not shown)" or "(none)".
     std::string describeToken() const;

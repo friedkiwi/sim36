@@ -229,12 +229,12 @@ sim36> attach disk0 ssp51.img
 sim36> set line1 snusnu on
 sim36> set line1 snusnu-token env:SNUSNU_TOKEN
 sim36> set line1 snusnu-cp SIM36
-sim36> set line1 snusnu-partner SNUSNU.PING
 sim36> ipl
 ```
 
 `snusnu-cp SIM36` takes the NETID the concentrator assigns to your token
-(`NETID.SIM36` also works). Then, signed on:
+(`NETID.SIM36` also works). The line calls `SNUSNU.PING` unless
+`snusnu-partner` names another partner. Then, signed on:
 
 ```text
 ENABLE APPCSUBS,#CNFGLIB,1

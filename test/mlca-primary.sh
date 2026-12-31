@@ -1,6 +1,7 @@
 #!/bin/sh
 # A System/36 as the SDLC primary over snusnu: SSP 5.1 to the QA
-# concentrator's SNUSNU.PING.  `autoinstall r5.1` builds a 5364; a 5360 disk
+# concentrator's SNUSNU.PING, the partner of a line without snusnu-partner.
+# `autoinstall r5.1` builds a 5364; a 5360 disk
 # made by an older r5.1 (8-inch SSP 5.1) works the same way.
 #
 # The autoinstalled SSP 5.1 system (autoinstall r5.1) configures line 1 as a
@@ -111,7 +112,6 @@ attach disk0 $VOLUME overlay
 set line1 snusnu ws://127.0.0.1:$port/router/v1/ws
 set line1 snusnu-token file:$TMP/alice.token
 set line1 snusnu-cp QAALICE.SIM36
-set line1 snusnu-partner SNUSNU.PING
 ipl
 wait idle 120
 put console 6 56 QSECOFR

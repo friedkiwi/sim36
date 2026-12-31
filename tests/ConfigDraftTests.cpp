@@ -267,6 +267,9 @@ TEST_CASE("apply: the draft replaces the definition, and the drives stay")
     REQUIRE(d.commLines.size() == 2);
     CHECK(d.commLines[0].line == 1);
     CHECK(d.commLines[1].snusnuPartner == "NETA.CP1");
+    c.commLines[0].snusnuPartner = "None";
+    CHECK(s.applyConfiguration(c).empty());
+    CHECK(s.definition().findCommLine(2)->snusnuPartner == "none");
     CHECK_FALSE(canBind(24871));   // the station listens
 }
 

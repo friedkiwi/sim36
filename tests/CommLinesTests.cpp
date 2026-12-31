@@ -1165,6 +1165,18 @@ void contactPrimary(Rig& r, FakeCommLink& link)
 }
 }  // namespace
 
+TEST_CASE("svc44 over a link: show comm labels an autodetected local CP")
+{
+    Rig r;
+    FakeCommLink& link = r.attachFake();
+    contactPrimary(r, link);
+    CHECK(r.lines.describe().find(", CP ") == std::string::npos);
+    link.setLocalCp("NETA.S36", true);
+    CHECK(r.lines.describe().find(", CP NETA.S36 (autodetected); PIUs") != std::string::npos);
+    link.setLocalCp("NETA.S36", false);
+    CHECK(r.lines.describe().find(", CP NETA.S36; PIUs") != std::string::npos);
+}
+
 TEST_CASE("svc44 over a link: after a partner's RD the primary's disconnect and open station are good")
 {
     Rig r;

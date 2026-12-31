@@ -1491,9 +1491,8 @@ std::string CommLines::describe() const
         if (l->descriptor != 0) s += fmt::format("  line descriptor {:06X}\n", l->descriptor);
         if (l->backend) {
             const CommLinkStatus st = l->backend->status();
-            s += fmt::format("  {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}\n", l->backend->name(), st.state,
-                             st.localCp.empty() ? std::string() : ", CP " + st.localCp,
-                             st.partner.empty() ? std::string() : ", partner " + st.partner, st.piusSent,
+            s += fmt::format("  {}: {}{}; PIUs out {} in {}, bytes out {} in {}\n", l->backend->name(), st.state,
+                             st.describeNames(), st.piusSent,
                              st.piusReceived, st.bytesSent, st.bytesReceived);
         } else {
             s += "  nothing connected\n";

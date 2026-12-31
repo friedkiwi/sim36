@@ -572,6 +572,60 @@ TEST_CASE("snusnu: the guest's XID3 names the published CP")
     CHECK(timedOut);
 }
 
+TEST_CASE("snusnu: the status says whether the local CP was autodetected")
+{
+    const Clock::time_point now = Clock::now();
+    const auto statusAfter = [&](const std::string& configured, const std::string& guestCp) {
+        SnusnuProtocol p = makeProtocol("SNUSNU.PING", configured);
+        p.onConnected(now);
+        p.onMessage(welcome(), now);
+        if (!guestCp.empty()) p.sendXid(xid3(guestCp), false, true, now);
+        return p.status();
+    };
+    // Neither set nor learned: no CP.
+    devices::CommLinkStatus s = statusAfter("", "");
+    CHECK(s.localCp.empty());
+    CHECK_FALSE(s.localCpAutodetected);
+    CHECK(s.describeNames().empty());
+    // Learned from the guest.
+    s = statusAfter("", "QAALICE.S36");
+    CHECK(s.localCpAutodetected);
+    CHECK(s.describeNames() == ", CP QAALICE.S36 (autodetected)");
+    // Set by hand, also when the guest then names the same CP.
+    CHECK(statusAfter("QAALICE.S36", "").describeNames() == ", CP QAALICE.S36");
+    CHECK(statusAfter("QAALICE.S36", "QAALICE.S36").describeNames() == ", CP QAALICE.S36");
+    CHECK(statusAfter("s36", "QAALICE.S36").describeNames() == ", CP QAALICE.S36");
+    // The guest names another CP, which is then the one in use.
+    CHECK(statusAfter("QAALICE.OTHER", "QAALICE.S36").describeNames() == ", CP QAALICE.S36 (autodetected)");
+}
+
+TEST_CASE("snusnu: the default partner is called on the guest's XID command only")
+{
+    const Clock::time_point now = Clock::now();
+    const auto opens = [&](const std::string& setting, bool response) {
+        configuration::CommLineConfig line;
+        line.snusnuPartner = setting;
+        host::SnusnuOptions o = host::snusnuSettingsFor(line, "t").protocol;
+        o.publishSettle = std::chrono::milliseconds(0);
+        SnusnuProtocol p(o);
+        p.onConnected(now);
+        p.onMessage(welcome(), now);
+        p.onMessage(serviceRoutes(), now);
+        const auto openRequests = [&] {
+            int n = 0;
+            for (const wire::WsEnvelope& e : out(p)) n += e.has_open_request() ? 1 : 0;
+            return n;
+        };
+        CHECK(openRequests() == 0);   // the link alone calls nobody
+        p.sendXid(xid3("QAALICE.S36"), response, true, now);
+        return openRequests();
+    };
+    CHECK(opens("", false) == 1);
+    CHECK(opens("", true) == 0);
+    CHECK(opens("none", false) == 0);
+    CHECK(opens("SNUSNU.PING", false) == 1);
+}
+
 TEST_CASE("snusnu: an open is held until a changed snapshot has settled")
 {
     host::SnusnuOptions o;

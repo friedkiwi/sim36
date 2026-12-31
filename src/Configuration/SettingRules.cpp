@@ -215,6 +215,14 @@ std::string snaNameRefusal(const std::string& key, const std::string& value, std
 {
     const bool nameAlone = key == "snusnu-cp";
     host::SnaName parsed;
+    if (key == "snusnu-partner") {
+        std::string word;
+        for (char c : value) word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        if (word == CommLineConfig::kNoSnusnuPartner || word == "default") {
+            name = word == "default" ? std::string() : word;
+            return {};
+        }
+    }
     if (host::SnaName::parse(value, parsed)) {
         name = parsed.qualified();
         return {};
