@@ -109,7 +109,7 @@ private:
     void newMachine();
     void install(const NewMachineWizard::Choice& choice);
     void setInstalling(bool on);
-    void installEnded(const host::InstallReport& done);
+    void showInstallReport(const host::InstallReport& done);
 
     GuiIo& io_;
     std::unique_ptr<monitor::SessionController> controller_;

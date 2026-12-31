@@ -504,9 +504,10 @@ void MainWindow::typed(const std::string& line) { perform(line, false); }
 // The one way to a command, from a button, a menu or the monitor.
 void MainWindow::perform(const std::string& line, bool showErrors)
 {
-    const std::string verb = commandVerb(line);
+    const std::vector<std::string> words = commandWords(line);
+    const std::string verb = words.empty() ? std::string() : words[0];
     // It would wait for the long command that it is to stop.
-    if (verb == "stop" && controller_->busy()) {
+    if (verb == "stop" && words.size() == 1 && controller_->busy()) {
         controller_->cancel();
         return;
     }
@@ -863,7 +864,7 @@ void MainWindow::menuCommand(int id)
 void MainWindow::onTasks()
 {
     const std::vector<TaskEvent> events = io_.takeTasks();
-    const host::InstallReport* ended = nullptr;
+    std::vector<const host::InstallReport*> ended;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const TaskEvent& e = events[i];
         if (e.what == TaskEvent::What::InstallBegan) {
@@ -873,13 +874,21 @@ void MainWindow::onTasks()
             showBar(text(IDS_INSTALL_PREPARING));
             setInstalling(true);
         } else if (e.what == TaskEvent::What::InstallEnded) {
-            ended = &e.report;
+            setInstalling(false);
+            hideBar();
+            barTask_ = false;
+            updateQuiet();
+            leaveMedia();
+            // Nothing to say when nothing was written.
+            if (e.report.end != host::TaskEnd::Cancelled || installStarted_) ended.push_back(&e.report);
         } else if (e.what == TaskEvent::What::Began) {
             barTask_ = installing_ || e.kind == host::TaskKind::Install;
             if (barTask_) {
                 installStarted_ = e.kind == host::TaskKind::Install;
                 updateQuiet();
-                showBar(installing_ && installStarted_ ? installTitle_ : installStarted_ ? widen(e.label) : text(IDS_INSTALL_DOWNLOADING, widen(e.label)));
+                showBar(!installStarted_ ? text(IDS_INSTALL_DOWNLOADING, widen(e.label))
+                        : installing_    ? installTitle_
+                                         : widen(e.label));
                 continue;
             }
             // One that is over already needs no dialog.
@@ -898,8 +907,9 @@ void MainWindow::onTasks()
             updateQuiet();
         }
     }
-    // Last: its dialog waits for the user.
-    if (ended != nullptr) installEnded(*ended);
+    // Last: the dialogs wait for the user, and another installation may run.
+    if (!ended.empty()) refresh();
+    for (const host::InstallReport* report : ended) showInstallReport(*report);
 }
 
 void MainWindow::updateQuiet()
@@ -960,18 +970,11 @@ void MainWindow::setInstalling(bool on)
     if (on && consolePage() != nullptr) selectPage(*consolePage());
 }
 
-void MainWindow::installEnded(const host::InstallReport& done)
+void MainWindow::showInstallReport(const host::InstallReport& done)
 {
-    setInstalling(false);
-    hideBar();
-    barTask_ = false;
-    updateQuiet();
-    leaveMedia();
-    refresh();
     std::wstring details = text(IDS_END_DISK, widen(done.disk)) + L"\r\n";
     if (done.end == host::TaskEnd::Cancelled) {
-        // Nothing to say when nothing was written.
-        if (installStarted_) showInstallEnd(window_, text(IDS_INSTALL_INCOMPLETE), details);
+        showInstallEnd(window_, text(IDS_INSTALL_INCOMPLETE), details);
         return;
     }
     const auto line = [&details](UINT id, const std::string& value) {

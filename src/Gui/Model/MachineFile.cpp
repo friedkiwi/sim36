@@ -81,11 +81,12 @@ OpenFile::Overwrite OpenFile::overwrite(const std::string& path) const
     return now == stamp_ ? Overwrite::Safe : Overwrite::Changed;
 }
 
-std::string commandVerb(const std::string& line)
+std::vector<std::string> commandWords(const std::string& line)
 {
     try {
-        const std::vector<std::string> words = monitor::CommandRegistry::canonicalize(monitor::CommandLine::tokenize(line));
-        return words.empty() ? std::string() : monitor::toLower(words[0]);
+        std::vector<std::string> words = monitor::CommandRegistry::canonicalize(monitor::CommandLine::tokenize(line));
+        if (!words.empty()) words[0] = monitor::toLower(words[0]);
+        return words;
     } catch (const std::exception&) {
         return {};   // the session says what is wrong with it
     }

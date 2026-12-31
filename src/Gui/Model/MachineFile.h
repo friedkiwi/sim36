@@ -60,8 +60,8 @@ private:
     bool complete_ = true;
 };
 
-// The command of a line by its own name, whatever the spelling: "quit" for
-// `EXIT`.  Empty when there is none.
-std::string commandVerb(const std::string& line);
+// The words of a command line, the command by its own name whatever the
+// spelling: "quit" for `EXIT`.  Empty when there is none.
+std::vector<std::string> commandWords(const std::string& line);
 
 }  // namespace sim36::gui
