@@ -571,6 +571,8 @@ const std::vector<Vector> kPrefix = {
     {"PFX-09", 0x0100, {0x3210, 0x4182}, "r2=1000 ms1010=99", 1, "r1=0099", "main storage prefix, byte load"},
     {"PFX-10", 0x0100, {0x3210, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
      "main storage word at an even EA is bytes EA, EA + 1 (18.4, INFERRED)"},
+    {"PFX-10d", 0x0100, {0x3211, 0x49B2}, "r2=1000 ms1010=12 ms1011=34 ms1012=56", 1, "r1=1234 r2=1000 lsr2a=1012",
+     "MS prefix, LMH at an odd EA: the aligned halfword, and the EA register steps from its address"},
     {"PFX-10b", 0x0100, {0x3211, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
      "main storage word at an odd EA is bytes EA - 1, EA (18.4, INFERRED)"},
     {"PFX-11", 0x0100, {0x3A00, 0x6113}, "r2=0300 r1=000f cs0300=00ff", 1, "r1=00f0",
