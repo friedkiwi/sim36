@@ -1348,9 +1348,6 @@ CspRoute unconfirmedRoute()
 
 std::vector<ReleaseDefinition> build()
 {
-    CspRoute r5 = release5Route();
-    r5.status = ReleaseStatus::Blocked;
-    r5.blockedBy = kNotConfirmed;
     return {release1(),
             release2(),
             release3(),
@@ -1360,7 +1357,7 @@ std::vector<ReleaseDefinition> build()
             withCsp(release2(), unconfirmedRoute()),
             withCsp(release3(), unconfirmedRoute()),
             withCsp(release4(), unconfirmedRoute()),
-            withCsp(release5(), r5),
+            withCsp(release5(), release5Route()),
             withCsp(release51EightInch(), release5Route())};
 }
 
