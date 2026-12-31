@@ -73,7 +73,7 @@ const std::vector<Command>& table()
         {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
         {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
          "release the constructed machine, or switch a display off and on", {}},
-        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
+        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] ...",
          "download a release from bitsavers and install it on disk0", {}},
 
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
@@ -615,12 +615,12 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "autoinstall") {
         if (pos == 1) {
             words({"list", "media", "check"});
-            for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+            for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (at(1, "media") || at(1, "check")) {
             if (pos == 2)
-                for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+                for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (!at(1, "list")) {
-            words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
+            words({"--yes", "--offline", "--download-only", "--verbose"});
         }
     } else if (verb == "reset" && pos == 1) {
         words({"--yes", "station"});

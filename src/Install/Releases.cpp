@@ -1452,6 +1452,14 @@ const ReleaseDefinition* findRelease(const std::string& id)
     return nullptr;
 }
 
+std::vector<const ReleaseDefinition*> workingReleases()
+{
+    std::vector<const ReleaseDefinition*> working;
+    for (const ReleaseDefinition& d : releases())
+        if (d.status == ReleaseStatus::Works) working.push_back(&d);
+    return working;
+}
+
 const char* statusName(ReleaseStatus s) { return s == ReleaseStatus::Works ? "works" : "blocked"; }
 
 const std::vector<std::string>& definitionModels()

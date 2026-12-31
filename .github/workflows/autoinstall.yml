@@ -84,10 +84,10 @@ jobs:
         run: |
           echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
           printf 'autoinstall list\nquit\n' | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" > "$RUNNER_TEMP/list.txt"
-          # Rows look like "r5.1 | <title> | works" or "... | blocked: <item>".
-          awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); gsub(/ +$/, "", $3); print $1 "\t" $3 }' \
-            "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.tsv"
-          works=$(awk -F'\t' '$2 == "works" { print $1 }' "$RUNNER_TEMP/releases.tsv")
+          # Rows look like "r5.1 | <title> | 16 installed, 8 skipped".
+          awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); print $1 }' \
+            "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.txt"
+          works=$(cat "$RUNNER_TEMP/releases.txt")
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             works=$(printf '%s\n' $works | awk -v keep=" $PR_RELEASES " 'index(keep, " " $1 " ")')
           fi
@@ -96,11 +96,10 @@ jobs:
             echo
             echo '| id | status |'
             echo '|---|---|'
-            awk -F'\t' -v run=" $(echo $works) " '{
-              s = "skipped: " $2
-              if ($2 == "works") s = index(run, " " $1 " ") ? "installed below" : "not on pull requests"
+            awk -v run=" $(echo $works) " '{
+              s = index(run, " " $1 " ") ? "installed below" : "not on pull requests"
               print "| `" $1 "` | " s " |"
-            }' "$RUNNER_TEMP/releases.tsv"
+            }' "$RUNNER_TEMP/releases.txt"
           } >> "$GITHUB_STEP_SUMMARY"
           # The cache key is the SHA-256 pins of every file the matrix needs,
           # plus the ISO week: the media are fetched afresh once a week, so

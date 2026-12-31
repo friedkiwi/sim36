@@ -14,12 +14,12 @@
 # cache, and `autoinstall --offline` refuses to download.  The cache still
 # checks each file against the definition's SHA-256 pin.
 #
-# A release whose definition says `works` must install SSP and every licensed
+# A release in `autoinstall list` must install SSP and every licensed
 # program it does not skip, pass its success check and the licensed-program
 # checks (`--check`: SEU edits a member, RPGC compiles it and it runs, Query,
-# IDDU and BASIC start), and end powered off ("autoinstall: done:").  A
-# `blocked` one is run with --force and must get through the generation to
-# the IPL from the fixed disk; the gate then reports where it stopped.
+# IDDU and BASIC start), and end powered off ("autoinstall: done:").  One that
+# is defined but not listed is run with --force and must get through the
+# generation to the IPL from the fixed disk.
 #
 # A `-csp` release also needs the 5362 ROS, 8264791.bin.  Its configuration is
 # saved, and test/autoinstall-saved-ipl.sh IPLs it in a new process.
@@ -96,17 +96,12 @@ SIM
 
 echo "set terminal multiplex off" > "$TMP/list.sim"
 printf 'autoinstall list\nquit\n' | "$SIM36" -c "$TMP/list.sim" > "$TMP/list.txt" 2>&1
-status=$(awk -F' [|] ' -v r="$RELEASE" '{ sub(/^sim36> /, "", $1) } $1 ~ "^"r" *$" { gsub(/ +$/, "", $3); print $3 }' "$TMP/list.txt")
-case $status in
-    works) force= ;;
-    blocked*) force=--force ;;
-    *) echo "FAIL: release $RELEASE is not defined"; exit 1 ;;
-esac
-echo "release $RELEASE: $status"
+force=$(awk -F' [|] ' -v r="$RELEASE" '{ sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1) } $1 == r { f = 1 } END { if (!f) print "--force" }' "$TMP/list.txt")
+echo "release $RELEASE: ${force:-listed}"
 case $RELEASE in *-csp) csp=yes ;; *) csp= ;; esac
 
 # The files the release needs, and the size of its disk.
-printf 'autoinstall media %s\nquit\n' "$RELEASE" | "$SIM36" -c "$TMP/list.sim" | sed 's/^sim36> //' > "$TMP/media.txt"
+printf 'autoinstall media %s %s\nquit\n' "$RELEASE" "$force" | "$SIM36" -c "$TMP/list.sim" | sed 's/^sim36> //' > "$TMP/media.txt"
 # shellcheck disable=SC2013  # file names without blanks
 for name in $(awk '$2 ~ /^[0-9a-f]+$/ && length($2) == 64 { print $1 }' "$TMP/media.txt"); do
     if [ ! -e "$TMP/cache/downloads/$name" ]; then
@@ -117,7 +112,7 @@ for name in $(awk '$2 ~ /^[0-9a-f]+$/ && length($2) == 64 { print $1 }' "$TMP/me
 done
 size=$(sed -n 's/^disk size: \([0-9]*M\).*/\1/p' "$TMP/media.txt")
 if [ -z "$size" ]; then
-    echo "FAIL: 'autoinstall media $RELEASE' shows no disk size"
+    echo "FAIL: 'autoinstall media $RELEASE' shows no disk size: is the release defined?"
     exit 1
 fi
 # The ROS is then fetched from the cache too, and the user's copy left alone.
@@ -165,7 +160,7 @@ SIM
     exit 1
 fi
 if [ -n "$force" ] && grep -q "^autoinstall: IPL from the fixed disk" "$TMP/out.txt"; then
-    echo "PASS: autoinstall $RELEASE completed the generation offline; it is blocked after that ($status)"
+    echo "PASS: autoinstall $RELEASE completed the generation offline; it stopped after that"
     exit 0
 fi
 echo "FAIL: autoinstall $RELEASE"

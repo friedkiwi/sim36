@@ -19,6 +19,7 @@
 #include "Install/Sha256.h"
 #include "Machine/Machine.h"
 #include "Machine/TwinaxDisplayHost.h"
+#include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Storage/BlankMedia.h"
@@ -382,7 +383,8 @@ TEST_CASE("autoinstall plan: a microcode release's ROS, disk size and CSP change
     Session session(dir);
     monitor::SimulatorSession& s = session.s;
     bool any = false;
-    for (const install::ReleaseDefinition& d : install::releases()) {
+    for (const install::ReleaseDefinition* release : install::workingReleases()) {
+        const install::ReleaseDefinition& d = *release;
         const monitor::AutoInstallPlan plan = s.planAutoInstall(d.id, dir.file("new.img"));
         const bool csp = d.cspType == "microcode";
         any = any || csp;
@@ -392,4 +394,32 @@ TEST_CASE("autoinstall plan: a microcode release's ROS, disk size and CSP change
         CHECK(plan.cspChange == (csp ? "csp type advanced36 -> microcode" : ""));
     }
     if (!any) MESSAGE("no release uses the microcode CSP yet");
+}
+
+TEST_CASE("autoinstall shows and installs an unproven release only with --force")
+{
+    Scratch dir;
+    Session session(dir);
+    monitor::SimulatorSession& s = session.s;
+    QuietIo io;
+    s.execute("autoinstall list");
+    const std::string list = io.text;
+    const std::vector<std::string> offered = monitor::CommandRegistry::complete({"autoinstall"}).words;
+    CHECK(list.find("status") == std::string::npos);
+    CHECK(list.find("blocked") == std::string::npos);
+    for (const install::ReleaseDefinition& d : install::releases()) {
+        CAPTURE(d.id);
+        const bool works = d.status == install::ReleaseStatus::Works;
+        CHECK((list.find("\n" + d.id + " ") != std::string::npos) == works);
+        CHECK((std::find(offered.begin(), offered.end(), d.id) != offered.end()) == works);
+        if (works) continue;
+        for (const char* verb : {"", "media ", "programs ", "check "}) {
+            const std::string e = errorOf([&] { s.execute("autoinstall " + std::string(verb) + d.id); });
+            CHECK(e.rfind("unknown release '" + d.id + "'", 0) == 0);
+            CHECK(e.find(d.id, d.id.size() + 18) == std::string::npos);
+        }
+        CHECK(errorOf([&] { s.execute("autoinstall media " + d.id + " --force"); }).empty());
+    }
+    const std::string e = errorOf([&] { s.execute("autoinstall nothing"); });
+    CHECK(e.rfind("unknown release 'nothing'", 0) == 0);
 }
