@@ -1000,7 +1000,7 @@ void MainWindow::showInstallReport(const host::InstallReport& done)
     }
     list(IDS_END_INSTALLED, done.installed);
     list(IDS_END_SKIPPED, done.skipped);
-    list(IDS_END_WORKAROUNDS, done.workarounds);
+    list(IDS_END_DAMAGE, done.damage);
     showInstallEnd(window_, text(IDS_INSTALL_DONE, releaseName(done.release)), details);
 }
 

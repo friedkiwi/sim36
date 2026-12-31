@@ -683,6 +683,7 @@ std::vector<ReleaseDefinition> build()
                           "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
                          {"2", "SYS-5542", "MIC number 5677 not found",
                           "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
+        d.damage = {"S36_064: some message texts are missing"};
         // R1 with "Load functional microcode? N" stops at "Relocating system
         // area" and never completes, so it loads DIAG24: SSP lists the
         // modules the virtual CSP does not resolve (SYS-3913, one Enter
@@ -907,6 +908,7 @@ std::vector<ReleaseDefinition> build()
             "the only capture of SSP volume 13 (S36_121) has 30 unreadable sectors, inside #ONLPD and PD3.COMM";
         d.knownDamage = {{"5727-SS1, 13", "SYS-2520", "#ONLPD  --Invalid directory entry",
                           "online problem determination (#ONLPD) is not installed"}};
+        d.damage = {"S36_121: online problem determination is not installed"};
         d.responders.push_back({"#ONLPD  --Invalid directory entry", "Enter", "2"});
         addRange(d, "5727-UT1", "S36_R04.zip", "S36_R04", 24, 25);
         addRange(d, "5727-RG1", "S36_R04.zip", "S36_R04", 100, 100);
@@ -1334,6 +1336,9 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         if (k.message.empty() || k.text.empty() || k.consequence.empty())
             problem("known damage on volume " + k.volume + " needs a message, a text and a consequence");
     }
+    const bool accepted = std::any_of(d.volumes.begin(), d.volumes.end(),
+                                      [](const VolumeSource& v) { return !v.allowBadReason.empty(); });
+    if (accepted == d.damage.empty()) problem("the summary's damage and the volumes with accepted bad sectors do not agree");
     checkSteps(d.shutdown, "the shutdown");
     bool selects = false;
     for (const Step& s : d.steps) selects = selects || s.kind == StepKind::SelectPrograms;
