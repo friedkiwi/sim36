@@ -127,8 +127,21 @@ std::string FrontPanel::display() const
 {
     if (!powered_) return {};
     if (lampTest_) return "8888";
-    if (core()) return core_ ? core_->display : std::string();
-    if (keyed_) return digitsApply() ? fmt::format("{:04X}", digits_) : std::string();
+    if (core()) {
+        const std::string shown = core_ ? core_->display : std::string();
+        // The panel's program lights Output Display with the code of a stop.
+        const bool own = core_ && (core_->asked || (!status_.running && core_->card && core_->lights[3]));
+        if (own && shown.find_first_not_of(' ') != std::string::npos) return shown;
+        const std::string code = reference();
+        return code.empty() ? shown : code;
+    }
+    if (keyed_ && digitsApply()) return fmt::format("{:04X}", digits_);
+    return reference();
+}
+
+std::string FrontPanel::reference() const
+{
+    if (status_.running && status_.iplComplete) return "----";
     return status_.src >= 0 ? fmt::format("{:04X}", status_.src & 0xFFFF) : std::string();
 }
 

@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "Machine/IplCompletion.h"
 #include "Machine/Machine.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
@@ -61,6 +62,10 @@ public:
     bool poweredOff() const { return poweredOff_.load(); }
     // While no guest runs, or on its thread.
     void notePower() { poweredOff_.store(m_.controlProcessor().powerOffRequested()); }
+    // Any thread: SSP has ended its IPL.
+    bool iplComplete() const { return ipl_.complete(); }
+    // While no guest runs, or on its thread.
+    void noteIpl() { ipl_.sample(m_.state); }
     // The microcode CSP's panel switched on at Service: a reset, and no IPL.
     void panelPowerOn();
     // The switch to Normal, function 1 and no option, for an IPL.
@@ -221,6 +226,7 @@ private:
     // `show|set|clear|press panel`: the operator/CE control panel as the
     // built-in debugger.
     void panelCommand(const std::vector<std::string>& a);
+    void workPanel(const std::vector<std::string>& a);
 
     // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
     // docs/hardware-csp.md section 17.6)
@@ -297,6 +303,10 @@ private:
     std::atomic<bool> liveStopRequested_{false};
     std::atomic<bool> stepping_{false};      // `step` runs the machine on the monitor thread
     std::atomic<bool> poweredOff_{false};
+    machine::IplCompletion ipl_;
+    // The panel holds what the operator keyed or asked for since the machine
+    // last started.
+    bool panelAsked_ = false;
     std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
     // The MSP's instruction count, published by the guest thread just before
     // it parks, for `wait idle` on the monitor thread.

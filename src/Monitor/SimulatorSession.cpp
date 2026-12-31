@@ -1521,7 +1521,10 @@ void SimulatorSession::publishView()
     // a medium runs, and publishes, on that thread.
     const bool media = !guestOwnsMachine();
     if (media) now.mediaLines = currentMediaLines();
-    if (media && monitor_) monitor_->notePower();
+    if (media && monitor_) {
+        monitor_->notePower();
+        monitor_->noteIpl();
+    }
     std::lock_guard<std::mutex> lock(viewGate_);
     if (!media) now.mediaLines = std::move(view_.status.mediaLines);
     view_ = std::move(next);
@@ -1539,6 +1542,7 @@ SessionStatus SimulatorSession::status()
     SessionStatus now = view_.status;
     now.running = statusMonitor_ != nullptr && statusMonitor_->executionActive();
     now.poweredOff = !now.running && statusMonitor_ != nullptr && statusMonitor_->poweredOff();
+    now.iplComplete = statusMonitor_ != nullptr && statusMonitor_->iplComplete();
     now.src = statusMonitor_ != nullptr ? statusMonitor_->displayedSrc() : -1;
     return now;
 }

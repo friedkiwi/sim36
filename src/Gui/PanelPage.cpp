@@ -11,10 +11,13 @@ namespace {
 
 constexpr wchar_t kClass[] = L"Sim36Panel";
 constexpr ULONGLONG kPollMilliseconds = 200;
+// A code stays at least this long, less than the window's refresh timer.
+constexpr ULONGLONG kCodeMilliseconds = 200;
 
 // The panel's face, in its own units.
 constexpr int kWidth = 900, kHeight = 400;
 constexpr int kFaceWidth = 770, kFaceHeight = 380, kTop = 10;
+constexpr RECT kGlassAt{402, 168, 274, 68};   // x, y, width, height
 constexpr int kKeysAt = 300, kKeyWidth = 60, kKeyHeight = 20;
 
 constexpr COLORREF kCabinet = RGB(226, 221, 206), kFace = RGB(203, 196, 176), kPale = RGB(219, 213, 196);
@@ -44,7 +47,7 @@ bool same(const std::optional<monitor::PanelState>& a, const std::optional<monit
 {
     if (a.has_value() != b.has_value()) return false;
     return !a || (a->card == b->card && a->function == b->function && a->key == b->key && a->display == b->display &&
-                  a->lights == b->lights);
+                  a->asked == b->asked && a->lights == b->lights);
 }
 
 HFONT panelFont(int pixels, int weight)
@@ -340,7 +343,7 @@ void PanelPage::drawPanel(HDC dc) const
     const int function = test ? 8 : panel_.function();
     drawSegments(dc, place(262, 168, 44, 68), std::wstring(1, L" 123456789ABCDEF"[function & 0xF]));
     const std::wstring shown = digits();
-    const RECT glass = place(402, 168, 274, 68);
+    const RECT glass = place(kGlassAt.left, kGlassAt.top, kGlassAt.right, kGlassAt.bottom);
     fill(dc, glass, kGlass);
     if (shown.size() <= 4) {
         drawSegments(dc, place(430, 168, 218, 68), shown);
@@ -423,17 +426,23 @@ void PanelPage::drawButton(const DRAWITEMSTRUCT& item) const
 
 void PanelPage::refresh(const monitor::SessionStatus& status)
 {
+    const ULONGLONG now = GetTickCount64();
     const bool changed = status_.open != status.open || status_.constructed != status.constructed || status_.running != status.running ||
-                         status_.src != status.src || status_.poweredOff != status.poweredOff || status_.diskette != status.diskette;
+                         status_.poweredOff != status.poweredOff || status_.diskette != status.diskette;
+    const int before = status_.src;
     status_ = status;
+    // An IPL goes through codes faster than they can be read, and the timer
+    // and every finished poll bring one.
+    if (!changed && status.running && now - codeAt_ < kCodeMilliseconds) status_.src = before;
+    if (status_.src != before) codeAt_ = now;
     panel_.follow(status_, state_);
     if (changed) update();
+    else showDigits();
     if (!status.constructed || !status.microcodeCsp) {
         show(std::nullopt);
         return;
     }
     // Every finished poll refreshes the page again, so the clock decides.
-    const ULONGLONG now = GetTickCount64();
     if (polling_ || now - polled_ < kPollMilliseconds) return;
     polling_ = true;
     polled_ = now;
@@ -488,7 +497,18 @@ void PanelPage::update()
     }
     const RECT panel{0, 0, left_ + at(kWidth), height_};
     InvalidateRect(window_, &panel, FALSE);
+    shownDigits_.clear();
+    showDigits();
+}
+
+// The digits alone, when they changed: the keys and lights stay as they are.
+void PanelPage::showDigits()
+{
     const std::wstring shown = digits();
+    if (shown == shownDigits_) return;
+    shownDigits_ = shown;
+    const RECT glass = place(kGlassAt.left, kGlassAt.top, kGlassAt.right, kGlassAt.bottom);
+    InvalidateRect(window_, &glass, FALSE);
     digits_(shown.size() <= 4 ? shown : std::wstring());
 }
 

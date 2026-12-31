@@ -8,6 +8,7 @@
 
 #include "Gui/Model/FrontPanel.h"
 #include "Host/HostFile.h"
+#include "Machine/IplCompletion.h"
 
 using namespace sim36;
 using gui::FrontPanel;
@@ -244,6 +245,135 @@ TEST_CASE("front panel: the switch stays where it is, and the power does not out
     CHECK(q.service());
 }
 
+TEST_CASE("front panel: the digits follow the codes of an IPL and show ---- once it is complete")
+{
+    FrontPanel p;
+    p.follow(session(), {});
+    p.power();
+    CHECK(p.display() == "0000");
+    monitor::SessionStatus s = session(true, true, 0xE090);
+    p.follow(s, {});
+    CHECK(p.display() == "E090");
+    s.src = 0;
+    p.follow(s, {});
+    CHECK(p.display() == "0000");
+    s.iplComplete = true;
+    p.follow(s, {});
+    CHECK(p.display() == "----");
+    // Later codes do not show, until the machine stops.
+    s.src = 0x1234;
+    p.follow(s, {});
+    CHECK(p.display() == "----");
+    s.running = false;
+    p.follow(s, {});
+    CHECK(p.display() == "1234");
+    s.running = true;
+    p.follow(s, {});
+    CHECK(p.display() == "----");
+    // Keyed digits show, and the next start ends that.
+    p.input(1);
+    CHECK(p.display() == "1000");
+    s.running = false;
+    p.follow(s, {});
+    CHECK(p.display() == "1000");
+    s.running = true;
+    s.iplComplete = false;
+    p.follow(s, {});
+    CHECK(p.display() == "1234");
+    // The power goes, with SSP's IPL ended before.
+    s.iplComplete = true;
+    s.running = false;
+    s.poweredOff = true;
+    p.follow(s, {});
+    CHECK(p.display().empty());
+
+    // A window that opens on a running machine.
+    FrontPanel later;
+    s.poweredOff = false;
+    s.running = true;
+    later.follow(s, {});
+    CHECK(later.display() == "----");
+}
+
+TEST_CASE("front panel: a running microcode CSP's codes show, but for what the operator asked and a stop's code")
+{
+    monitor::SessionStatus s = session(true, false, -1);
+    s.microcodeCsp = true;
+    monitor::PanelState core;
+    core.card = true;
+    core.function = 1;
+    core.key = "service";
+    core.display = "0200";
+    FrontPanel p;
+    p.follow(s, core);
+    CHECK(p.display() == "0200");   // no IPL yet
+    s.running = true;
+    s.src = 0x2110;
+    p.follow(s, core);
+    CHECK(p.display() == "2110");
+    CHECK(p.option() == "0200");
+    core.key = "normal";
+    core.function = 0;
+    core.display = "    ";
+    s.src = 0x201C;
+    p.follow(s, core);
+    CHECK(p.display() == "201C");
+    s.iplComplete = true;
+    p.follow(s, core);
+    CHECK(p.display() == "----");
+    s.src = 0xE0F0;
+    p.follow(s, core);
+    CHECK(p.display() == "----");
+    core.asked = true;
+    p.follow(s, core);
+    CHECK(p.display() == "----");   // nothing shows there
+    core.function = 7;
+    core.display = "0010";
+    p.follow(s, core);
+    CHECK(p.display() == "0010");
+    core.asked = false;
+    s.running = false;
+    p.follow(s, core);
+    CHECK(p.display() == "E0F0");   // Stop
+    core.lights[3] = true;
+    core.display = "DC36";
+    p.follow(s, core);
+    CHECK(p.display() == "DC36");   // the panel's program shows a stop's code
+}
+
+TEST_CASE("IPL completion: SSP's own record of it, and not the previous IPL's")
+{
+    using machine::IplCompletion;
+    machine::MachineState m(64 * 1024);
+    IplCompletion ipl;
+    const auto sampled = [&] { ipl.sample(m); return ipl.complete(); };
+    CHECK_FALSE(sampled());
+    // A storage test's pattern.
+    for (int at = 0; at < 0x1000; ++at) m.writeByte(at, 0xFF);
+    CHECK_FALSE(sampled());
+    m.writeByte(IplCompletion::kStatus, 0x05);
+    for (std::size_t i = 0; i < IplCompletion::kIplMark.size(); ++i)
+        m.writeByte(IplCompletion::kMark + static_cast<int>(i), IplCompletion::kIplMark[i]);
+    CHECK_FALSE(sampled());
+    m.writeByte(IplCompletion::kStatus, 0x55);
+    CHECK(sampled());
+    m.writeByte(IplCompletion::kMark, 0x40);
+    CHECK(sampled());
+    m.writeByte(IplCompletion::kMark, IplCompletion::kIplMark[0]);
+    // As after a restore: another observer, the same storage.
+    IplCompletion restored;
+    restored.sample(m);
+    CHECK(restored.complete());
+    // A reset that leaves main storage alone, then the next IPL.
+    ipl.reset(m);
+    CHECK_FALSE(ipl.complete());
+    CHECK_FALSE(sampled());
+    m.writeByte(IplCompletion::kStatus, 0x05);
+    CHECK_FALSE(sampled());
+    m.writeByte(IplCompletion::kStatus, 0x55);
+    CHECK(sampled());
+}
+
 // SimulatorSession::panelPowerOn and panelLoad on a ROS of our own.
 TEST_CASE("front panel: Power and Start Function on a machine without the panel's program")
 {
@@ -270,8 +400,10 @@ TEST_CASE("front panel: Power and Start Function on a machine without the panel'
         CHECK(state->function == 1);
         CHECK(state->display == "1000");
         CHECK_FALSE(s.status().running);
+        CHECK_FALSE(state->asked);
         s.execute("press panel input 1");
         CHECK(s.panelState()->display == "2000");
+        CHECK(s.panelState()->asked);
         // Not from a function's answer.
         s.execute("set panel function d");
         s.execute("press panel enter");
@@ -280,6 +412,7 @@ TEST_CASE("front panel: Power and Start Function on a machine without the panel'
         s.execute("set panel key normal");
         CHECK(s.panelState()->display.empty());
         CHECK(s.panelState()->function == 1);
+        CHECK_FALSE(s.panelState()->asked);
         s.execute("set panel key service");
         CHECK(s.panelState()->display == "1000");
 
