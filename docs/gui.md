@@ -185,7 +185,11 @@ worked like it (SY31-9016 and SC21-9026):
 4. Start Function does the function: 1 IPLs from the disk, 2 reloads.
 
 At Normal, Power IPLs from the disk at once, only function 1 can be selected,
-and the digits are blank. IPL in the toolbar and the `ipl` commands are
+and the digits are blank. With the panel's own program the display does not follow the
+reference codes of an IPL, as on a 5362: at Normal it stays blank, at Service
+it keeps the function and the option. A code shows when the machine stops with
+it ([hardware-csp.md](hardware-csp.md), section 18.10). `trace src` lists the
+codes. IPL in the toolbar and the `ipl` commands are
 shorthands and do not need the panel.
 
 | Control | Does |
@@ -197,7 +201,8 @@ shorthands and do not need the panel.
 On the microcode CSP the keys are the `set panel` and `press panel` commands,
 answered by the panel's own program when there is one. The advanced36 CSP has
 no panel, so the tab plays it (`FrontPanel`): functions 1, 2, 5, 6, 8 and 9
-work, the others need the microcode CSP, and the IPL option has no effect.
+work, the others need the microcode CSP, and the IPL option has no effect. Its
+display shows the code this CSP has posted, 0000 while the guest runs normally.
 
 Power On is lit while the power is on; `POWER OFF` at the console puts it out.
 Temp, Voltage, Current and Diskette in Use light only in the lamp test: SIM/36
