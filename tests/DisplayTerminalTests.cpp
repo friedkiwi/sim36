@@ -336,6 +336,18 @@ TEST_CASE("display terminal: a text screen is typed on")
     CHECK(answer[6] == 0x32);
 }
 
+TEST_CASE("display terminal: a text screen answers an ordinary read with its lines too")
+{
+    Display d;
+    d.receive(Opcode::PutGet, letter("", 2));
+    d.receive(Opcode::PutGet, Bytes{0x04, 0x52, 0x00, 0x00});
+    d.type("ab");
+    d.terminal.function(7);
+    const Bytes answer = d.last();
+    REQUIRE(answer.size() == 3 + 12 + 14 + 80 + 16);
+    CHECK(Bytes(answer.begin(), answer.begin() + 3) == Bytes{3, 4, 0x37});
+}
+
 TEST_CASE("display terminal: what is typed while the program splits a line comes after it")
 {
     Display d;

@@ -86,6 +86,16 @@ class ConsoleDisplay {
 public:
     static constexpr int kRows = 24, kCols = 80;
 
+    // The block of a copy, move or delete: its PENDING DATA flag, its start
+    // and the characters displaced there.  It is held while the program shows
+    // something else, until its next DEFINE PENDING OPERATIONS.
+    struct TextBlock {
+        uint8_t operation = 0;
+        int row = 0, col = 0;   // 0: no block
+        std::array<uint8_t, 3> displaced{};
+        bool held = false;
+    };
+
     struct RetainedState {
         std::vector<uint8_t> screen;
         std::vector<ConsoleField> fields;
@@ -101,6 +111,7 @@ public:
         std::vector<uint8_t> textFormat;
         int textHomeRow = 1, textHomeCol = 1;
         std::vector<ConsoleTextLine> textLines;
+        TextBlock textBlock;
         // The display's 27x132 mode, as the controller tracks it.
         bool wideScreen = false;
     };
@@ -284,6 +295,8 @@ private:
     std::size_t textField(uint8_t type) const;
     uint8_t textPendingFlags() const;
     bool textBlockPending() const;
+    void holdTextBlock();
+    bool markingTextBlock() const { return block_.row != 0 && !block_.held && !textBlockPending(); }
     bool endsLine(uint8_t b) const;
     TextMargins textMargins(const ConsoleTextLine& line) const;
     bool onTextLine(int row) const;
@@ -312,12 +325,6 @@ private:
     std::vector<uint8_t> textFormat_;
     int textHomeRow_ = 1, textHomeCol_ = 1;
     std::vector<ConsoleTextLine> textLines_;
-    // The block of a copy, move or delete: its PENDING DATA flag and start.
-    struct TextBlock {
-        uint8_t operation = 0;
-        int row = 0, col = 0;
-        std::array<uint8_t, 3> displaced{};
-    };
     TextBlock textBlockAtCursor(uint8_t operation) const;
     TextBlock block_;
     uint8_t textKey_ = 0;   // the character to look for, for the next answer
@@ -327,6 +334,7 @@ private:
         bool pending = false;
         uint32_t lineId = 0;
         int column = 0, back = 0;
+        int row = 0, col = 0;   // where the cursor went, until the next key
     };
     Wrap wrap_;
     int limit_;

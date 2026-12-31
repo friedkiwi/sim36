@@ -875,7 +875,9 @@ TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a s
                                          0x00, 0x0D, 0xD9, 0x34, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x50, 0x00, 0x10,
                                          0x00, 0x1E, 0xD9, 0x36, 0x00, 0x80, 0x20, 0x40, 0x00, 0x03, 0x00, 0x02,
                                          0x12, 0x80, 0x00, 0x00, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x00, 0x01,
-                                         0x00, 0x00, 0xC1, 0xC2};
+                                         0x00, 0x00, 0xC1, 0xC2,
+                                         // a block pending that starts at 3,2
+                                         0x00, 0x0E, 0xD9, 0x33, 0x00, 0xE7, 0x80, 0x40, 0xC1, 0xC2, 0x00, 0x03, 0x00, 0x02};
     std::string text;
     {
         machine::Machine first(cfg);
@@ -897,6 +899,8 @@ TEST_CASE("snapshot: a display in text (WP) mode keeps its text lines across a s
         const host::ConsoleDisplay& d = w1->deviceDisplay();
         CHECK(d.textMode());
         CHECK(d.renderText() == text);
+        const std::vector<uint8_t> input = d.buildInput(0xF1);
+        CHECK(std::vector<uint8_t>(input.end() - 9, input.end() - 2) == std::vector<uint8_t>{0x40, 0xC1, 0xC2, 0x00, 0x03, 0x00, 0x02});
         CHECK(d.textHomeRow() == 3);
         CHECK(d.textHomeCol() == 2);
         REQUIRE(d.textLines().size() == static_cast<std::size_t>(host::ConsoleDisplay::kRows));
