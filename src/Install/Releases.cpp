@@ -1409,10 +1409,7 @@ ReleaseDefinition release3Csp()
     d.files.erase(std::remove_if(d.files.begin(), d.files.end(),
                                  [](const MediaFile& f) { return f.name == "S36_MCODE_DISKT24.IMD"; }),
                   d.files.end());
-    CspRoute route = release3Setup("");
-    route.status = ReleaseStatus::Blocked;
-    route.blockedBy = "a rare stop with SRC 0083 in COBOLC is unexplained";
-    return withCsp(d, route);
+    return withCsp(d, release3Setup(""));
 }
 
 // Release 2 on the 5362: its own setup diskettes offer no customer setup, so

@@ -781,6 +781,7 @@ TEST_CASE("r3-csp and r2-csp run Release 3's customer setup and install the prog
         const ReleaseDefinition* native = findRelease(id);
         REQUIRE(d != nullptr);
         REQUIRE(native != nullptr);
+        CHECK(d->status == ReleaseStatus::Works);
         CHECK(d->mainStorageKb == 1024);
         CHECK(native->mainStorageKb == 0);
         REQUIRE_FALSE(d->diskSizes.empty());
