@@ -104,6 +104,12 @@ public:
                         std::error_code& ec);
     static void replace(const std::filesystem::path& temporary, const std::filesystem::path& target);
 
+    // Whether replace() may put a file at `target`: there is none, or one
+    // that is neither read-only nor a folder, nor held by another program
+    // where that matters (Windows).  `openHere`: this process has the file
+    // open and will have closed it by then.  `why` says what is in the way.
+    static bool mayReplace(const std::filesystem::path& target, bool openHere, std::string& why);
+
     // Make standard output flush at every newline, so a driver reading this
     // process through a pipe sees each monitor line as it is written.  The
     // Windows runtime treats line buffering as full buffering, so there the

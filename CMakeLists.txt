@@ -358,6 +358,7 @@ add_library(sim36gui_model STATIC
     src/Gui/Model/ChoiceLabels.cpp
     src/Gui/Model/ConfigDraft.cpp
     src/Gui/Model/FrontPanel.cpp
+    src/Gui/Model/ImportReview.cpp
     src/Gui/Model/MachineFile.cpp
     src/Gui/Model/NewMedium.cpp
     src/Gui/Model/TaskFeed.cpp

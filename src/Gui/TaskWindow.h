@@ -14,7 +14,8 @@ class TaskWindow {
 public:
     enum class Form { Dialog, Bar };
 
-    TaskWindow(HWND owner, Form form, std::function<void()> cancel);
+    // The dialog's title is `caption`, or "Download".
+    TaskWindow(HWND owner, Form form, std::function<void()> cancel, const std::wstring& caption = {});
     ~TaskWindow();
     TaskWindow(const TaskWindow&) = delete;
     TaskWindow& operator=(const TaskWindow&) = delete;

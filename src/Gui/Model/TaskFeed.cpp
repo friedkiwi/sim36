@@ -4,10 +4,22 @@
 
 namespace sim36::gui {
 
+namespace {
+
+constexpr int kPositions = 200;
+
+}  // namespace
+
 bool TaskFeed::put(TaskEvent event)
 {
     const bool first = events_.empty();
-    if (event.what == TaskEvent::What::Advanced && !first && events_.back().what == TaskEvent::What::Advanced)
+    const bool advanced = event.what == TaskEvent::What::Advanced;
+    if (first && advanced && shown_ && shown_->step == event.progress.step && shown_->steps == event.progress.steps &&
+        shown_->text == event.progress.text && taskPosition(*shown_, kPositions) == taskPosition(event.progress, kPositions))
+        return false;
+    if (advanced) shown_ = event.progress;
+    else shown_.reset();
+    if (advanced && !first && events_.back().what == TaskEvent::What::Advanced)
         events_.back() = std::move(event);
     else
         events_.push_back(std::move(event));

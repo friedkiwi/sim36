@@ -110,6 +110,7 @@ struct SessionStatus {
 struct SavedConfig {
     std::string path;
     std::string settings;
+    bool opened = false;   // the session is this file's machine now: an import
 };
 
 // One place a terminal can connect to besides the station multiplexer.
@@ -363,6 +364,8 @@ private:
     void writeConfig(const std::string& path);
     // savf list|inspect|import (SaveFileCommand.cpp)
     void saveFileCommand(const Args& a);
+    // Why an import cannot put these files in place; empty when it can.
+    std::string replaceProblem(const std::string& image, const std::string& config) const;
     std::string resolvePath(const std::string& path) const;
     configuration::StationConfig& findOrCreateStation(const std::string& id);
     configuration::StationConfig* findStation(const std::string& id);

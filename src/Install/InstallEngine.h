@@ -61,6 +61,8 @@ public:
     // type-ahead, which whatever reads next takes: a command the guest is
     // still busy with when the next one is typed can swallow it.
     virtual bool inputInvited() = 0;
+    // W1's message-waiting light is on.
+    virtual bool messageWaiting() { return false; }
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
@@ -152,6 +154,7 @@ private:
                             bool verifyInstalled);
     void runStep(const Step& s);
     void waitFor(const Step& s);
+    void readMessages(const Step& s);
     // Every wait of the engine: throws host::Cancelled once cancelled.
     void pause(int milliseconds);
     void checkCancelled() const;

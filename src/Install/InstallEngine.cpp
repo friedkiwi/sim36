@@ -140,6 +140,8 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::IplFromDisk: return "IPL from the fixed disk";
     case StepKind::SelectPrograms:
         return fmt::format("mark the licensed programs on the CNFIGSSP panels until W1 shows '{}'", s.text);
+    case StepKind::ReadMessages:
+        return fmt::format("read the console's messages for up to {}s until W1 shows '{}'", s.timeoutSeconds, s.text);
     case StepKind::PowerOff: return "power the machine off";
     }
     return "?";
@@ -251,6 +253,9 @@ void InstallEngine::runStep(const Step& s)
         return;
     case StepKind::SelectPrograms:
         selectPrograms(s);
+        return;
+    case StepKind::ReadMessages:
+        readMessages(s);
         return;
     case StepKind::PowerOff:
         t_.powerOff();
@@ -597,6 +602,25 @@ void InstallEngine::waitFor(const Step& s)
                             ? "SSP kept running; W1 may be waiting for an answer"
                             : "W1 never showed the text; it may be waiting for an answer"};
         if (!acted) pause(kPollMilliseconds);
+    }
+}
+
+void InstallEngine::readMessages(const Step& s)
+{
+    const double deadline = t_.now() + s.timeoutSeconds;
+    for (;;) {
+        const ScreenSnapshot snap = settledScreen();
+        service(snap, true);
+        if (contains(snap.visibleText(), s.text)) {
+            if (verbose_) t_.progress("W1 shows '" + s.text + "'");
+            return;
+        }
+        if (t_.now() > deadline)
+            throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
+                        t_.messageWaiting() ? "W1 has a message waiting, but never showed the text"
+                                            : "W1 never got the message; a job may still be running"};
+        if (t_.messageWaiting() && t_.inputInvited()) send("Enter");
+        else pause(kPollMilliseconds);
     }
 }
 
