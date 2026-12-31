@@ -567,6 +567,37 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
 }
 
+TEST_CASE("twinax station: Read Field Immediate queues the field at the position it gives")
+{
+    Station s;
+    ready(s);
+    writeText(s, 3, 10, "AB");
+    s.receive(loadAddress(3, 13));
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x24}));
+    s.receive(loadAddress(1, 0));
+    // Up to the next attribute, a null cell included; the address counter
+    // stays, and an End of Queue in the same message is carried out.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFA, Station::kEndOfQueue}));
+    const std::vector<uint8_t> ab = ebcdic("AB");
+    CHECK(s.receive(msg({Station::kReadActivate})) ==
+          std::vector<TwinaxFrame>{{ab[0], 0}, {ab[1], 0}, {0x00, 7}});
+    CHECK(s.addressCounter() == 80);
+    CHECK(s.exceptionStatus() == 0);
+    CHECK(s.unmodelledCounts().empty());
+
+    // No attribute after it: to the end of the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xCE}));
+    CHECK(s.receive(msg({Station::kReadActivate})).size() == 2);
+    CHECK(s.exceptionStatus() == 0);
+
+    // On an attribute, and outside the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFD}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+    s.receive(msg({Station::kWriteControlData, Station::kControlResetException}));
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xD0}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchRange);
+}
+
 TEST_CASE("twinax station: a key goes back once with an acknowledge, the response level changing with each answer")
 {
     Station s;

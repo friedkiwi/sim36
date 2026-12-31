@@ -361,6 +361,7 @@ int queuedOperands(const std::vector<uint8_t>& frames)
     case TwinaxDisplayStation::kLoadAddressCounter:
     case TwinaxDisplayStation::kLoadReferenceCounter:
     case TwinaxDisplayStation::kLoadCursorRegister:
+    case TwinaxDisplayStation::kReadFieldImmediate:
         return 2;
     case TwinaxDisplayStation::kClear:
     case TwinaxDisplayStation::kMoveData:
@@ -526,6 +527,23 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kReadDataModified:
         queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : presentationSpace() - 1);
         return {};
+    case kReadFieldImmediate: {
+        // The field that starts at the position the operands give, up to the
+        // next attribute byte or the end of the presentation space.  The
+        // address counter stays.  A position on an attribute is exception
+        // 02, one outside the presentation space 0C.
+        const int from = operand16(frames, 1);
+        if (from >= presentationSpace()) {
+            exception_ = kExceptionSearchRange;
+        } else if (isAttribute(at(from))) {
+            exception_ = kExceptionSearchNotFound;
+        } else {
+            int last = from;
+            while (last + 1 < presentationSpace() && !isAttribute(at(last + 1))) last++;
+            queueRead(from, last);
+        }
+        return {};
+    }
     case kReadToEndOfLine:
         queueRead(addressCounter_, (addressCounter_ / rowLength()) * rowLength() + rowLength() - 1);
         return {};
