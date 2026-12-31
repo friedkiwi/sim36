@@ -1242,7 +1242,14 @@ void addEightInch51Programs(ReleaseDefinition& d)
             p = skipped(p.name, "SSP 5.1 stops at SYS-1305 (procedure WPOPMRI not found) with the R5 M0 diskettes");
         else if (p.name.rfind("DW/36", 0) == 0)
             p = skipped(p.name, "needs DisplayWrite/36");
+        else if (p.name.rfind("PC Support/36:", 0) == 0) {
+            p.name = "PC Support/36: shared folders, their online information, organizer, pass-through (5727-WS1)";
+            p.items.push_back("PC Support/36 pass-through");
+            p.installedMessages = {"PC Support/36 pass-through has been installed"};
+        }
     }
+    d.programs.push_back(skipped("PC Support/36 IBM Token-Ring Network support",
+                                 "needs LAN communications (5727-LC1), which is not on bitsavers"));
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
