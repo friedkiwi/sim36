@@ -217,6 +217,7 @@ These already followed the rule, or have no object to name.
 | `help`, `quit`, `panic` | the emulator itself |
 | `ipl`, `start`, `stop`, `step`, `wait`, `reset`, `boot` | the machine is the only object; `reset station` names one display instead |
 | `autoinstall <release>` | always installs on `disk0` |
+| `savf list\|inspect\|import <file>` | the save file is the object |
 | `dump`, `poke`, `findmem`, `dis`, `watch`, `break`, `patch` | guest storage is the object unless `cs`, `csp` or `snapshot` names another |
 | `breakm`, `whereis` | an SSP member, or the running task |
 | `trace <classes>` | the trace classes are the object |

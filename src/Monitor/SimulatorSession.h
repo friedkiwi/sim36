@@ -23,6 +23,7 @@
 #include "Host/Twx1Listener.h"
 #include "Machine/Machine.h"
 #include "Monitor/AutoInstall.h"
+#include "Monitor/SaveFileImport.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 
@@ -176,6 +177,18 @@ public:
     AutoInstallPlan planAutoInstall(const std::string& release, const std::string& disk = {}) const;
     AutoInstallResult autoInstall(const AutoInstallRequest& request);
 
+    // `savf` without questions: the machines (*M36) in an OS/400 save file,
+    // one of them, what importing it would do, and the import, which returns
+    // when it is done.  An import that fails or is cancelled leaves the files
+    // and the session as they were, up to the moment the disk is copied.
+    // Paths resolve as the command's do.  Throws MonitorError or
+    // host::Cancelled.
+    SaveFileContents listSaveFile(const std::string& path) const;
+    SaveFileInspection inspectSaveFile(const std::string& path, const std::string& machine) const;
+    SaveFileImportPlan planSaveFileImport(const std::string& path, const std::string& machine,
+                                          const std::string& image = {}) const;
+    SaveFileImportResult importSaveFile(const SaveFileImportRequest& request);
+
     // Any thread.
     SessionStatus status();
 
@@ -277,6 +290,10 @@ private:
     static std::string fileSize(const std::string& path);
     static std::string disketteSize(const std::string& path);
     void saveConfig(const Args& a);
+    // The definition as a command file, replacing `path` in one step.
+    void writeConfig(const std::string& path) const;
+    // savf list|inspect|import (SaveFileCommand.cpp)
+    void saveFileCommand(const Args& a);
     std::string resolvePath(const std::string& path) const;
     configuration::StationConfig& findOrCreateStation(const std::string& id);
     configuration::StationConfig* findStation(const std::string& id);

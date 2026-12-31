@@ -17,6 +17,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "Storage/DiskBackend.h"
 
@@ -40,14 +41,29 @@ public:
 
     // The 0-based sector of the system configuration record, or nullopt
     // with the reason in *why.
-    static std::optional<long long> configurationRecordSector(const DiskBackend& v, std::string* why = nullptr);
+    static std::optional<long long> configurationRecordSector(const SectorReader& v, std::string* why = nullptr);
 
     // The 0-based sector of the WSC table (its blank slot 0).
-    static std::optional<long long> tableSector(const DiskBackend& v, std::string* why = nullptr);
+    static std::optional<long long> tableSector(const SectorReader& v, std::string* why = nullptr);
 
     // The record keyed by the one- or two-character work station ID (ASCII,
     // matched as EBCDIC, a one-character ID padded with a blank).
-    static std::optional<Location> findRecord(const DiskBackend& v, const std::string& id, std::string* why = nullptr);
+    static std::optional<Location> findRecord(const SectorReader& v, const std::string& id, std::string* why = nullptr);
+
+    // A station on the first controller.  Record +3 is its class: C0 until a
+    // printer answers at the address, then the printer's own, whose bits 30
+    // are 20.  Bit 80 at +14 marks a display that has identified itself.
+    // Record +5 is the unit address, the port in its high digit.  Records
+    // with +4 = 80 are found by another key and are left out.
+    enum class Kind { Unknown, Display, Printer };
+    struct Station {
+        std::string id;
+        Kind kind = Kind::Unknown;
+        int port = 0;
+        int address = 0;
+    };
+    // The table's stations in order; nullopt without a table.
+    static std::optional<std::vector<Station>> stations(const SectorReader& v, std::string* why = nullptr);
 };
 
 }  // namespace sim36::storage

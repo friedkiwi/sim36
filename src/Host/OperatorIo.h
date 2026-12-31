@@ -71,11 +71,11 @@ private:
     TaskFailure failure_;
 };
 
-enum class TaskKind { Download, Install };
+enum class TaskKind { Download, Install, Import };
 enum class TaskEnd { Succeeded, Failed, Cancelled };
 
 struct TaskProgress {
-    // Download: bytes; -1 when unknown.
+    // Download and import: bytes; -1 when unknown.
     long long done = -1;
     long long total = -1;
     // Installation: the step under way, from 1, and how many there are; both
