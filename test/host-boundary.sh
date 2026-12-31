@@ -1,7 +1,9 @@
 #!/bin/sh
 # Host-boundary gate: operating-system specifics live in src/Host only.
+# src/Gui is left out: it is the Windows user interface and holds no emulator
+# code.
 #
-# Outside src/Host this fails on
+# Outside src/Host and src/Gui this fails on
 #   - a preprocessor conditional on a platform macro (_WIN32, __APPLE__,
 #     __linux__, _MSC_VER, ...);
 #   - an include of an operating-system header (windows.h, winsock2.h,
@@ -9,6 +11,8 @@
 #   - a direct call of an OS file, lock, clock or socket API, or of the
 #     std::filesystem rename/temp-directory calls that src/Host/HostFile
 #     wraps (lock, sync, replace, temporaryDirectory).
+# Everywhere, src/Host and src/Gui included, it fails on the "x" mode of
+# fopen, which msvcrt.dll refuses; use HostFile::createNew.
 # Add a host call to a src/Host class instead.  A file that truly cannot
 # move is listed, with its reason, in test/host-boundary-allowlist.txt.
 #
@@ -48,6 +52,7 @@ conditional="^[[:space:]]*#[[:space:]]*(if|ifdef|ifndef|elif|elifdef|elifndef)[^
 headers='windows\.h|winsock\.h|winsock2\.h|ws2tcpip\.h|winbase\.h|winnt\.h|wincon\.h|shlobj\.h|io\.h|direct\.h|process\.h|share\.h|conio\.h|unistd\.h|fcntl\.h|poll\.h|netdb\.h|dlfcn\.h|pthread\.h|termios\.h|dirent\.h|execinfo\.h|pwd\.h|grp\.h|spawn\.h|syslog\.h|libproc\.h|sys/[^>]*|arpa/[^>]*|netinet/[^>]*|net/[^>]*|mach/[^>]*|mach-o/[^>]*|CoreFoundation/[^>]*'
 include="^[[:space:]]*#[[:space:]]*include[[:space:]]*<(${headers})>"
 calls='fsync|fdatasync|fcntl|flock|_commit|_get_osfhandle|_fileno|fileno|fseeko|ftello|_fseeki64|_ftelli64|chmod|_chmod|umask|gmtime_r|gmtime_s|localtime_r|localtime_s|clock_gettime|gettimeofday|QueryPerformanceCounter|GetTickCount|GetTickCount64|LockFileEx|UnlockFileEx|FlushFileBuffers|MoveFileExA?W?|ReplaceFileA?W?|GetLastError|WSAStartup|WSAGetLastError|closesocket|setsockopt|getsockopt|socket|bind|listen|accept|getaddrinfo|ioctlsocket|isatty|_isatty|getpid|_getpid|mkstemp|tmpnam|temp_directory_path|rename'
+exclusive='fopen[[:space:]]*\(.*"[wa][b+]*x[b+]*"'
 call="${L}(${calls})[[:space:]]*\\("
 
 # Platform conditionals and headers count on every line.  API names count
@@ -65,7 +70,10 @@ hits=$(cd "$root" && {
                -e 's/std::(rename|tmpnam)/ \1/g' \
                -e "s/(\\.|->|[A-Za-z0-9_]::)(${calls})[[:space:]]*\\(/\\1member_(/g" |
         grep -E "$call"
-} | tr -d '\r' | grep -vE '^src/Host/' | cut -d: -f1,2 | sort -t: -k1,1 -k2,2n -u)
+} | tr -d '\r' | grep -vE '^src/(Host|Gui)/'
+    # In every folder: the runtime of a MinGW build does not know this mode.
+    cd "$root" && grep -rnE "$exclusive" src | tr -d '\r')
+hits=$(printf '%s\n' "$hits" | cut -d: -f1,2 | sort -t: -k1,1 -k2,2n -u)
 
 if [ -f "$allowlist" ]; then
     allowed=$(tr -d '\r' < "$allowlist" | sed -e 's/#.*//' -e 's/[[:space:]]*$//' | grep -v '^$')

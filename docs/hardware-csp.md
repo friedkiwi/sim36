@@ -2631,6 +2631,10 @@ same state. On the native CSP it refuses, as the `cs` forms do.
 | `D` | Display/Alter control storage | `enter` an address, `press enter` to show the word; `enter` a value and `press enter` to alter it and step on |
 | `E` | Address Compare and Stop | `enter` a control-storage address, `press enter` to set a stop there |
 
+`press panel select` and `press panel input` follow the switch as the panel's
+program does: at Normal they reach only function 1 and key no digits, and the
+turn to Normal clears the digits.
+
 In functions `B`–`E` the Start key steps the CSP one instruction ("Start
 Function steps CSP"); the CSP is restored on Start CSP (`9`). The service
 functions (`7`, `B`–`E`) need the security key in Service or Manual.
@@ -2752,6 +2756,19 @@ a serial frame.
   SIM/36 routes these requests from `PanelServiceProcessor` to the card. If
   the card leaves the CSP stopped, that becomes the same stop the modelled
   panel would give.
+- **While the CSP runs, an IPL included,** the display does not follow the
+  reference code. The program's main loop waits for the CSP to stop, for a
+  check and for a key. Its timer interrupt scans the keys, the switch and the
+  digits, and shows the communications line status in function A. Neither
+  reads a register of the running CSP. The panel requests of an IPL (the
+  senses, E,A) carry no code to show. So during an IPL the display is:
+  - at Normal: blank, function digit included;
+  - at Service: the function and the option keyed.
+
+  A code shows when the CSP stops with it (E,0, E,3 or F,E), with the Output
+  Display light. `trace src` and `show csp` show the codes of a running CSP,
+  and so do the digits of the Windows GUI, by its own choice
+  ([gui.md](gui.md), "Operator Panel").
 - **Functions B-E** act on the stopped CSP as §18.9's grades describe.
   Function 9 starts the CSP. Function 8 lights every lamp and segment.
   Function F (beyond the list) shows a level number.
@@ -2762,7 +2779,8 @@ a serial frame.
 - until its program has gone quiet.
 
 It runs only at those points, so a run with the card is as repeatable as one
-without. The gates say which they use: `SIM36_FIRMWARE_5362_PANEL` names the
+without. No reference code is missed in between: the program shows none
+while the CSP runs. The gates say which they use: `SIM36_FIRMWARE_5362_PANEL` names the
 program, or the scripts set `set firmware 5362-panel none`.
 
 With the card, `csp_ros_5362` still matches the reference trace line for line:
@@ -2787,6 +2805,8 @@ program is refused, with the command that configures it.
 | `key` | turns the two-position switch (Manual is Service) |
 | `press load`, `start`, `enter` | Start Function |
 | `press display` | the Display key |
+| `press select` | Select Function, once |
+| `press input <1-4>` | an Input key, once; 1 is the leftmost |
 | `press stop` | explains that the 5362 panel has no Stop key |
 
 The answer is the panel as it then shows: digits, function, lights and
@@ -2799,7 +2819,7 @@ attachments; the media stay attached. With the card its program then does
 the IPL. Without it the modelled panel answers sense 7 with 10 for
 function 2. With the card, function 2 and 3 are selected at Service (`set panel
 key service` first), as on the real panel. Without it only function 3 asks
-for Service. `ipl` stays the monitor's own reset.
+for Service; `press panel select` also reaches function 2 only there. `ipl` stays the monitor's own reset.
 
 **The IPL option at Load.** The ROS and the microcode read the IPL option
 from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
@@ -2818,6 +2838,7 @@ program gets the same digits when it powers on again at Load.
 | The panel card's processor is an 8031 running 2462239, with the ROS in the same program space | VERIFIED | the program's reset and interrupt vectors, its use of the 8051's peripherals, and its ROS load from that space all run correctly on the core; the checksum rule is the same for both images |
 | The card's I/O, keys, display and service-interface commands as modelled | observed in the panel firmware | the unmodified program passes its own power-on tests on them and drives every function in the tests |
 | The CSP state after the card's IPL equals the modelled power-on for the ROS's path | observed in the panel firmware | with nothing attached the ROS stops at the same address with the same SRC either way (`tests/PanelCardTests.cpp`) |
+| The display does not show the reference codes an IPL passes through | VERIFIED (option 1000) / observed in the panel firmware (the rest) | SA21-9487-3 step 8.9: 1000 stays on the panel during the checkout, or until a reference code takes its place. SC21-9026-1: the display is blank in normal operation; it does not name the IPL. The program, run without a pause through three IPLs (the setup diskette with options 0000 and 1000, and the disk) of some 900 code changes each, read no register of the running CSP and changed no digit until the CSP stopped with a code. Only this one version of the program is known |
 | The two card inputs in the IPL status sense (bits 6-7) read 0 | ASSUMED | their source on the card is not known |
 
 ### 18.11 The data storage attachment's wraps (the 60 MB setup)

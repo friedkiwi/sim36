@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -85,6 +86,23 @@ struct TaskProgress {
     std::string text;
 };
 
+// What the operator says about a fault.
+struct FaultReport {
+    std::string happened;
+    std::string reproduction;
+    std::string file;   // where the panic dump goes; empty: a new file in the temporary folder
+};
+
+// How an installation ended, for a summary.
+struct InstallReport {
+    std::string release, disk;              // the release as `autoinstall` names it
+    TaskEnd end = TaskEnd::Succeeded;
+    TaskFailure failure;                    // Failed only
+    std::vector<std::string> installed;     // licensed programs
+    std::vector<std::string> skipped;       // "name (reason)"
+    std::vector<std::string> damage;        // "diskette: what is missing"
+};
+
 class OperatorIo {
 public:
     virtual ~OperatorIo() = default;
@@ -104,6 +122,12 @@ public:
     virtual std::optional<std::string> ask(const std::string& question) = 0;
     // Yes or no.  Called only when interactive.
     virtual bool confirm(const std::string& question) = 0;
+    // For a panic dump; nullopt when the operator thinks better of it.  Two
+    // questions unless overridden, and no answer is an answer.
+    virtual std::optional<FaultReport> askFault();
+    // Where this program keeps the jobs of a printer with console output;
+    // empty: it writes them as text.
+    virtual std::string printFolder() const { return {}; }
 
     // One long-running task: it begins, advances and ends, all on the thread
     // that runs the command.  `label` names it in a few words ("5362 IPL
@@ -111,6 +135,10 @@ public:
     virtual void taskBegan(TaskKind, const std::string& /*label*/) {}
     virtual void taskAdvanced(const TaskProgress&) {}
     virtual void taskEnded(TaskEnd, const TaskFailure& /*failure*/) {}
+    // Around a whole installation with its downloads, whoever asked for it: a
+    // command, a command file or a dialog.  All was agreed to before.
+    virtual void installBegan(const std::string& /*release*/) {}
+    virtual void installEnded(const InstallReport&) {}
     // What the core's long work checks.
     CancellationToken& cancellation() { return cancellation_; }
 

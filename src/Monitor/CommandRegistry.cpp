@@ -70,7 +70,8 @@ const std::vector<Command>& table()
         {"export", L::Machine, "session", "export diskette0 <file.imd> [--yes]", "write the diskette to an ImageDisk file", {}},
         {"fetch", L::Any, "session", "fetch firmware <model>|all [--offline]", "download the IPL ROS files of the hardware CSP", {}},
         {"remove", L::Any, "session", "remove station <id>", "remove a configured station", {}},
-        {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
+        {"disconnect", L::Any, "session", "disconnect station <id> | disconnect client <address:port>",
+         "hang up on a station's client, or on one on the station menu", {}},
         {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
          "release the constructed machine, or switch a display off and on", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
@@ -83,7 +84,7 @@ const std::vector<Command>& table()
         {"stop", L::Machine, "execution", "stop", "stop execution at a safe boundary", {}},
         {"step", L::Machine, "execution", "step [count]", "advance a bounded number of instructions", {}},
         {"wait", L::Machine, "execution", "wait idle [seconds]|<seconds>", "wait for idle or elapsed time", {}},
-        {"press", L::Machine, "execution", "press panel load|start|stop|enter|display", "press a control panel key", {}},
+        {"press", L::Machine, "execution", "press panel load|start|stop|enter|display|select|input <1-4>", "press a control panel key", {}},
         {"clear", L::Machine, "execution", "clear panel|console", "clear the panel's keyed digits or the console log", {}},
 
         {"trace", L::Any, "inspection", "trace <classes|assist [basic|fortran]|off>", "show or change tracing", {}},
@@ -227,7 +228,7 @@ const std::vector<OldForm>& oldForms()
         {"panel key", "set panel key normal|service|manual"},
         {"panel enter", "set panel data <hex>"},
         {"panel clear", "clear panel"},
-        {"panel press", "press panel load|start|stop|enter"},
+        {"panel press", "press panel load|start|stop|enter|select|input <1-4>"},
         {"console", "show console"},
         {"console screen", "show console screen [blocks]"},
         {"console fields", "show console fields"},
@@ -612,8 +613,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 3) words({"--yes"});
     } else if (verb == "detach" && pos == 1) {
         words({"disk0", "diskette0", "tape0"});
-    } else if ((verb == "remove" || verb == "disconnect") && pos == 1) {
+    } else if (verb == "remove" && pos == 1) {
         words({"station"});
+    } else if (verb == "disconnect" && pos == 1) {
+        words({"client", "station"});
     } else if (verb == "autoinstall") {
         if (pos == 1) {
             words({"list", "media", "check"});
@@ -657,7 +660,8 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         else if (pos == 2 && at(1, "disk0")) words({"system", "user"});
     } else if (verb == "press") {
         if (pos == 1) words({"panel"});
-        else if (pos == 2) words({"load", "start", "stop", "enter", "display"});
+        else if (pos == 2) words({"load", "start", "stop", "enter", "display", "select", "input"});
+        else if (pos == 3 && at(2, "input")) words({"1", "2", "3", "4"});
     } else if (verb == "clear" && pos == 1) {
         words({"panel", "console"});
     } else if (verb == "read" && pos == 1) {

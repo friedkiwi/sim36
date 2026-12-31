@@ -88,7 +88,8 @@ std::vector<Choice> deviceCodes(bool printer)
 {
     std::vector<Choice> out;
     for (const devices::DeviceCodes::Named& c : devices::DeviceCodes::list(printer))
-        if (!printer || devices::DeviceCodes::isPrinterRoleCode(c.code)) out.push_back({c.code, c.description});
+        if (printer ? devices::DeviceCodes::isPrinterRoleCode(c.code) : !devices::DeviceCodes::isDbcsDisplay(c.code))
+            out.push_back({c.code, c.description});
     return out;
 }
 

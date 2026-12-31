@@ -290,10 +290,10 @@ void BlankMedia::writeImage(const std::string& path, const std::vector<uint8_t>&
     const fs::path written = replace
         ? directory / ("." + target.filename().string() + "." + HostFile::randomHex(16) + ".tmp")
         : target;
-    std::FILE* f = std::fopen(written.string().c_str(), "wbx");
+    std::FILE* f = HostFile::createNew(written).release();
     if (f == nullptr) {
         const int err = errno;
-        if (!replace && fs::exists(target))
+        if (!replace && err == EEXIST)
             throw std::runtime_error(fmt::format("{} already exists", path));
         throw std::runtime_error(fmt::format("cannot create {}: {}", written.string(), std::strerror(err)));
     }

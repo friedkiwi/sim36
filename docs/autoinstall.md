@@ -113,12 +113,12 @@ autoinstall: skipped: FORTRAN, Assembler, DSU (...)
 autoinstall: done: 16 licensed programs installed and the system powered off; 'ipl' starts it
 ```
 
-To shut down, `autoinstall` presses Sys Req, enters STOP SYSTEM, and
-waits for SYS-5677 "STOP SYSTEM command has completed" in console mode
-before it powers off. SSP sends SYS-5677 to the console's message log and
-lights the console's message-waiting indicator; console mode shows the
-message once the console is read again, so `autoinstall` presses Enter on
-the empty console command line first.
+To shut down, `autoinstall` presses Sys Req for console mode, enters STOP
+SYSTEM on its command line, and waits for SYS-5677 "STOP SYSTEM command has
+completed" before it powers off. SSP sends SYS-5677 to the console's message
+log and lights the console's message-waiting indicator; console mode shows
+the message once the console is read again, so `autoinstall` presses Enter
+once more.
 
 For the communications features on the 8-inch releases, and what works on
 them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).
@@ -318,7 +318,9 @@ SIM36_AUTOINSTALL_MEDIA=<folder with the bitsavers files> ctest --preset linux -
   The gates pick `r5p` like a release.
 - The CMake cache variables `SIM36_GATE_VOLUME_RELEASES` (default `r5`) and
   `SIM36_AUTOINSTALL_VOLUMES` choose which releases the fixtures build and
-  where the volumes go. `r5p` is built whenever `r5` is.
+  where the volumes go. `r5p` is built whenever `r5` is. The nightly run
+  also builds `r1` and `r2`: no gate uses them, but the fixture installs
+  without `--check`, as a user does.
 - Each gate names the releases it runs on, best first
   (`sim36_autoinstall_gates` in `CMakeLists.txt`). `test/gate-volume.sh` and
   `test/sim36env.py` pick the first one whose volume exists, else fall back

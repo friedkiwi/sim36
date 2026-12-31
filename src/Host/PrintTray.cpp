@@ -437,7 +437,7 @@ bool PrintTray::exportJob(const std::string& id, Format format, const fs::path& 
     std::error_code ec;
     if (!overwrite) {
         // Taking the name first leaves no moment for another file to get it.
-        const UniqueFile reserved(std::fopen(target.string().c_str(), "wbx"));
+        const UniqueFile reserved = HostFile::createNew(target);
         if (reserved == nullptr) {
             error = errno == EEXIST ? fmt::format("{} already exists", target.string())
                                     : fmt::format("cannot create {}", target.string());

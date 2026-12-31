@@ -446,7 +446,7 @@ TEST_CASE("choices: each one is accepted by its command")
 
     for (bool printer : {false, true}) {
         const std::vector<choices::Choice> codes = choices::deviceCodes(printer);
-        CHECK(codes.size() == (printer ? 1 : 18));
+        CHECK(codes.size() == (printer ? 1 : 12));
         for (const choices::Choice& code : codes) {
             CHECK_FALSE(code.description.empty());
             EmulatorConfig c = draft();

@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "Monitor/SimulatorSession.h"
 
@@ -22,6 +23,7 @@ public:
         std::string error;       // empty when it worked; as the command line shows it
         host::TaskFailure failure;   // the same for a dialog, when it was a task
         bool cancelled = false;
+        std::vector<SavedConfig> saved;   // also when the item failed later
         bool ok() const { return error.empty() && !cancelled; }
     };
 
@@ -30,8 +32,9 @@ public:
     public:
         virtual ~Listener() = default;
         // A new session is up.  `error` says why its file stopped, or is
-        // empty; the session exists either way.
-        virtual void sessionStarted(const std::string& file, const std::string& error) = 0;
+        // empty; the session exists either way.  `status` is from before
+        // anything queued after it.
+        virtual void sessionStarted(const std::string& file, const std::string& error, const SessionStatus& status) = 0;
         // The queued item with this number has ended.  Its error, if any,
         // was also written to the operator output.
         virtual void finished(long long item, const Result& result) = 0;
@@ -65,6 +68,9 @@ public:
     bool busy() const;
     // Any thread, also while a command runs.
     SessionStatus status() const;
+    // Any thread, also while a command runs: `use` gets the session's
+    // terminals and must not call this class.  False without a session.
+    bool withTerminals(const std::function<void(host::LocalTerminals&)>& use);
 
 private:
     struct Item {
@@ -87,7 +93,8 @@ private:
     int loud_ = 0;            // items queued or running that are not quiet
     bool stopping_ = false;
 
-    // Guards the pointer: the session thread changes it, status() reads it.
+    // Guards the pointer: the session thread changes it, status() and
+    // withTerminals() read it.
     mutable std::mutex sessionGate_;
     std::unique_ptr<SimulatorSession> session_;
     std::thread thread_;

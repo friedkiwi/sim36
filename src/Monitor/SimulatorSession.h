@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Configuration/ConfigCheck.h"
@@ -71,10 +72,26 @@ public:
 
 class AutoInstallTarget;
 
+// The operator panel as it stands.
+struct PanelState {
+    bool card = false;       // the panel's own program runs it
+    int function = 0;        // 1 to E, 0 when the display shows none
+    std::string key;         // normal, service or manual
+    std::string display;
+    bool asked = false;      // keyed, or a function's answer, since the last start
+    // With the card: console, program, processor, output display; without
+    // it: program check, system in use, console check, power off.
+    std::array<bool, 4> lights{};
+};
+
 // What a program shows about the session, readable from any thread.
 struct SessionStatus {
+    bool open = false;                 // false: there is no session
     bool constructed = false;
     bool running = false;
+    bool poweredOff = false;           // SSP or the panel switched the machine off
+    bool iplComplete = false;          // SSP has ended its IPL
+    int src = -1;                      // the system reference code; -1 when dark
     std::string model;
     std::string cspType;
     bool microcodeCsp = false;
@@ -83,6 +100,25 @@ struct SessionStatus {
     std::string tape;
     std::string multiplexerEndpoint;   // empty when it is not running
     std::vector<std::string> mediaLines;
+    std::vector<std::string> guiStations;   // port.address, the console first
+    // What `save config` would write, less the diskette and tape drives,
+    // whose media change while a machine runs.  To compare, not to show.
+    std::string settings;
+};
+
+// A file `save config` wrote, with SessionStatus::settings as they were then.
+struct SavedConfig {
+    std::string path;
+    std::string settings;
+};
+
+// One place a terminal can connect to besides the station multiplexer.
+struct TerminalListener {
+    int twx1Bus = -1;       // the bus of a TWX1 cable, or -1
+    std::string station;    // port.address of a station with its own listener
+    std::string endpoint;
+    bool listening = false;
+    std::string client;     // address:port; empty when none is connected
 };
 
 // The multiplexer asks the CHASSIS, not the machine, because it has to
@@ -103,14 +139,29 @@ public:
 
     // This program has GUI terminals (docs/gui.md, "Terminals").  Say so
     // before the first command file; a program that never does has none.
-    void setGuiTerminals(bool has) { guiTerminals_ = has; }
+    void setGuiTerminals(bool has)
+    {
+        guiTerminals_ = has;
+        // Such a program shows the panel as well, its switch at Service.
+        panelService_ = has ? std::optional<bool>(true) : std::nullopt;
+    }
     // The GUI's terminals, one for each station it reaches: there from
     // activateConfiguredServices on.  Safe from any thread.
     host::LocalTerminals& localTerminals() { return localTerminals_; }
+    // The station as this program serves it: console output of a printer
+    // goes to the folder the program has for it.  The definition is not changed.
+    static configuration::StationConfig served(const configuration::StationConfig& s);
     // Every connected TN5250 client and GUI terminal, in station order, then
     // the clients on the multiplexer's menu.  From the thread that runs the
     // commands.
     std::vector<host::TerminalSessionInfo> terminalSessions();
+
+    // Nothing without a machine or on a CSP without a panel.  From the thread
+    // that runs the commands.
+    std::optional<PanelState> panelState();
+    // The stations' own listeners in station order, then the TWX1 buses, as
+    // the definition has them.  From the thread that runs the commands.
+    std::vector<TerminalListener> terminalListeners() const;
 
     void activateConfiguredServices();
 
@@ -177,6 +228,14 @@ public:
     AutoInstallPlan planAutoInstall(const std::string& release, const std::string& disk = {}) const;
     AutoInstallResult autoInstall(const AutoInstallRequest& request);
 
+    // Power at the front panel.  At Service the machine is on and waits for the
+    // panel, which needs the microcode CSP; at Normal it IPLs from the disk.
+    void panelPowerOn(bool service);
+    // The switch of a panel shown by the program, for the next machine.
+    void setPanelSwitch(bool service) { panelService_ = service; }
+    // Function 1 (disk) or 2 (reload) of a panel that is not the core's.
+    void panelLoad(int function);
+
     // `savf` without questions: the machines (*M36) in an OS/400 save file,
     // one of them, what importing it would do, and the import, which returns
     // when it is done.  An import that fails or is cancelled leaves the files
@@ -191,6 +250,8 @@ public:
 
     // Any thread.
     SessionStatus status();
+    // Session thread: the files saved since the last call, in order.
+    std::vector<SavedConfig> takeSaved() { return std::exchange(saved_, {}); }
 
     // ---- IStationMultiplexerHost, called from the multiplexer's client
     // threads: they read the published view, never the machine.
@@ -207,6 +268,8 @@ private:
     // Detects the machine model from the attached media first, unless one
     // was set or (restoring a checkpoint) detectModel is false.
     void constructMachine(bool detectModel = true);
+    // With another IPL source than the definition's, for the model it implies too.
+    void constructMachineFrom(const std::string& iplSource);
     void releaseMachine();
     void resetMachine(const Args& a);
     void panic(const Args& a);
@@ -232,7 +295,11 @@ private:
     void reconcileAccess();
     // Say once that `gui` stations are on the multiplexer in this program.
     void reportGuiFallback(bool loading);
-    // disconnect|reset station <port.address>
+    // disconnect station <port.address>, disconnect client <address:port>,
+    // reset station <port.address>
+    void disconnect(const Args& a);
+    // Its display is the microcode CSP's own; a terminal only shows it.
+    bool onTwinax(const configuration::StationConfig& s) const;
     void disconnectStation(const Args& a);
     void resetStation(const Args& a);
     const configuration::StationConfig& connectableStation(const std::string& id, const std::string& command);
@@ -273,7 +340,9 @@ private:
     void autoinstall(const Args& a);
     void checkInstalled(const std::string& id, bool verbose);
     void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
+    // Every installation goes through here.
     AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
+    AutoInstallResult runInstallation(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
     AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
                                        AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
     std::string autoInstallDisk(const std::string& named) const;
@@ -291,7 +360,7 @@ private:
     static std::string disketteSize(const std::string& path);
     void saveConfig(const Args& a);
     // The definition as a command file, replacing `path` in one step.
-    void writeConfig(const std::string& path) const;
+    void writeConfig(const std::string& path);
     // savf list|inspect|import (SaveFileCommand.cpp)
     void saveFileCommand(const Args& a);
     std::string resolvePath(const std::string& path) const;
@@ -335,6 +404,14 @@ private:
     View view_;
     const MonitorCli* statusMonitor_ = nullptr;   // null while there is no machine
     bool quitRequested_ = false;
+    std::vector<SavedConfig> saved_;
+    // For the next `ipl` alone, instead of the definition's.
+    std::optional<std::string> iplSource_;
+    // Where the panel's switch is while there is no machine; unset when the
+    // program shows no panel.  A new machine takes it, an old one leaves it.
+    std::optional<bool> panelService_;
+    // SessionStatus::settings; empty when `save config` refuses a value.
+    std::string currentSettings() const;
     std::vector<std::filesystem::path> sourceDirectories_;
     std::set<std::string> activeFiles_;
     std::map<std::string, std::unique_ptr<host::StationBackend>> stationBackends_;

@@ -19,6 +19,7 @@
 #include <thread>
 #include <vector>
 
+#include "Machine/IplCompletion.h"
 #include "Machine/Machine.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
 
@@ -55,6 +56,21 @@ public:
     // ---- the live monitor: a guest thread owns the machine while it runs
     // True while a guest thread owns the machine.
     bool executionActive() const { return liveRunning_.load(); }
+    // The system reference code on the panel, -1 when dark.  Any thread.
+    int displayedSrc() const { return m_.state.displayedSrc(); }
+    // Any thread: SSP or the panel switched the machine off.
+    bool poweredOff() const { return poweredOff_.load(); }
+    // While no guest runs, or on its thread.
+    void notePower() { poweredOff_.store(m_.controlProcessor().powerOffRequested()); }
+    // Any thread: SSP has ended its IPL.
+    bool iplComplete() const { return ipl_.complete(); }
+    // While no guest runs, or on its thread.
+    void noteIpl() { ipl_.sample(m_.state); }
+    // The microcode CSP's panel switched on at Service: a reset, and no IPL.
+    void panelPowerOn();
+    // The switch to Normal, function 1 and no option, for an IPL.
+    void panelToNormal();
+    void turnPanelSwitch(bool service);
     // True when a caller on some other thread must marshal its command onto
     // the guest thread instead of running it itself.
     bool shouldMarshal() const;
@@ -66,6 +82,10 @@ public:
     // Stop a guest execution thread if there is one.  Used by `quit` and by
     // session teardown, where leaving it running would race the destructor.
     void stopExecutionForTeardown();
+
+    // The operator panel; nothing on a CSP without one.  On the thread that
+    // owns the machine.
+    std::optional<struct PanelState> panelState();
 
     // A hex dump in the monitor's format: address, 16 bytes, EBCDIC text.
     static std::string hexDump(const uint8_t* b, int len, int baseAddr);
@@ -151,6 +171,8 @@ private:
     std::vector<PendingMemberBreak> pendingMemberBreaks_;
     void disassemble(const std::vector<std::string>& a);
     void step(const std::vector<std::string>& a);
+    // Ends the run loop: `stop`, or a cancelled `step`.
+    bool stopAsked() const;
     long long driveMachine(long long cap);
     // Run the machine with the loop its control processor's kind needs.  A
     // negative pollSeconds waits indefinitely; a positive value is a bounded
@@ -204,6 +226,7 @@ private:
     // `show|set|clear|press panel`: the operator/CE control panel as the
     // built-in debugger.
     void panelCommand(const std::vector<std::string>& a);
+    void workPanel(const std::vector<std::string>& a);
 
     // ---- event breakpoints, reports, history, symbols (DebugCommands.cpp,
     // docs/hardware-csp.md section 17.6)
@@ -278,6 +301,12 @@ private:
     // and no stop has been asked for.
     std::atomic<int> livePending_{0};
     std::atomic<bool> liveStopRequested_{false};
+    std::atomic<bool> stepping_{false};      // `step` runs the machine on the monitor thread
+    std::atomic<bool> poweredOff_{false};
+    machine::IplCompletion ipl_;
+    // The panel holds what the operator keyed or asked for since the machine
+    // last started.
+    bool panelAsked_ = false;
     std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
     // The MSP's instruction count, published by the guest thread just before
     // it parks, for `wait idle` on the monitor thread.

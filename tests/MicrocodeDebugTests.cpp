@@ -610,6 +610,8 @@ TEST_CASE("snapshot: a running microcode CSP machine is saved and restored, and 
     std::error_code ec;
     fs::remove_all(loaded.mediaDirectory, ec);
     CHECK(second.word(0x0200) == 0xBEEF);
+    // The panel is lit before the machine runs.
+    CHECK(second.machine->state.displayedSrc() == second.csp().core().registers().src());
     CHECK(second.state().instructions == first.state().instructions);
     CHECK(second.machine->msp().instructionsExecuted() == first.machine->msp().instructionsExecuted());
     CHECK(firstDifference(second.csp().saveCheckpoint(), first.csp().saveCheckpoint()) == -1);
@@ -1492,6 +1494,28 @@ TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; non
     CHECK(mm.csp().panel().iplOption() == 0x0000);
 }
 
+TEST_CASE("panel: the panel's own keys select the next function and raise a digit")
+{
+    MicrocodeMachine mm(storeProgram());
+    // At Normal only function 1, and no digits.
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function 1"));
+    CHECK_THROWS(mm.run({"press", "panel", "input", "1"}));
+    CHECK(mm.csp().operatorPanel().shown().empty());
+    mm.run({"set", "panel", "key", "service"});
+    CHECK(mm.csp().operatorPanel().shown() == "0000");
+    mm.run({"set", "panel", "function", "d"});
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function E"));
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function 1"));
+    CHECK(contains(mm.run({"press", "panel", "input", "1"}), "entry 1000"));
+    CHECK(contains(mm.run({"press", "panel", "input", "4"}), "entry 1001"));
+    // A digit goes from F to 0 and carries nothing.
+    mm.run({"clear", "panel"});
+    mm.run({"set", "panel", "data", "00F0"});
+    CHECK(contains(mm.run({"press", "panel", "input", "3"}), "entry 0000"));
+    CHECK_THROWS_WITH(mm.run({"press", "panel", "input", "5"}), "press panel input <1-4>");
+    CHECK_THROWS_WITH(mm.run({"press", "panel", "input"}), "press panel input <1-4>");
+}
+
 TEST_CASE("panel: with the panel card's program too, digits keyed before Load are the IPL option")
 {
     const char* ros = std::getenv("SIM36_FIRMWARE_5362");
@@ -1524,6 +1548,17 @@ TEST_CASE("panel: with the panel card's program too, digits keyed before Load ar
     mm.run({"stop"});
     CHECK(mm.csp().panel().displayHigh() == 0x12);
     CHECK(mm.csp().panel().displayLow() == 0x34);
+    // The same with the panel's own input keys.
+    mm.run({"set", "panel", "function", "1"});
+    mm.run({"set", "panel", "data", "0000"});
+    mm.run({"press", "panel", "input", "1"});
+    mm.run({"press", "panel", "input", "1"});
+    mm.run({"press", "panel", "input", "4"});
+    CHECK(mm.csp().panelCard()->display() == "2001");
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place, option 2001"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x20);
+    CHECK(mm.csp().panel().displayLow() == 0x01);
     // No digits keyed after the function: the machine's option again.
     mm.run({"set", "panel", "function", "1"});
     mm.run({"press", "panel", "load"});

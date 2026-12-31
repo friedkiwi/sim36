@@ -28,6 +28,14 @@ OperatorIo& OperatorIo::current()
 
 void OperatorIo::writeError(std::string_view text) noexcept { std::fwrite(text.data(), 1, text.size(), stderr); }
 
+std::optional<FaultReport> OperatorIo::askFault()
+{
+    FaultReport report;
+    report.happened = ask("What happened?").value_or("");
+    report.reproduction = ask("How can it be reproduced?").value_or("");
+    return report;
+}
+
 void OperatorIo::use(OperatorIo* io) { installed.store(io); }
 
 }  // namespace sim36::host

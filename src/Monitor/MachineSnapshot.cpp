@@ -463,9 +463,15 @@ void MachineSnapshot::save(const std::string& path, const EmulatorConfig& defini
             // reconstructed with every machine, not a live TN5250
             // transport.  Only external station sessions make a native
             // checkpoint non-portable.
+            // The guest must have seen a display go off: restored, it would
+            // believe the display is on.  One that powered off never looks.
+            if (!s->isConsole() && !s->attached() && s->backend().powerOffPending() &&
+                !machine->controlProcessor().powerOffRequested())
+                throw std::runtime_error("save snapshot must wait: station " + s->id() +
+                                         " was just switched off; run the machine until it is seen");
             if (!s->isConsole() && (s->attached() || s->pendingInput() != 0 || s->attentionPending()))
-                throw std::runtime_error("save snapshot cannot capture a live TN5250 transport; detach station " +
-                                         s->id() + " first");
+                throw std::runtime_error("save snapshot cannot capture a connected display; use 'disconnect station " +
+                                         s->id() + "' first");
         }
         for (auto& a : machine->twinaxAddresses())
             if (a.printer->attached())
@@ -1057,6 +1063,11 @@ void MachineSnapshot::writeDisplay(Writer& w, const host::ConsoleDisplay::Retain
         w.u8(l.indentOffset);
         w.u8(l.scaleLineId);
     }
+    w.u8(d.textBlock.operation);
+    w.i32(d.textBlock.row);
+    w.i32(d.textBlock.col);
+    for (const uint8_t b : d.textBlock.displaced) w.u8(b);
+    w.boolean(d.textBlock.held);
     w.boolean(d.wideScreen);
 }
 
@@ -1108,6 +1119,11 @@ host::ConsoleDisplay::RetainedState MachineSnapshot::readDisplay(Reader& r)
         l.scaleLineId = r.u8();
         d.textLines.push_back(l);
     }
+    d.textBlock.operation = r.u8();
+    d.textBlock.row = boundedInt(r.i32(), 0, ConsoleDisplay::kRows, "display text block row");
+    d.textBlock.col = boundedInt(r.i32(), d.textBlock.row == 0 ? 0 : 1, ConsoleDisplay::kCols, "display text block column");
+    for (uint8_t& b : d.textBlock.displaced) b = r.u8();
+    d.textBlock.held = r.boolean();
     d.wideScreen = r.boolean();
     return d;
 }
