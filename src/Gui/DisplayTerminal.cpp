@@ -17,11 +17,16 @@ namespace {
 
 constexpr uint8_t kDupCharacter = 0x1C;
 
-// What DisplayWrite/36's editor puts in the text.
-constexpr uint8_t kNormal = 0x20, kBold = 0x22, kUnderline = 0x24, kWordUnderline = 0x1D, kStopCode = 0x1E;
-constexpr uint8_t kAidPageEnd = 0xE7;
-
 bool isAttribute(uint8_t b) { return (b & 0xE0) == 0x20; }
+
+// The control characters of a text that a 3477 can show.
+bool isTextCode(uint8_t b)
+{
+    switch (b) {
+    case 0x01: case 0x02: case 0x03: case 0x05: case 0x06: case 0x09: case 0x0C: case 0x1A: case 0x1E: case 0x41: return true;
+    default: return false;
+    }
+}
 
 char16_t shownCharacter(uint8_t b)
 {
@@ -103,6 +108,7 @@ void DisplayTerminal::clear()
     screen_.reset();
     screen_.setMessageWaiting(false);
     text_.apply({ds::kEsc, ds::kClearUnit});
+    showCodes_ = false;
     read_ = Read::ModifiedFields;
 }
 
@@ -257,15 +263,13 @@ bool DisplayTerminal::textFunction(char letter)
         std::lock_guard<std::mutex> lock(gate_);
         if (!screen_.text()) return false;
     }
-    switch (letter) {
-    case 'B': operate(Key::Character, kBold); return true;
-    case 'U': operate(Key::Character, kUnderline); return true;
-    case 'W': operate(Key::Character, kWordUnderline); return true;
-    case 'J': operate(Key::Character, kNormal); return true;
-    case 'S': operate(Key::Character, kStopCode); return true;
-    case 'P': aid(kAidPageEnd); return true;
-    default: return false;
+    if (letter == 'T') {
+        act([&] { showCodes_ = !showCodes_; });
+        return true;
     }
+    if (host::ConsoleDisplay::kTextFunctions.find(letter) == std::string_view::npos) return false;
+    operate(Key::TextFunction, static_cast<uint8_t>(letter));
+    return true;
 }
 
 bool DisplayTerminal::typable(int position) const
@@ -394,7 +398,9 @@ DisplayTerminal::Picture DisplayTerminal::picture() const
             }
             c.look = now;
             // A hidden character does not leave the display.
-            if (!now.hidden) c.character = shownCharacter(b);
+            if (now.hidden) continue;
+            c.character = shownCharacter(b);
+            if (screen_.text() && (showCodes_ || n == screen_.cursor()) && isTextCode(b)) c.code = b;
         }
     };
     paint(0, screen_.size(), [&](int n) { return screen_.cells()[static_cast<std::size_t>(n)]; });

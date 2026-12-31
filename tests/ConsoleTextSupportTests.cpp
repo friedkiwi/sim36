@@ -507,14 +507,76 @@ TEST_CASE("console text support: the cursor moves through the lines and scrolls 
 
 TEST_CASE("console text support: a character looks for itself while the program waits for a place")
 {
-    Display d = editing({textLine(3, "ABC#")}, 0xE7);
+    Display d = editing({textLine(3, "ABCA|"), textLine(4, "D$"), textLine(5, "C E#")}, 0xE7);
+    CHECK(type(d, "A").aid == 0);
+    CHECK(at(d, 3, 5));
+    CHECK(type(d, "C").aid == 0);
+    CHECK(at(d, 5, 2));
+    CHECK(type(d, " ").aid == 0);
+    CHECK(at(d, 5, 3));
+    d.setCursor(3, 3);
+    CHECK(d.editText(TextKey::Return).aid == 0);
+    CHECK(at(d, 4, 3));
+    CHECK(d.editText(TextKey::Function, 'P').aid == 0);
+    CHECK(at(d, 5, 5));
+    CHECK(d.editText(TextKey::Function, 'C').error == 77);
+    CHECK(content(d, 3) == "ABCA|");
+
+    // What is not shown is the program's to find.
+    d.setCursor(4, 2);
+    CHECK(d.editText(TextKey::Tab).aid == 0xEB);
+    CHECK(type(d, "C").aid == 0);
     CHECK(type(d, "C").aid == 0xEB);
-    CHECK(content(d, 3) == "ABC#");
+    CHECK(at(d, 5, 2));
     const std::vector<uint8_t> input = d.buildInput(0xEB);
     CHECK(input[input.size() - 11] == 0xC0);
     CHECK(input[input.size() - 2] == 0xC3);
     d.clearPending();
     CHECK(d.buildInput(0xF1).at(d.buildInput(0xF1).size() - 2) == 0x00);
+}
+
+TEST_CASE("console text support: the program that does not look itself has the key refused")
+{
+    Display d = editing({textLine(3, "ABC#")}, 0xE3);
+    CHECK(type(d, "X").error == 75);
+    CHECK(at(d, 3, 2));
+}
+
+TEST_CASE("console text support: the functions of Cmd and a letter")
+{
+    const auto press = [](Display& d, char letter) { return d.editText(TextKey::Function, static_cast<uint8_t>(letter)); };
+    const auto cell = [](const Display& d, int col) { return d.copyScreenBytes()[static_cast<std::size_t>(2 * 80 + col - 1)]; };
+
+    // Those that put a character in the text.
+    Display d = editing({textLine(3, "#")});
+    for (const char c : std::string("BUJWYHS")) CHECK(press(d, c).aid == 0);
+    int col = 2;
+    for (const int b : {0x22, 0x24, 0x20, 0x1D, 0x09, 0x01, 0x1E, 0x0C}) CHECK(cell(d, col++) == b);
+    CHECK(at(d, 3, 9));
+
+    // On an attribute bold and underline are combined, in any order, and
+    // the end of an attribute leaves it.
+    d.setCursor(3, 2);
+    press(d, 'U');
+    CHECK(at(d, 3, 3));
+    press(d, 'B');
+    press(d, 'B');
+    d.setCursor(3, 2);
+    press(d, 'J');
+    CHECK(at(d, 3, 3));
+    CHECK(cell(d, 2) == 0x26);
+    CHECK(cell(d, 3) == 0x26);
+    CHECK(cell(d, 4) == 0x22);
+    CHECK(cell(d, 5) == 0x1D);
+
+    // Those that are the program's.
+    CHECK(press(d, 'C').aid == 0xED);
+    CHECK(press(d, 'P').aid == 0xE7);
+    CHECK(press(d, 'N').aid == 0xE0);
+    CHECK(press(d, 'A').error == 3);
+
+    d.setCursor(1, 1);
+    CHECK(press(d, 'B').error == 5);
 }
 
 TEST_CASE("console text support: Move, Copy and Delete send where their block starts")
@@ -536,7 +598,14 @@ TEST_CASE("console text support: Move, Copy and Delete send where their block st
     CHECK(shown[2 * 80 + 1] == 0x21);
     CHECK(shown[2 * 80 + 4] == 0x20);
     CHECK(content(d, 3) == "ABCDEF|");
-    CHECK(type(d, "X").error == 5);
+    // A character takes the block to the next of its kind.
+    CHECK(type(d, "E").aid == 0);
+    CHECK(at(d, 3, 6));
+    CHECK(d.textScreenBytes()[2 * 80 + 6] == 0x20);
+    CHECK(content(d, 3) == "ABCDEF|");
+    CHECK(type(d, "X").aid == 0xEB);
+    d.clearPending();
+    d.setCursor(3, 4);
     CHECK(d.editText(TextKey::Aid, 0xF1).aid == 0xF1);
     CHECK(pending(0xF1) == std::vector<uint8_t>{0x82, 0, 0xC1, 0xC2, 0xC3, 0, 3, 0, 3, 0, 0});
 

@@ -15,11 +15,11 @@ namespace {
 
 // Control characters of a line image.
 constexpr uint8_t kRequiredTab = 0x02, kLineEnd = 0x03, kTab = 0x05, kIndentTab = 0x08, kPageEnd = 0x0C,
-                  kCarrierReturn = 0x0D, kRequiredReturn = 0x1F;
+                  kCarrierReturn = 0x0D;
 constexpr uint8_t kBlank = 0x40, kNormal = 0x20, kReverse = 0x21;
 
 constexpr uint8_t kAidEnter = 0xF1, kAidWrap = 0xD7, kAidLeft = 0xD9, kAidRight = 0xDA, kAidDown = 0xDB, kAidUp = 0xDC,
-                  kAidDelete = 0xE8, kAidFind = 0xEB, kAidSplit = 0xEE, kAidReturn = 0xEF, kAidMove = 0x32, kAidCopy = 0x33, kAidCancel = 0x38;
+                  kAidDelete = 0xE8, kAidSplit = 0xEE, kAidReturn = 0xEF, kAidMove = 0x32, kAidCopy = 0x33, kAidCancel = 0x38;
 
 // PENDING DATA, F1.
 constexpr uint8_t kMoving = 0x02, kCopying = 0x04, kDeleting = 0x08;
@@ -109,15 +109,9 @@ std::vector<uint8_t> ConsoleDisplay::textScreenBytes() const
 
 bool ConsoleDisplay::textInserting() const { return textMode_ && (textPendingFlags() & kInsertMode) != 0; }
 
-// DEFINE SPECIAL CHARACTERS: pairs of what and how it is shown; 1 is the
-// Required Carrier Return.
 bool ConsoleDisplay::endsLine(uint8_t b) const
 {
-    if (b == kLineEnd || b == kPageEnd || b == kCarrierReturn) return true;
-    if (const std::size_t p = textField(0x37); p != 0)
-        for (std::size_t n = p + 7; n + 1 < p + (textFormat_[p] << 8 | textFormat_[p + 1]); n += 2)
-            if (textFormat_[n] == 1) return b == textFormat_[n + 1];
-    return b == kRequiredReturn;
+    return b == kLineEnd || b == kPageEnd || b == kCarrierReturn || b == requiredReturn();
 }
 
 // DEFINE SCALE LINE: scale lines of a length (counting itself), flags, an
@@ -222,12 +216,7 @@ bool ConsoleDisplay::putTextRow(TextRow& t)
 
 ConsoleDisplay::TextAnswer ConsoleDisplay::typeTextCharacter(uint8_t value)
 {
-    // An operation that waits for a place takes a character to look for.
-    if ((textPendingFlags() & kPending) != 0) {
-        textKey_ = value;
-        return {kAidFind};
-    }
-    if (block_.operation != 0) return {0, kInhibited};
+    if (textSeeking()) return findInText(value);
     TextRow t = textRow(cursorRow_);
     if (cursorCol_ < t.margins.left || cursorCol_ > t.margins.right) return {0, kBadPosition};
     std::size_t n = t.at(cursorCol_);
@@ -293,7 +282,7 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::tabText(bool back)
     }
     const auto stop = std::upper_bound(stops.begin(), stops.end(), cursorCol_);
     if (stop == stops.end()) return {0, kBadPosition};
-    if (textInserting() && (textPendingFlags() & kPending) == 0) return typeTextCharacter(kTab);
+    if (textInserting()) return typeTextCharacter(kTab);
     setCursor(cursorRow_, *stop);
     return {};
 }
@@ -392,10 +381,11 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::editText(TextKey key, uint8_t value)
     if (readOnly && !pending) return {0, kInhibited};
     switch (key) {
     case TextKey::Character: return typeTextCharacter(value);
-    case TextKey::Tab: return tabText(false);
+    case TextKey::Function: return textFunction(static_cast<char>(value));
+    case TextKey::Tab: return pending ? findInText(kTab) : tabText(false);
     case TextKey::Backspace: return pending ? moveInText(TextKey::Left) : backspaceText();
     case TextKey::Return: {
-        if (pending) return {0, kBadPosition};
+        if (pending) return findInText(requiredReturn());
         const TextRow t = textRow(cursorRow_);
         if (cursorCol_ < t.margins.left || cursorCol_ > t.margins.right) return {0, kBadPosition};
         setCursor(cursorRow_, std::min(cursorCol_, t.columns[t.textLength()]));

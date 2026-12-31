@@ -59,6 +59,7 @@ private:
     void paint();
     void render(HDC dc);
     void drawCells(HDC dc, int row, int first, int count);
+    void drawCode(HDC dc, int x, int y, uint8_t code) const;
     void drawSelection(HDC dc);
     void drawCursor(HDC dc);
     void drawStatus(HDC dc);
@@ -85,6 +86,7 @@ private:
     int dpi_ = 96;
 
     HFONT font_ = nullptr;
+    HFONT codeFont_ = nullptr;   // two digits in one cell
     int cellWidth_ = 0, cellHeight_ = 0, left_ = 0, top_ = 0;
     int fittedRows_ = 0, fittedCols_ = 0;
     HBITMAP bitmap_ = nullptr;

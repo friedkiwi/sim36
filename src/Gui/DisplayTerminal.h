@@ -47,6 +47,7 @@ public:
 
     struct Cell {
         char16_t character = u' ';
+        uint8_t code = 0;   // a control character of a text screen, shown by its two digits
         Look look;
     };
     struct Picture {
@@ -83,7 +84,8 @@ public:
     // The cell after the last character of the field.
     void endOfField();
     // The function a text screen (DisplayWrite/36's editor) has for Cmd and a
-    // letter.  False when it is not one, or not such a screen.
+    // letter; T shows the text's control characters, or only the cursor's.
+    // False when it is not one, or not such a screen.
     bool textFunction(char letter);
     void pointTo(int position);
     // Types into the input fields from the cursor on.  A new line goes on
@@ -117,7 +119,7 @@ private:
     mutable std::mutex gate_;
     Send send_;
     std::vector<Record> outgoing_;
-    bool locked_ = false;
+    bool locked_ = false, showCodes_ = false;
     devices::TwinaxScreen screen_;
     host::ConsoleDisplay text_{1, false};
     Read read_ = Read::ModifiedFields;

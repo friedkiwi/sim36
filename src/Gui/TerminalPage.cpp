@@ -82,6 +82,7 @@ TerminalPage::~TerminalPage()
     DestroyWindow(window_);
     dropBitmap();
     if (font_ != nullptr) DeleteObject(font_);
+    if (codeFont_ != nullptr) DeleteObject(codeFont_);
     DeleteObject(barFont_);
 }
 
@@ -506,6 +507,8 @@ void TerminalPage::fitFont()
     if (font_ != nullptr) DeleteObject(font_);
     if (settings_.points != 0) low = std::min(low, MulDiv(settings_.points, dpi_, 72));
     font_ = measure(low);
+    if (codeFont_ != nullptr) DeleteObject(codeFont_);
+    codeFont_ = terminalFont(face, std::max(4, cellHeight_ * 9 / 20));
     ReleaseDC(window_, dc);
     left_ = std::max(0, (width_ - cellWidth_ * picture_.cols) / 2);
     top_ = barHeight_ + std::max(0, (height_ - barHeight_ - cellHeight_ * (picture_.rows + 1) - gap) / 2);
@@ -546,6 +549,8 @@ void TerminalPage::drawCells(HDC dc, int row, int first, int count)
     SetTextColor(dc, look.reverse ? background() : ink);
     SetBkColor(dc, look.reverse ? ink : background());
     ExtTextOutW(dc, r.left, r.top, ETO_OPAQUE | ETO_CLIPPED, &r, s.c_str(), static_cast<UINT>(s.size()), widths.data());
+    for (int n = 0; n < count; ++n)
+        if (cells[n].code != 0) drawCode(dc, r.left + n * cellWidth_, r.top, cells[n].code);
     const int line = std::max(1, cellHeight_ / 16);
     if (look.underline) fill(dc, {r.left, r.bottom - line, r.right, r.bottom}, look.reverse ? background() : ink);
     if (look.separators && settings_.separators)
@@ -553,6 +558,17 @@ void TerminalPage::drawCells(HDC dc, int row, int first, int count)
             const LONG x = r.left + n * cellWidth_;
             fill(dc, {x, r.bottom - cellHeight_ / 4, x + 1, r.bottom}, faint(Color::Turquoise, 45));
         }
+}
+
+// One digit above the other, in the colours set.
+void TerminalPage::drawCode(HDC dc, int x, int y, uint8_t code) const
+{
+    HGDIOBJ old = SelectObject(dc, codeFont_);
+    const UINT align = SetTextAlign(dc, TA_CENTER | TA_TOP);
+    const wchar_t digits[] = {L"0123456789ABCDEF"[code >> 4], L"0123456789ABCDEF"[code & 0x0F]};
+    for (int n = 0; n < 2; ++n) ExtTextOutW(dc, x + cellWidth_ / 2, y + n * cellHeight_ / 2, 0, nullptr, &digits[n], 1, nullptr);
+    SetTextAlign(dc, align);
+    SelectObject(dc, old);
 }
 
 void TerminalPage::drawSelection(HDC dc)

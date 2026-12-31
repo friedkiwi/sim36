@@ -69,8 +69,9 @@ while the keyboard is locked is lost, except Attn, Sys Req and Reset.
 
 ## Limits
 
-- In DisplayWrite/36's editor, half line spacing, centering and the text
-  functions of Cmd and a letter are not there.
+- In DisplayWrite/36's editor, Cmd and a letter give the functions of its
+  legend and the next stop code. Symbols and the next text column are not
+  there.
 - No magnetic stripe reader, light pen, ideographic or extended attributes.
 - A checkpoint is refused while a station other than the console, or a
   printer, is on the cable. The console's screen is saved.
