@@ -76,6 +76,8 @@ const std::vector<Command>& table()
          "release the constructed machine, or switch a display off and on", {}},
         {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
          "download a release from bitsavers and install it on disk0", {}},
+        {"savf", L::Any, "session", "savf list <file> | savf inspect <file> <machine> | savf import <file> <machine> [image] [--yes]",
+         "show or import the Advanced/36 machines (*M36) in an OS/400 save file", {}},
 
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
@@ -625,6 +627,10 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (!at(1, "list")) {
             words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
         }
+    } else if (verb == "savf") {
+        if (pos == 1) words({"list", "inspect", "import"});
+        else if (pos == 2 || (pos == 4 && at(1, "import"))) out.paths = true;
+        else if (pos == 5 && at(1, "import")) words({"--yes"});
     } else if (verb == "reset" && pos == 1) {
         words({"--yes", "station"});
     } else if (verb == "ipl" && pos == 1) {
@@ -820,7 +826,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     if (verb == "reset" && object == "station") return false;
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
         verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall" || verb == "fetch" || verb == "disconnect")
+        verb == "autoinstall" || verb == "savf" || verb == "fetch" || verb == "disconnect")
         return true;
     if (verb == "save") return object == "config" || object == "snapshot";
     // `extract snapshot` reads only the file, and may ask before replacing

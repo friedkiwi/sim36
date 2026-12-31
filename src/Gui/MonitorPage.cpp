@@ -68,7 +68,9 @@ void MonitorPage::layout()
     GetClientRect(window_, &r);
     const int gap = scaled(window_, 4);
     const int top = std::max(0, static_cast<int>(r.bottom) - rowHeight_);
+    const bool newest = atNewest();
     MoveWindow(output_, 0, 0, r.right, std::max(0, top - gap), TRUE);
+    if (newest) SendMessageW(output_, EM_SCROLLCARET, 0, 0);
     MoveWindow(input_, 0, top, r.right, rowHeight_, TRUE);
 }
 
@@ -85,8 +87,20 @@ void MonitorPage::dpiChanged(int dpi)
     GetTextMetricsW(dc, &m);
     SelectObject(dc, before);
     ReleaseDC(input_, dc);
+    lineHeight_ = std::max(1, static_cast<int>(m.tmHeight));
     rowHeight_ = m.tmHeight + MulDiv(8, dpi, 96);
     layout();
+}
+
+// The end of the output is in view: new lines are followed.
+bool MonitorPage::atNewest() const
+{
+    RECT r{};
+    SendMessageW(output_, EM_GETRECT, 0, reinterpret_cast<LPARAM>(&r));
+    const int shown = std::max(1, static_cast<int>(r.bottom - r.top) / lineHeight_);
+    const auto first = static_cast<int>(SendMessageW(output_, EM_GETFIRSTVISIBLELINE, 0, 0));
+    // The last line is the empty one after the newest.
+    return first + shown + 1 >= static_cast<int>(SendMessageW(output_, EM_GETLINECOUNT, 0, 0));
 }
 
 void MonitorPage::output(const std::string& utf8)
@@ -98,6 +112,8 @@ void MonitorPage::output(const std::string& utf8)
         if (c == '\n') lines += '\r';
         lines += c;
     }
+    const bool newest = atNewest();
+    auto first = static_cast<int>(SendMessageW(output_, EM_GETFIRSTVISIBLELINE, 0, 0));
     int length = GetWindowTextLengthW(output_);
     SendMessageW(output_, WM_SETREDRAW, FALSE, 0);
     if (length > kKept) {
@@ -106,10 +122,16 @@ void MonitorPage::output(const std::string& utf8)
         SendMessageW(output_, EM_SETSEL, 0, end);
         SendMessageW(output_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(L""));
         length = GetWindowTextLengthW(output_);
+        first = std::max(0, first - static_cast<int>(line));
     }
     SendMessageW(output_, EM_SETSEL, static_cast<WPARAM>(length), length);
     SendMessageW(output_, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(widen(lines).c_str()));
     SendMessageW(output_, WM_SETREDRAW, TRUE, 0);
+    // The control does not scroll while it does not draw.
+    if (newest)
+        SendMessageW(output_, EM_SCROLLCARET, 0, 0);
+    else
+        SendMessageW(output_, EM_LINESCROLL, 0, first - SendMessageW(output_, EM_GETFIRSTVISIBLELINE, 0, 0));
     InvalidateRect(output_, nullptr, TRUE);
 }
 
@@ -141,6 +163,7 @@ void MonitorPage::enter()
     if (command.find_first_not_of(" \t") == std::string::npos) return;
     output(std::string(monitor::SimulatorSession::kPrompt) +
            monitor::CommandRegistry::redactCommandLine(command) + "\n");
+    SendMessageW(output_, EM_SCROLLCARET, 0, 0);
     if (!monitor::CommandRegistry::carriesSecret(command) && (history_.empty() || history_.back() != line))
         history_.push_back(line);
     recalled_ = history_.size();

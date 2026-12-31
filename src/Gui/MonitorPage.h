@@ -25,6 +25,7 @@ public:
 private:
     static LRESULT CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp);
     void layout();
+    bool atNewest() const;
     void enter();
     void recall(int step);
     void complete();
@@ -32,6 +33,7 @@ private:
     HWND window_ = nullptr, output_ = nullptr, input_ = nullptr;
     HFONT font_ = nullptr;
     int rowHeight_ = 0;
+    int lineHeight_ = 1;
     std::vector<std::wstring> history_;
     std::size_t recalled_ = 0;
 };
