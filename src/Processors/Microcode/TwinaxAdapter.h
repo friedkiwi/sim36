@@ -52,6 +52,9 @@ public:
     // Adapter reset (IOCL F): every latch and status bit, the pending
     // operation.  The stations keep their state.
     void reset();
+    // The reset of the controller's processor (IOCL 1 80), which reaches the
+    // adapter: all of it but the 1-ms timer's latch.
+    void processorReset();
 
     // Guest time, in tenths of a nanosecond, as the processor that drives
     // the adapter has it; the adapter keeps the latest it has been told.

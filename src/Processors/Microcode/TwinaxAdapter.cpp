@@ -56,6 +56,13 @@ void TwinaxAdapter::reset()
     receiveErrors_ = 0;
 }
 
+void TwinaxAdapter::processorReset()
+{
+    const bool timer = timer_;
+    reset();
+    timer_ = timer;
+}
+
 uint8_t TwinaxAdapter::controlLatches() const
 {
     return static_cast<uint8_t>((ctl_ & 0xE3) | ((rx_ >> 6) & 0x1C));
