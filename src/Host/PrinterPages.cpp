@@ -53,6 +53,61 @@ PrinterPalette printerPalette(const std::string& paper)
     return {{99, 182, 99}, {219, 250, 219}};
 }
 
+std::vector<PrinterFormShape> printerFormShapes(const PrinterForm& form, const PrinterPalette& palette)
+{
+    using Kind = PrinterFormShape::Kind;
+    constexpr float kTop = 72.0F;       // the printable body starts six lines down
+    constexpr float kBand = 36.0F;      // three lines
+    constexpr float kMargin = 40.0F;    // the bands' left and right edge
+    std::vector<PrinterFormShape> shapes;
+    auto add = [&shapes](Kind kind, float x, float y) -> PrinterFormShape& {
+        PrinterFormShape shape;
+        shape.kind = kind;
+        shape.x = x;
+        shape.y = y;
+        return shapes.emplace_back(std::move(shape));
+    };
+    auto rule = [&](float x, float y, float width, float height, float lineWidth) {
+        PrinterFormShape& s = add(Kind::Rule, x, y);
+        s.width = width;
+        s.height = height;
+        s.lineWidth = lineWidth;
+        s.stroke = palette.dark;
+    };
+    auto label = [&](int number, float x, float y) {
+        PrinterFormShape& s = add(Kind::Label, x, y);
+        s.text = std::to_string(number);
+        s.fontSize = 7.0F;
+        s.fill = palette.dark;
+    };
+
+    for (int band = 0; band < 10; ++band) {
+        PrinterFormShape& s = add(Kind::Band, kMargin, kTop + static_cast<float>(band) * 2 * kBand);
+        s.width = form.width - 2 * kMargin;
+        s.height = kBand;
+        s.fill = palette.light;
+    }
+    rule(30.0F, kTop, form.width - 60.0F, 0, 0.7F);
+    rule(30.0F, form.height - 0.5F, form.width - 60.0F, 0, 0.7F);
+    for (int division = 0; division <= 20; ++division)
+        rule(kMargin, kTop + static_cast<float>(division) * kBand, form.width - 2 * kMargin, 0, 0.7F);
+    for (float x : {29.5F, kMargin, form.width - kMargin, form.width - 29.5F})
+        rule(x, kTop, 0, form.height - 0.5F - kTop, 0.5F);
+    // The scales count lines at 6 and at 8 to the inch.
+    for (int row = 0; row < 60; ++row) label(row + 1, 35.0F, kTop + static_cast<float>(row * 12) + 9.0F);
+    for (int row = 0; row < 80; ++row) label(row + 1, form.width - 35.0F, kTop + static_cast<float>(row * 9) + 7.0F);
+    // The feed holes stay grey on every paper.
+    for (int hole = 0; hole < 22; ++hole)
+        for (float x : {20.0F, form.width - 20.0F}) {
+            PrinterFormShape& s = add(Kind::Hole, x, 18.0F + static_cast<float>(hole) * kBand);
+            s.radius = hole == 0 || hole == 21 ? 6.5F : 5.5F;
+            s.lineWidth = 0.75F;
+            s.fill = {230, 230, 230};
+            s.stroke = {200, 200, 200};
+        }
+    return shapes;
+}
+
 std::string printerColumns(const std::string& line, int columns, bool& truncated)
 {
     truncated = false;

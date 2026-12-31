@@ -473,33 +473,16 @@ bool As36ControlStorageProcessor::deliverWorkStationControllerFunction(int tub, 
     // task's stale saved IAR.
     const int target = findTaskById(0x0009, 0);
     const bool wasWaiting = target != 0 && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) != 0;
-    // The router parked as the last task to run: its wait's image is the
-    // one it resumes with (below).
-    const bool routerParked = !resumeFromMonitor && wasWaiting && target == currentTaskBlock_ &&
-                              liveOwner_.state == LiveOwnerState::Idle && currentRequestBlock_ != 0;
-    const int parkedRb = currentRequestBlock_;
-    const SaveAreaImage parkedImage = routerParked ? saveAreaImage(parkedRb) : SaveAreaImage{};
     const bool accepted = postPowerOnInternalCondition(call + " internal-condition post", resumeFromMonitor);
     const bool woke = accepted && wasWaiting && (m_.readByte(target + TaskBlock::kOffStat2) & kWaitEvent) == 0;
     if (postedGuestWork != nullptr) *postedGuestWork = woke;
     // Waking task 0009 readies it; the switch to it, and the load of its
     // registers, happen at the host boundary that follows (the idle park's
     // resume when the console was idle, the preemption point otherwise).
-    //
-    // When the router was itself the last task to run before the no-task
-    // exit, it resumes with the registers its wait left, NOT with the XR1 /
-    // XR2 / WR6 the post's event wait returned (condition 000014).  This keeps
-    // the behaviour of 01ac4e4, where the live registers were kept for this
-    // case: given condition 000014 here, the router opens a SUB CONSOLE
-    // session on the system console and a following STOP SYSTEM never
-    // completes (compress_condense_regression).  Why the router needs its
-    // wait's own image here is not decoded; a router woken after another
-    // task ran does receive the condition.
-    if (routerParked && woke) {
-        putSaveAreaImage(parkedRb, parkedImage);
-        trace_.csp("{}: task 0009, last before the no-task exit, resumes from request block {:06X} with its wait's registers",
-                   call, parkedRb);
-    }
+    // It resumes with what its event wait returned (XR1 = the condition) also
+    // when it was itself the last task to run before the no-task exit: the
+    // router branches on XR1, and one left from before the wait sends it to
+    // whatever routine that value selects.
     return accepted;
 }
 

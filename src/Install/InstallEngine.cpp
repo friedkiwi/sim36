@@ -140,11 +140,11 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::IplFromDisk: return "IPL from the fixed disk";
     case StepKind::SelectPrograms:
         return fmt::format("mark the licensed programs on the CNFIGSSP panels until W1 shows '{}'", s.text);
+    case StepKind::ReadMessages:
+        return fmt::format("read the console's messages for up to {}s until W1 shows '{}'", s.timeoutSeconds, s.text);
     case StepKind::PowerOff: return "power the machine off";
     case StepKind::PanelLoad: return fmt::format("press panel Load, function {}, data {}", s.text, s.value);
     case StepKind::WaitSrc: return fmt::format("wait up to {}s for SRC {}", s.timeoutSeconds, s.text);
-    case StepKind::ReadMessages:
-        return fmt::format("read W1's messages for up to {}s until it shows '{}'", s.timeoutSeconds, s.text);
     }
     return "?";
 }
@@ -306,6 +306,9 @@ void InstallEngine::runStep(const Step& s)
     case StepKind::SelectPrograms:
         selectPrograms(s);
         return;
+    case StepKind::ReadMessages:
+        readMessages(s);
+        return;
     case StepKind::PowerOff:
         t_.powerOff();
         return;
@@ -317,9 +320,6 @@ void InstallEngine::runStep(const Step& s)
     }
     case StepKind::WaitSrc:
         waitForSrc(s);
-        return;
-    case StepKind::ReadMessages:
-        readMessages(s);
         return;
     case StepKind::InsertVolume:
         insert(s.text);

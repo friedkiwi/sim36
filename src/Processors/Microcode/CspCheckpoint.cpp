@@ -699,6 +699,8 @@ void MicrocodeControlProcessor::checkpoint(CspArchive& a)
         }
     }
     if (card) card_->checkpoint(a);
+    // The panel shows the CSP's code, before it runs too.
+    if (a.loading()) m_.displaySrc(core_->registers().src());
     a.section("run loop");
     a.io(mspDue_);
     a.io(quantumRan_);

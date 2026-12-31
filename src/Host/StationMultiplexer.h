@@ -87,6 +87,9 @@ public:
     // Hang up on the client of a station, placed or parked.  False when it
     // has none.
     bool disconnectClient(const std::string& stationId);
+    // Hang up on the client at `peer` (address:port) that has no station yet.
+    // False when there is none.  Not from a client's own callback.
+    bool disconnectMenuClient(const std::string& peer);
     // Every connected client: on the menu, parked or placed.
     std::vector<TerminalSessionInfo> sessions();
 

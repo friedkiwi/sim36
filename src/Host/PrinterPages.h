@@ -56,6 +56,29 @@ struct PrinterDocument {
     int truncatedLines = 0;           // lines cut at the form's last column
 };
 
+// One element of the form's own printing: bands, rules, margin scales and
+// feed holes.  y grows downwards, as everywhere here.
+struct PrinterFormShape {
+    enum class Kind {
+        Band,    // filled with `fill`: x, y, width, height
+        Rule,    // a line in `stroke`: from x, y by width, height
+        Label,   // `text` in `fill`, centred on x, its baseline at y
+        Hole     // a circle around x, y: `fill` with a `stroke` edge
+    };
+    Kind kind = Kind::Band;
+    float x = 0, y = 0;
+    float width = 0, height = 0;
+    float radius = 0;
+    float lineWidth = 0;
+    float fontSize = 0;   // of a sans serif font
+    PrinterColor fill;
+    PrinterColor stroke;
+    std::string text;
+};
+
+// The shapes of an empty form in drawing order, on white stock.
+std::vector<PrinterFormShape> printerFormShapes(const PrinterForm& form, const PrinterPalette& palette);
+
 PrinterPalette printerPalette(const std::string& paper);
 
 // Lay out text as PrinterBackend::renderTextDataStream returns it.

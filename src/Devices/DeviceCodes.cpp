@@ -116,6 +116,12 @@ bool DeviceCodes::isPrinterRoleCode(const std::string& code)
            std::toupper(static_cast<unsigned char>(code[1])) == kPrinterRoleCode[1];
 }
 
+bool DeviceCodes::isDbcsDisplay(const std::string& code)
+{
+    Entry entry;
+    return tryLookup(code, entry) && entry.family == 0x02;
+}
+
 std::vector<DeviceCodes::Named> DeviceCodes::list(bool printers)
 {
     std::vector<Named> codes;

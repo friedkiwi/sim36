@@ -44,6 +44,11 @@ public:
     // ---- the chassis' side
     // Have a session for each of these stations and no other.
     void sync(const std::vector<std::string>& stations);
+    // End a station's session: its display is off.  False when it has none.
+    bool switchOff(const std::string& station);
+    // A new session for a station whose session has ended; rebind() puts it
+    // on the machine.  False when nothing had ended.
+    bool renew(const std::string& station);
     // Put the sessions on a machine's stations.
     void rebind(const std::vector<MultiplexStationView>& stations);
     // Take them back, before the machine or its backends go.

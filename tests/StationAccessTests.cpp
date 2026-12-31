@@ -2,8 +2,18 @@
 // program, and hanging up on or power cycling a station's client.
 #include <doctest/doctest.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -15,6 +25,7 @@
 #include "Configuration/EmulatorConfig.h"
 #include "Host/LocalTerminals.h"
 #include "Host/OperatorIo.h"
+#include "Host/Sockets.h"
 #include "Host/StationBackend.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
@@ -142,7 +153,8 @@ TEST_CASE("station access: what the commands refuse")
     CHECK(refusal(s, "set station 0.0 access listener").find("has no listener") != std::string::npos);
     CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 has no client");
     CHECK(refusal(s, "disconnect station 1.2") == "no station 1.2");
-    CHECK(refusal(s, "disconnect 0.2") == "disconnect station <port.address>");
+    CHECK(refusal(s, "disconnect 0.2") == "disconnect station <port.address> | disconnect client <address:port>");
+    CHECK(refusal(s, "disconnect client 127.0.0.1:1") == "disconnect client: no client 127.0.0.1:1 on the station menu");
     CHECK(refusal(s, "reset station 0.2").find("requires a constructed machine") != std::string::npos);
     CHECK(refusal(s, "reset station 0.1") == "reset station: station 0.1 is a printer");
     // A station made a printer has no access of its own.
@@ -214,6 +226,156 @@ TEST_CASE("station access: without GUI terminals their stations are on the multi
         CHECK(s.multiplexerEndpoint().empty());
         CHECK(s.localTerminals().session("0.3") != nullptr);
     }
+}
+
+TEST_CASE("station access: hanging up on a client that has no station")
+{
+    Capture io;
+    SimulatorSession s;
+    quiet(s);
+    s.execute("set terminal multiplex listen 127.0.0.1:2597");
+    s.activateConfiguredServices();
+    REQUIRE(s.multiplexerEndpoint() == "127.0.0.1:2597");
+    sockaddr_in at{};
+    at.sin_family = AF_INET;
+    at.sin_port = htons(2597);
+    at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    using Socket = decltype(::socket(0, 0, 0));
+    Socket clients[2];
+    for (Socket& c : clients) {
+        c = ::socket(AF_INET, SOCK_STREAM, 0);
+        REQUIRE(::connect(c, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0);
+    }
+    for (int i = 0; i < 400 && s.terminalSessions().size() < 2; i++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    auto list = s.terminalSessions();
+    REQUIRE(list.size() == 2);
+    CHECK(list[0].station.empty());
+    CHECK_FALSE(list[0].local);
+    sockaddr_in mine{};
+    socklen_t length = sizeof mine;
+    REQUIRE(::getsockname(clients[0], reinterpret_cast<sockaddr*>(&mine), &length) == 0);
+    const std::string peer = "127.0.0.1:" + std::to_string(ntohs(mine.sin_port));
+
+    s.execute("disconnect client " + peer);
+    CHECK(io.count("client " + peer + ": disconnected\n") == 1);
+    list = s.terminalSessions();
+    REQUIRE(list.size() == 1);
+    CHECK(list[0].peer != peer);
+    // Closed at the client's end too, after what was sent before.
+    uint8_t b[64];
+    int got = 1;
+    while (got > 0 && host::Sockets::waitReadable(static_cast<host::SocketHandle>(clients[0]), 3000))
+        got = host::Sockets::recv(static_cast<host::SocketHandle>(clients[0]), b, sizeof b);
+    CHECK(got <= 0);
+    CHECK(refusal(s, "disconnect client " + peer).find("no client") != std::string::npos);
+    for (const Socket c : clients) host::Sockets::close(static_cast<host::SocketHandle>(c));
+}
+
+TEST_CASE("station access: a GUI terminal is switched off for a snapshot and on again")
+{
+    Capture io;
+    const Folder folder;
+    const std::string disk = (folder.dir / "disk.img").string();
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    const std::string file = (folder.dir / "point.s36").string();
+    SimulatorSession s;
+    s.setGuiTerminals(true);
+    s.execute("set terminal gui on");
+    s.execute("set station 0.0 role console");
+    s.execute("set station 0.2 role display");
+    s.execute("attach disk0 '" + disk + "' overlay");
+    s.activateConfiguredServices();
+    CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 is not switched on");
+    s.execute("ipl pause");
+    CHECK(refusal(s, "save snapshot '" + file + "'") ==
+          "save snapshot cannot capture a connected display; use 'disconnect station 0.2' first");
+    CHECK(refusal(s, "disconnect station 0.0") == "disconnect station: the console stays on in this program");
+
+    int closed = 0;
+    REQUIRE(s.localTerminals().attach("0.2", {nullptr, [&] { closed++; }}));
+    s.execute("disconnect station 0.2");
+    CHECK(closed == 1);
+    CHECK(refusal(s, "disconnect station 0.2") == "disconnect station: station 0.2 is not switched on");
+    // This machine has no guest that could see it.
+    CHECK(refusal(s, "save snapshot '" + file + "'") ==
+          "save snapshot must wait: station 0.2 was just switched off; run the machine until it is seen");
+    // The tab stays, and finds a session once the display is on.
+    CHECK(s.status().guiStations == std::vector<std::string>{"0.0", "0.2"});
+    CHECK_FALSE(s.localTerminals().attach("0.2", {}));
+    s.execute("reset station 0.2");
+    CHECK(io.count("station 0.2: display switched on\n") == 1);
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+
+    // A new machine starts with every display on.
+    {
+        SimulatorSession other;
+        quiet(other);
+        other.execute("set terminal multiplex off");
+        other.execute("attach disk0 '" + disk + "' overlay");
+        other.execute("ipl pause");
+        other.execute("save snapshot '" + file + "'");
+    }
+    s.execute("disconnect station 0.2");
+    s.execute("load snapshot '" + file + "'");
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+}
+
+TEST_CASE("station access: on the microcode CSP a display stays on without its GUI terminal")
+{
+    Capture io;
+    const Folder folder;
+    const std::string disk = (folder.dir / "disk.img").string();
+    std::ofstream(disk, std::ios::binary) << std::string(9000 * 256, '\0');
+    const std::string ros = (folder.dir / "ros.bin").string();
+    std::ofstream(ros, std::ios::binary) << std::string(8192, '\0');
+    SimulatorSession s;
+    s.setGuiTerminals(true);
+    s.execute("set terminal gui on");
+    s.execute("set machine model 5362");
+    s.execute("set machine csp-type microcode");
+    s.execute("set firmware 5362 '" + ros + "'");
+    s.execute("set station 0.0 role console");
+    s.execute("set station 0.2 role display");
+    s.execute("attach disk0 '" + disk + "' overlay");
+    s.activateConfiguredServices();
+    s.execute("ipl pause");
+    s.execute("disconnect station 0.2");
+    CHECK(io.count("station 0.2: terminal disconnected, the display stays on; 'reset station 0.2' connects it\n") == 1);
+    CHECK_FALSE(s.localTerminals().attach("0.2", {}));
+    s.execute("reset station 0.2");
+    CHECK(io.count("station 0.2: terminal connected\n") == 1);
+    CHECK(io.count("switched") == 0);
+    CHECK(s.localTerminals().attach("0.2", {}));
+    s.localTerminals().detach("0.2");
+}
+
+TEST_CASE("terminal listeners: the stations with a port of their own, then the TWX1 buses")
+{
+    Capture io;
+    SimulatorSession s;
+    quiet(s);
+    CHECK(s.terminalListeners().empty());
+    s.execute("set terminal multiplex listen 127.0.0.1:2597");
+    s.execute("set station 0.4 access listener");
+    s.execute("set station 0.4 listen 127.0.0.1:2598");
+    s.execute("set station 0.2 access listener");
+    s.execute("set station 0.2 listen 127.0.0.1:2599");
+    s.execute("set terminal twx1 1 listen 127.0.0.1:2596");
+    s.activateConfiguredServices();
+    const auto list = s.terminalListeners();
+    REQUIRE(list.size() == 3);
+    CHECK(list[0].station == "0.2");
+    CHECK(list[0].endpoint == "127.0.0.1:2599");
+    CHECK(list[0].listening);
+    CHECK(list[0].client.empty());
+    CHECK(list[0].twx1Bus == -1);
+    CHECK(list[1].station == "0.4");
+    CHECK(list[2].twx1Bus == 1);
+    CHECK(list[2].endpoint == "127.0.0.1:2596");
+    CHECK(list[2].listening);
 }
 
 TEST_CASE("local terminal: a client in 5250 mode, with what it missed while no terminal was attached")
@@ -392,6 +554,15 @@ TEST_CASE("power cycle: the display is present again only after the guest took t
     session->dispose();
     REQUIRE(station.takePowerOffPending());
     station.clearForPowerOff();
+    CHECK_FALSE(station.attentionPending());
+
+    // A new machine never saw a display that went off before.
+    session = std::make_shared<LocalTerminalSession>("station 0.2", &trace);
+    REQUIRE(station.adoptSession(session));
+    session->dispose();
+    REQUIRE(station.powerOffPending());
+    station.resetForMachine();
+    CHECK_FALSE(station.powerOffPending());
     CHECK_FALSE(station.attentionPending());
 }
 

@@ -162,7 +162,12 @@ void StationBackend::bindMachine(monitor::Tracer* trace, std::function<void()> s
     if (auto s = session()) s->setTracer(trace);
 }
 
-void StationBackend::resetForMachine() { resetAttention(attached()); }
+void StationBackend::resetForMachine()
+{
+    // The new guest never saw a display that went off before.
+    takePowerOffPending();
+    resetAttention(attached());
+}
 
 void StationBackend::listen()
 {
@@ -411,6 +416,7 @@ void WorkstationBackend::clearForPowerOff()
         std::lock_guard<std::mutex> lock(gate_);
         inbound_.clear();
         saveResponses_.clear();
+        clientInput_.clear();
         readScreensOutstanding_ = 0;
         readScreenResponses_.clear();
         unsolicitedRequest_ = WorkstationRecordFlags::None;
@@ -520,6 +526,7 @@ bool WorkstationBackend::presentHostNotice(const std::vector<std::string>& lines
 // content, so it follows the image as its own command.
 std::vector<uint8_t> WorkstationBackend::consoleImageLocked(bool keyboardUnlocked) const
 {
+    takeClientInputLocked();
     std::vector<uint8_t> image = console_->screenImage(keyboardUnlocked);
     const std::vector<uint8_t> error = console_->captureState().operatorError;
     if (!error.empty()) {
@@ -528,6 +535,16 @@ std::vector<uint8_t> WorkstationBackend::consoleImageLocked(bool keyboardUnlocke
         image.insert(image.end(), error.begin(), error.end());
     }
     return image;
+}
+
+void WorkstationBackend::takeClientInputLocked() const
+{
+    std::deque<std::vector<uint8_t>> input;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        input.swap(clientInput_);
+    }
+    for (const std::vector<uint8_t>& record : input) console_->takeTextInput(record);
 }
 
 void WorkstationBackend::sessionAdopted()
@@ -579,6 +596,7 @@ WorkstationBackend::ConsoleCheckpoint WorkstationBackend::captureConsoleCheckpoi
     ConsoleCheckpoint state;
     if (!isConsoleAttachment()) return state;
     std::lock_guard<std::mutex> lock(consoleGate_);
+    takeClientInputLocked();
     state.display = console_->captureState();
     state.readCommand = lastReadCommand_;
     return state;
@@ -595,6 +613,7 @@ void WorkstationBackend::restoreConsoleCheckpoint(const ConsoleCheckpoint& state
         // now on answers it.
         std::lock_guard<std::mutex> gate(gate_);
         staleScreen_ = false;
+        clientInput_.clear();
     }
     auto s = session();
     if (s != nullptr && s->connected() && s->ready()) presentConsoleLocked(*s, "the client after a checkpoint restore");
@@ -670,6 +689,7 @@ void WorkstationBackend::resetForMachine()
         std::lock_guard<std::mutex> lock(gate_);
         inbound_.clear();
         saveResponses_.clear();
+        clientInput_.clear();
         readScreensOutstanding_ = 0;
         readScreenResponses_.clear();
         unsolicitedRequest_ = WorkstationRecordFlags::None;
@@ -787,6 +807,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             }
             inbound_.push_back(r);
             answered_ = true;
+            if (fromClient && isConsoleAttachment()) clientInput_.push_back(r.data);
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::ReadScreenResponse) {
@@ -978,6 +999,7 @@ bool WorkstationBackend::sendReadScreen()
         std::vector<uint8_t> image;
         {
             std::lock_guard<std::mutex> lock(consoleGate_);
+            takeClientInputLocked();
             image = console_->copyScreenBytes();
         }
         {
@@ -1046,6 +1068,7 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         // screen for monitor commands and panic dumps, but do not print every
         // operation twice while the console is on the multiplexer.
         console_->setWriteLog(!connected);
+        takeClientInputLocked();
         console_->apply(data, offset, length);
         // Save Screen writes nothing and is answered locally
         // (sendSaveScreen); it is never put to the mirror client.

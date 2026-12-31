@@ -48,7 +48,7 @@ public:
     // Whether this emulator currently supplies the native body.
     static bool hasEmulatedBody(uint8_t id)
     {
-        return isReleaseOnly(id) || id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x37 ||
+        return isReleaseOnly(id) || id == 0x03 || id == 0x05 || id == 0x09 || id == 0x0A || id == 0x0E || id == 0x22 || id == 0x37 ||
                id == 0x3E || id == 0x3F;
     }
 

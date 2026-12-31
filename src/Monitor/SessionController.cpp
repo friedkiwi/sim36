@@ -71,6 +71,14 @@ SessionStatus SessionController::status() const
     return session_ ? session_->status() : SessionStatus();
 }
 
+bool SessionController::withTerminals(const std::function<void(host::LocalTerminals&)>& use)
+{
+    std::lock_guard<std::mutex> lock(sessionGate_);
+    if (!session_) return false;
+    use(session_->localTerminals());
+    return true;
+}
+
 void SessionController::replaceSession(std::unique_ptr<SimulatorSession> next)
 {
     {
@@ -94,13 +102,13 @@ void SessionController::start(const std::string& file)
     }
     replaceSession(std::move(next));
     if (!stopped) {
-        listener_.sessionStarted(file, {});
+        listener_.sessionStarted(file, {}, session_->status());
         return;
     }
     try {
         std::rethrow_exception(stopped);
     } catch (const std::exception& e) {
-        listener_.sessionStarted(file, e.what());
+        listener_.sessionStarted(file, e.what(), session_->status());
         throw;   // the item ends as the file did
     }
 }
@@ -130,7 +138,8 @@ void SessionController::loop()
         } catch (const std::exception& e) {
             result.error = e.what();
         }
-        if (!result.error.empty()) host::print("error: {}\n", result.error);
+        if (!result.error.empty() && !item.quiet) host::print("error: {}\n", result.error);
+        if (session_) result.saved = session_->takeSaved();
         const bool ended = session_ && session_->quitRequested();
         if (ended) replaceSession(nullptr);
         if (!item.quiet) {

@@ -52,6 +52,14 @@ class PythonTools(unittest.TestCase):
         self.assertEqual([(2, '%d file(s) read')], found)
 
 
+class Resources(unittest.TestCase):
+    def test_shown_text_only(self):
+        source = ('#include "resource.h"\nIDI_APP ICON "res/a b.ico"\n'
+                  'MENUITEM "Save &As...\\tCtrl+S", 1\nIDS_X "%1 file(s) read"\n')
+        self.assertEqual([(3, 'Save As...'), (4, '{} file(s) read')], check.resource_strings(source))
+        self.assertIn('plural', check.violations('message', '{} file(s) read'))
+
+
 class Rules(unittest.TestCase):
     def broken(self, text):
         return check.violations('message', text)
@@ -79,6 +87,14 @@ class Rules(unittest.TestCase):
     def test_ordinary_words_in_capitals(self):
         self.assertIn('caps', self.broken('diskette drive: EMPTY'))
         self.assertNotIn('caps', self.broken('no VOL1 label; use INIT with FORMAT'))
+
+
+class ResourceIds(unittest.TestCase):
+    def test_a_repeated_id_is_found(self):
+        header = '#define IDS_A 10\n#define IDS_B 11\n#define IDC_A 10\n'
+        self.assertEqual(check.repeated_resource_ids(header, '    IDS_A "x"\n    12 "y"\n'), [])
+        self.assertEqual(check.repeated_resource_ids(header + '#define IDS_C 10\n', ''), [['IDS_A', 'IDS_C']])
+        self.assertEqual(check.repeated_resource_ids(header, '    11 "y"\n'), [['IDS_B', '11']])
 
 
 if __name__ == '__main__':

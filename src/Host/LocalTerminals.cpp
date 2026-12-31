@@ -62,6 +62,26 @@ void LocalTerminals::sync(const std::vector<std::string>& stations)
     for (auto& s : gone) s->dispose();
 }
 
+bool LocalTerminals::switchOff(const std::string& station)
+{
+    // Outside the lock: the terminal is told.
+    const std::shared_ptr<LocalTerminalSession> s = session(station);
+    if (s == nullptr || !s->connected()) return false;
+    s->dispose();
+    return true;
+}
+
+bool LocalTerminals::renew(const std::string& station)
+{
+    std::shared_ptr<LocalTerminalSession> ended;
+    std::lock_guard<std::mutex> lock(gate_);
+    const auto it = entries_.find(station);
+    if (it == entries_.end() || it->second.session->connected()) return false;
+    ended = std::exchange(it->second.session, std::make_shared<LocalTerminalSession>("station " + station, trace_));
+    it->second.backend = nullptr;
+    return true;
+}
+
 void LocalTerminals::rebind(const std::vector<MultiplexStationView>& stations)
 {
     std::lock_guard<std::mutex> lock(gate_);
@@ -89,9 +109,11 @@ std::vector<TerminalSessionInfo> LocalTerminals::sessions(bool attached) const
     std::lock_guard<std::mutex> lock(gate_);
     std::vector<TerminalSessionInfo> list;
     for (const auto& pair : entries_)
-        if (pair.second.session->connected())
+        if (pair.second.session->connected()) {
             list.push_back(TerminalSessionInfo::of(*pair.second.session, pair.first, StationKind::Display,
                                                    attached ? State::Attached : State::Parked));
+            list.back().local = true;
+        }
     return list;
 }
 
