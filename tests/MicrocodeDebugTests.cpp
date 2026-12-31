@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1507,6 +1508,64 @@ TEST_CASE("panel: the panel's own keys select the next function and raise a digi
     CHECK(contains(mm.run({"press", "panel", "input", "3"}), "entry 0000"));
     CHECK_THROWS_WITH(mm.run({"press", "panel", "input", "5"}), "press panel input <1-4>");
     CHECK_THROWS_WITH(mm.run({"press", "panel", "input"}), "press panel input <1-4>");
+}
+
+TEST_CASE("panel: with the panel card's program too, digits keyed before Load are the IPL option")
+{
+    const char* ros = std::getenv("SIM36_FIRMWARE_5362");
+    const char* named = std::getenv("SIM36_FIRMWARE_5362_PANEL");
+    fs::path program;
+    if (named != nullptr && *named != '\0') program = named;
+    else if (ros != nullptr && *ros != '\0') program = fs::path(ros).parent_path() / "2462239.bin";
+    if (ros == nullptr || !fs::is_regular_file(ros) || !fs::is_regular_file(program)) {
+        MESSAGE("skipped: set SIM36_FIRMWARE_5362 (and SIM36_FIRMWARE_5362_PANEL, or put 2462239.bin beside it)");
+        return;
+    }
+    // The customer setup leaves a machine whose option is 1000.
+    MicrocodeMachine mm(storeProgram(), [&](MicrocodeMachine& m) {
+        m.cfg.iplOption = 0x1000;
+        m.cfg.firmwarePaths["5362"] = ros;
+        m.cfg.firmwarePaths["5362-panel"] = program.string();
+    });
+    REQUIRE(mm.csp().panelCard() != nullptr);
+    CHECK(mm.csp().panel().displayHigh() == 0x10);
+    // The IPL from the disk after it keys 0000.
+    mm.run({"set", "panel", "function", "1"});
+    mm.run({"set", "panel", "data", "0000"});
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place, option 0000"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x00);
+    CHECK(mm.csp().panel().displayLow() == 0x00);
+    mm.run({"set", "panel", "key", "service"});
+    mm.run({"set", "panel", "data", "1234"});
+    mm.run({"press", "panel", "load"});
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x12);
+    CHECK(mm.csp().panel().displayLow() == 0x34);
+    // The same with the panel's own input keys.
+    mm.run({"set", "panel", "function", "1"});
+    mm.run({"set", "panel", "data", "0000"});
+    mm.run({"press", "panel", "input", "1"});
+    mm.run({"press", "panel", "input", "1"});
+    mm.run({"press", "panel", "input", "4"});
+    CHECK(mm.csp().panelCard()->display() == "2001");
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place, option 2001"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x20);
+    CHECK(mm.csp().panel().displayLow() == 0x01);
+    // No digits keyed after the function: the machine's option again.
+    mm.run({"set", "panel", "function", "1"});
+    mm.run({"press", "panel", "load"});
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x10);
+    // Nor when the switch was in Normal since, where the panel drops them.
+    mm.run({"set", "panel", "data", "1234"});
+    mm.run({"set", "panel", "key", "normal"});
+    mm.run({"set", "panel", "key", "service"});
+    CHECK(mm.csp().panelCard()->display() != "1234");
+    CHECK(contains(mm.run({"press", "panel", "load"}), "IPLs in place\n"));
+    mm.run({"stop"});
+    CHECK(mm.csp().panel().displayHigh() == 0x10);
 }
 
 TEST_CASE("panel: function C displays and alters a local storage register, like set csp lsr")

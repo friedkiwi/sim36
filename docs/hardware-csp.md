@@ -2806,15 +2806,14 @@ for Service. `ipl` stays the monitor's own reset.
 **The IPL option at Load.** The ROS and the microcode read the IPL option
 from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
 digits a machine starts with, and is fixed once the machine has IPLed.
-Without the card, digits keyed with `set panel data` after `set panel function`
+Digits keyed with `set panel data` after `set panel function`
 (which clears them) become the option for that Load, and the answer to
 `press panel load` names it. With no digits keyed the machine's option
 stays. So a machine set up with option 1000 (the customer setup) does a
 normal disk IPL with `set panel function 1`, `set panel data 0000`, `press panel
 load`. If it is left at 1000, the disk IPL's microcode refuses the option
 and stops with its own error SRC once it has loaded. With the card, its
-digits are keyed the same way, but the card's power-on at Load keys the
-machine's option again (open).
+program gets the same digits when it powers on again at Load.
 
 | Rule | Grade | Why |
 |---|---|---|
