@@ -413,7 +413,22 @@ std::unique_ptr<DisketteBackend> DisketteBackend::open(const std::string& path, 
     std::unique_ptr<DisketteBackend> medium(new DisketteBackend(path, readOnly, f, g));
     medium->locked_ = lock == HostFile::LockResult::Locked;
     medium->formatted_ = formatted;
+    if (formatted) medium->markDeletedLabels();
     return medium;
+}
+
+bool DisketteBackend::deletedLabel(const DisketteGeometry& g, const std::vector<uint8_t>& record)
+{
+    constexpr uint8_t kDeletedLabelMarker = 0xC4;
+    return g.isEightInch() && !record.empty() && record[0] == kDeletedLabelMarker;
+}
+
+void DisketteBackend::markDeletedLabels()
+{
+    std::vector<uint8_t> record;
+    for (int h = 0; h < geometry_.heads(); ++h)
+        for (int r = 1; r <= geometry_.trackSectors(0, h); ++r)
+            if (readRecord(0, h, r, record) && deletedLabel(geometry_, record)) deleted_.insert({0, h, r});
 }
 
 bool DisketteBackend::findDataSet(const std::string& name, DataSet& out)

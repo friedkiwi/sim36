@@ -31,7 +31,6 @@ constexpr uint8_t kCardFast = 0x02;
 constexpr uint8_t kCardSlow = 0x04;
 constexpr uint8_t kDiagWrap = 0x80;
 constexpr uint8_t kDiagIndex = 0x20;
-constexpr uint8_t kDiagTurning = 0x10;
 
 // C9: the stepper phase lines by cylinder mod 4 (DT-11).
 constexpr uint8_t kPhases[4] = {0x08, 0x88, 0xC0, 0x48};
@@ -39,8 +38,9 @@ constexpr uint8_t kPhases[4] = {0x08, 0x88, 0xC0, 0x48};
 }  // namespace
 
 Dlc6Diskette::Dlc6Diskette(StorageDataPath& path, devices::DisketteDrive* drive)
-    : path_(path), medium_(drive), fdc_(*this, medium_)
+    : path_(path), drive_(drive), medium_(drive), fdc_(*this, medium_)
 {
+    if (drive_ != nullptr) changesSeen_ = drive_->changes();
 }
 
 bool Dlc6Diskette::requestLine()
@@ -49,7 +49,24 @@ bool Dlc6Diskette::requestLine()
     return fdc_.interrupt() || (reg_[kRegCard] & kCardForced) != 0;
 }
 
-void Dlc6Diskette::advance(uint64_t) { fdc_.advance(); }
+void Dlc6Diskette::advance(uint64_t)
+{
+    noticeChange();
+    fdc_.advance();
+}
+
+// IBM's 5362 reference codes name "not at speed" as stopped, slow or fast,
+// or no diskette in the drive.  SSP's diskette routine reads C4 at the start
+// of each request: 04, or no 08, makes the drive not ready until a
+// recalibrate, and it writes C4 to start the check again (DT-27).  That 04
+// stays up once the new diskette turns is INFERRED from the wrap, where a C4
+// write clears it (DT-16).
+void Dlc6Diskette::noticeChange()
+{
+    if (drive_ == nullptr || drive_->changes() == changesSeen_) return;
+    changesSeen_ = drive_->changes();
+    if (turning()) stopped_ = true;
+}
 
 // IOCL D 01, which resets the attachment's diagnostic requests, clears the
 // card's forced request too (INFERRED: the customer setup's head-wear
@@ -63,6 +80,7 @@ void Dlc6Diskette::attachmentControl(uint8_t m, uint8_t value)
 uint8_t Dlc6Diskette::readRegister(uint8_t reg)
 {
     reg &= 0x1F;
+    noticeChange();
     switch (reg) {
     case kRegStatus: {
         const uint8_t msr = fdc_.mainStatus();
@@ -83,12 +101,15 @@ uint8_t Dlc6Diskette::readRegister(uint8_t reg)
     case kRegCard: {
         uint8_t v = reg_[kRegCard];
         if (fdc_.interrupt()) v |= kCardInterrupt;
-        // At speed: the drive turning with a diskette in; in the diagnostic
-        // wrap, the last index period inside the window (the ROS's speed
-        // test at SRC 2130 expects exactly 08, then 02, then 04, INFERRED).
-        if ((reg_[kRegDiagnostic] & kDiagWrap) != 0 ? measuredAtSpeed_
-                                                     : (reg_[kRegDiagnostic] & kDiagTurning) != 0 && medium_.present())
-            v |= kCardAtSpeed;
+        // At speed: the drive turning with a diskette in, and not stopped
+        // since the last write; in the diagnostic wrap, the last index
+        // period inside the window (the ROS's speed test at SRC 2130 expects
+        // exactly 08, then 02, then 04, INFERRED).
+        if ((reg_[kRegDiagnostic] & kDiagWrap) != 0) {
+            if (measuredAtSpeed_) v |= kCardAtSpeed;
+        } else if (turning()) {
+            v |= stopped_ || !medium_.present() ? kCardSlow : kCardAtSpeed;
+        }
         return static_cast<uint8_t>(v | speed_);
     }
     case kRegPhase: {
@@ -103,6 +124,7 @@ uint8_t Dlc6Diskette::readRegister(uint8_t reg)
 void Dlc6Diskette::writeRegister(uint8_t reg, uint8_t value)
 {
     reg &= 0x1F;
+    noticeChange();
     const uint8_t old = reg_[reg];
     reg_[reg] = value;
     switch (reg) {
@@ -125,6 +147,7 @@ void Dlc6Diskette::writeRegister(uint8_t reg, uint8_t value)
         speed_ = 0;
         indexSeen_ = false;
         measuredAtSpeed_ = false;
+        stopped_ = false;
         return;
     case kRegControl:
         if ((value & kControlReset) != 0 && (old & kControlReset) == 0) {

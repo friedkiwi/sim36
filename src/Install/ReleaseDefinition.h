@@ -20,7 +20,7 @@ namespace sim36::install {
 
 enum class ReleaseStatus {
     Works,     // the definition reaches its success check on SIM/36 today
-    Blocked,   // a known emulator gap stops it; `blockedBy` names the item
+    Blocked,   // not proven, `blockedBy` says why: not listed, and only `--force` installs it
 };
 
 // One file fetched from the network.
@@ -64,13 +64,25 @@ enum class StepKind {
     // with an Enter whenever the message-waiting light is on.
     ReadMessages,
     PowerOff,        // stop the machine, as the operator powers it off after STOP SYSTEM
+    // Microcode CSP only: press Load on the control panel, with function
+    // `text` ("1" IPL, "2" Reload, "3" IPL diagnostic diskette) and data
+    // `value` (four hex digits).  The machine is reset in place and IPLs.
+    // The step does not touch the drive: an InsertVolume or EjectDiskette
+    // before it does.  It ends when the machine runs again; it does not wait
+    // for a screen.
+    PanelLoad,
+    // Microcode CSP only: wait until the system reference code `text` (four
+    // upper-case hex digits) has stayed up for the engine's settle time,
+    // whether the machine runs or is stopped.  A machine stopped with
+    // another code fails at once, as does the timeout.
+    WaitSrc,
 };
 
 struct Step {
     StepKind kind = StepKind::WaitScreen;
     std::string text;
     std::string value;
-    int timeoutSeconds = 0;   // WaitScreen / WaitStopped / ReadMessages
+    int timeoutSeconds = 0;   // WaitScreen / WaitStopped / WaitSrc / ReadMessages
     std::string what;         // the progress line; empty for none
 };
 
@@ -125,13 +137,48 @@ struct StationRequirement {
     std::string why;
 };
 
+// The customer setup a microcode-CSP installation starts with: the machine
+// IPLs from a setup diskette, which puts the CSP's microcode and the
+// configuration on the blank fixed disk.  All of it is empty (a native-CSP
+// release, or a Blocked one whose setup is not known) or none of it is.
+//
+// The caller of InstallEngine::run() starts the IPL: `volume` in the drive,
+// panel Load function 3 with data `option`.  run() then does `steps`, inserts
+// the release's iplVolume, presses Load for function 2 (Reload) with data
+// 0000, and goes on with ReleaseDefinition::steps.  The definition lists
+// neither that insert nor that Load.
+//
+// While `steps` run, the engine answers no volume request, presses no
+// responder key and checks no SYS message; it only watches for machine checks
+// and stops.  Each diskette change is an InsertVolume step and a Send Enter.
+struct CspSetup {
+    std::string volume;        // VolumeSource::key of the first setup diskette ("DSKT01")
+    std::string option;        // the IPL option, four hex digits ("1000")
+    std::vector<Step> steps;
+    bool empty() const { return volume.empty() && option.empty() && steps.empty(); }
+};
+
 struct ReleaseDefinition {
     std::string id;             // what the operator types: "r5.1"
     std::string title;          // "System/36 SSP 5.1 (5727-SS6, 5.25-inch)"
     std::string release;        // "5"
     std::string modification;   // "1"
     std::string model;          // `set machine model` value
+    // `set machine csp-type` value.  The release decides the CSP, as it
+    // decides the model, whatever the user's configuration says.
+    std::string cspType = "advanced36";
+    // Main storage, in K, the release needs (`set machine storage`); 0 keeps
+    // the size configured.
+    int mainStorageKb = 0;
     long long minimumDiskBytes = 0;
+    // The exact sizes, in bytes, disk0 may have; the first is the one a new
+    // disk gets.  Empty: any size from minimumDiskBytes up.  Required for the
+    // microcode CSP, which takes the drive type from the size.
+    std::vector<long long> diskSizes;
+    // FirmwareTable items (firmware::findFirmwareItem) the installation
+    // needs and fetches when missing: {"5362"}.  Their URL and hash stay in
+    // that table.  Microcode CSP only.
+    std::vector<std::string> firmware;
     std::vector<StationRequirement> stations;
     // The sign-on date (MMDDYY) the steps type, where the release needs a
     // particular one; "{date}" in a step value stands for it.
@@ -141,7 +188,10 @@ struct ReleaseDefinition {
 
     std::vector<MediaFile> files;
     std::vector<VolumeSource> volumes;
-    std::string iplVolume;      // the key of the volume IPLed from
+    // The key of the volume SSP is loaded from: IPLed from, or with a
+    // `setup` the volume of the Reload that follows it.
+    std::string iplVolume;
+    CspSetup setup;             // microcode CSP only
     // SYS-nnnn messages the installation is expected to show; any other one
     // on W1 stops it.
     std::vector<std::string> expectedMessages;
@@ -169,8 +219,37 @@ struct ReleaseDefinition {
     const MediaFile* file(const std::string& name) const;
 };
 
+// What makes a release's `-csp` variant of its base definition.
+struct CspRoute {
+    std::vector<MediaFile> files;       // beside the base's
+    std::vector<VolumeSource> volumes;  // the setup diskettes
+    CspSetup setup;
+    int mainStorageKb = 0;              // ReleaseDefinition::mainStorageKb
+    std::vector<long long> diskSizes;
+    // The answer to "Load functional microcode?"; empty keeps the base's.
+    std::string microcodeAnswer;
+    // False: the sign-on of the Reload does not ask that question.
+    bool microcodeQuestion = true;
+    // SSP reports that the setup's microcode is another release's (SYS-3922).
+    bool levelMessage = false;
+    // Licensed programs this route leaves out: LicensedProgram::name, reason.
+    std::vector<std::pair<std::string, std::string>> skips;
+    ReleaseStatus status = ReleaseStatus::Works;
+    std::string blockedBy;
+};
+
+// `base` as "<id>-csp" on the microcode 5362, with that CSP's shutdown and
+// three times the step timeouts.  A volume or file of the route the base has too is shared; one
+// with the same key and another source is a problem checkDefinition reports.
+ReleaseDefinition withCsp(ReleaseDefinition base, const CspRoute& route);
+
+// Every file the installation downloads: the media, then the firmware.
+std::vector<MediaFile> requiredFiles(const ReleaseDefinition& d);
+
 const std::vector<ReleaseDefinition>& releases();
 const ReleaseDefinition* findRelease(const std::string& id);
+// The releases that work: what `autoinstall list` and the completion show.
+std::vector<const ReleaseDefinition*> workingReleases();
 const char* statusName(ReleaseStatus s);
 
 // The `set machine model` names a definition may use.
@@ -186,7 +265,10 @@ std::string nextVolumeKey(const std::string& key);
 
 // Problems with a definition: a step or the IPL naming a volume with no
 // source, a volume naming an unknown file, a bad hash, an unknown model, an
-// unsafe archive member name.  Empty when consistent.
+// unsafe archive member name, a CSP that does not run the model, a microcode
+// CSP without its setup (unless Blocked), firmware or disk sizes, a size no
+// 5362 has, or a native one with any microcode-only part.  Empty when
+// consistent.
 std::vector<std::string> checkDefinition(const ReleaseDefinition& d);
 
 }  // namespace sim36::install

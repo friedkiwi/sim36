@@ -157,6 +157,7 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
     }
     case kRecalibrate:
         // It steps out until the drive shows track 0.
+        medium_.noteRequest();
         pcn_ = 0;
         head_ = 0;
         interruptAfterPositioning(static_cast<uint8_t>(kSt0SeekEnd | (c[1] & 0x03)));
@@ -164,6 +165,7 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
     case kSeek:
         // The head moves by the steps from the present cylinder, wherever
         // that has left it.
+        medium_.noteRequest();
         head_ = std::clamp(head_ + (static_cast<int>(c[2]) - static_cast<int>(pcn_)), 0, kLastCylinder);
         pcn_ = c[2];
         interruptAfterPositioning(static_cast<uint8_t>(kSt0SeekEnd | (c[1] & 0x07)));
@@ -184,6 +186,7 @@ void FloppyController::execute(const std::vector<uint8_t>& c)
         result_ = {kSt0Invalid};   // not a command of the chip's
         return;
     }
+    medium_.noteRequest();
     executing_ = true;
     pending_ = c;
     dueAt_ = bus_.clockTime() + executionTime(c);
@@ -394,8 +397,7 @@ void FloppyController::readWrite(const std::vector<uint8_t>& c)
             // diagnostic diskette's supervisor reads the label track's
             // deleted HDR1 slots with READ DATA and takes an abnormal ST0
             // without an error bit for an unknown error (INFERRED; the
-            // uPD765 behaves so with skip off).  On a flat image every mark
-            // is normal data.
+            // uPD765 behaves so with skip off).
             if (otherMark) {
                 result(st0, 0, kSt2ControlMark, id.c, id.h, id.r, id.n);
                 return;

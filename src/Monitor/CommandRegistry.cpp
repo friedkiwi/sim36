@@ -62,7 +62,7 @@ const std::vector<Command>& table()
         {"detach", L::Any, "session", "detach disk0|diskette0|tape0", "detach media", {"eject"}},
         {"create", L::Any, "session",
          "create disk0 <path> <size> | create diskette0 <path> <type> [sector-bytes] | create tape0 <path> <volid> [owner]",
-         "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
+         "make blank media and attach it (disk 20M 30M 60M 120M 200M; diskette 8 5.25 2D 1)", {}},
         {"extract", L::Any, "session",
          "extract snapshot <file> <section> <out> [--yes] | extract diskette0 <name|id> <file> [text] | "
          "extract lib cs <id> <file> | extract firmware <model> <file>",
@@ -74,7 +74,7 @@ const std::vector<Command>& table()
          "hang up on a station's client, or on one on the station menu", {}},
         {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
          "release the constructed machine, or switch a display off and on", {}},
-        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
+        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] ...",
          "download a release from bitsavers and install it on disk0", {}},
         {"savf", L::Any, "session", "savf list <file> | savf inspect <file> <machine> | savf import <file> <machine> [image] [--yes]",
          "show or import the Advanced/36 machines (*M36) in an OS/400 save file", {}},
@@ -620,12 +620,12 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "autoinstall") {
         if (pos == 1) {
             words({"list", "media", "check"});
-            for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+            for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (at(1, "media") || at(1, "check")) {
             if (pos == 2)
-                for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+                for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (!at(1, "list")) {
-            words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
+            words({"--yes", "--offline", "--download-only", "--verbose"});
         }
     } else if (verb == "savf") {
         if (pos == 1) words({"list", "inspect", "import"});

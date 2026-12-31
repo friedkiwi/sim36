@@ -34,6 +34,8 @@ struct RosLoad;
 }
 
 namespace sim36::install {
+class InstallTarget;
+class MediaCache;
 struct ReleaseDefinition;
 }
 
@@ -71,6 +73,7 @@ public:
 };
 
 class AutoInstallTarget;
+struct AutoInstallTestAccess;
 
 // The operator panel as it stands.
 struct PanelState {
@@ -79,8 +82,7 @@ struct PanelState {
     std::string key;         // normal, service or manual
     std::string display;
     bool asked = false;      // keyed, or a function's answer, since the last start
-    // With the card: console, program, processor, output display; without
-    // it: program check, system in use, console check, power off.
+    // Console, program, processor, output display.
     std::array<bool, 4> lights{};
 };
 
@@ -92,6 +94,10 @@ struct SessionStatus {
     bool poweredOff = false;           // SSP or the panel switched the machine off
     bool iplComplete = false;          // SSP has ended its IPL
     int src = -1;                      // the system reference code; -1 when dark
+    // The native CSP's machine is stopped at a check of this kind.
+    bool programCheck = false;
+    bool processorCheck = false;
+    uint32_t disketteRequests = 0;     // counts up as the guest uses the drive
     std::string model;
     std::string cspType;
     bool microcodeCsp = false;
@@ -336,17 +342,26 @@ private:
     // when the answer is not yes.  `refusal` is the error raised instead when
     // input is a command file or a pipe, which must never be read as an answer.
     bool confirm(const std::string& question, const std::string& refusal) const;
-    // autoinstall list|<release> [--yes] [--force] [--offline]
+    // autoinstall list|<release> [--yes] [--offline]
     // (AutoInstallCommand.cpp)
     void autoinstall(const Args& a);
-    void checkInstalled(const std::string& id, bool verbose);
+    void checkInstalled(const install::ReleaseDefinition& release, bool verbose, bool offline);
     void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
     // Every installation goes through here.
     AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
     AutoInstallResult runInstallation(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
     AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
-                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
+                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes,
+                                       const std::map<std::string, std::string>& firmwarePaths);
+    // The constructed machine as the step engine drives it.
+    std::unique_ptr<install::InstallTarget> autoInstallTarget();
     std::string autoInstallDisk(const std::string& named) const;
+    std::string autoInstallCspChange(const install::ReleaseDefinition& d) const;
+    void checkConfiguredFirmware(const std::string& item) const;
+    std::string usableFirmware(const std::string& item) const;
+    std::map<std::string, std::string> releaseFirmware(const install::ReleaseDefinition& d,
+                                                       install::MediaCache& media) const;
+    void setReleaseMachine(const install::ReleaseDefinition& d, const std::map<std::string, std::string>& firmwarePaths);
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     // show|fetch|extract|load firmware, set firmware <model> <path>|default
@@ -355,6 +370,8 @@ private:
     void setFirmware(const Args& a);
     std::string firmwarePath(const std::string& model) const;
     friend class AutoInstallTarget;
+    // The doctests install definitions of their own.
+    friend struct AutoInstallTestAccess;
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);
     static std::string fileSize(const std::string& path);

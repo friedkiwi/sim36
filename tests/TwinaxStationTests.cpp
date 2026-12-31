@@ -357,7 +357,7 @@ TEST_CASE("twinax station: write data and load cursor takes one byte, or a count
     CHECK(s.cursor() == 5);
 }
 
-TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
+TEST_CASE("twinax station: after a Write Activate's data two polls answer busy")
 {
     Station s;
     ready(s);
@@ -365,10 +365,18 @@ TEST_CASE("twinax station: after a Write Activate's data the next poll answers b
     s.receive(msg({Station::kWriteActivate, 0x40, 0x40}));
     // A key pressed meanwhile waits for the poll after.
     s.pressKey(0x2D);
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
-    REQUIRE(a.size() == 2);
-    CHECK((a[0].data & Station::kStatusBusy) != 0);
-    CHECK(a[1].data == 0x00);
+    std::vector<TwinaxFrame> a;
+    uint8_t alternate = 0;
+    for (int i = 0; i < Station::kStoreBusyPolls; i++) {
+        a = s.receive(msg({Station::kAcknowledge}));
+        REQUIRE(a.size() == 2);
+        CHECK((a[0].data & Station::kStatusBusy) != 0);
+        CHECK(a[1].data == 0x00);
+        alternate ^= a[0].data & Station::kStatusAlternate;
+    }
+    // One of the two has bit 20 off: Release 3's controller code passes over
+    // an answer with it on.
+    CHECK(alternate == Station::kStatusAlternate);
     a = s.receive(msg({Station::kAcknowledge}));
     CHECK((a[0].data & Station::kStatusBusy) == 0);
     CHECK(a[1].data == 0x2D);
@@ -565,6 +573,37 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     s.receive(msg({Station::kReadToEndOfLine}));
     s.receive(msg({Station::kSetMode, 0x00}));
     CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
+}
+
+TEST_CASE("twinax station: Read Field Immediate queues the field at the position it gives")
+{
+    Station s;
+    ready(s);
+    writeText(s, 3, 10, "AB");
+    s.receive(loadAddress(3, 13));
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x24}));
+    s.receive(loadAddress(1, 0));
+    // Up to the next attribute, a null cell included; the address counter
+    // stays, and an End of Queue in the same message is carried out.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFA, Station::kEndOfQueue}));
+    const std::vector<uint8_t> ab = ebcdic("AB");
+    CHECK(s.receive(msg({Station::kReadActivate})) ==
+          std::vector<TwinaxFrame>{{ab[0], 0}, {ab[1], 0}, {0x00, 7}});
+    CHECK(s.addressCounter() == 80);
+    CHECK(s.exceptionStatus() == 0);
+    CHECK(s.unmodelledCounts().empty());
+
+    // No attribute after it: to the end of the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xCE}));
+    CHECK(s.receive(msg({Station::kReadActivate})).size() == 2);
+    CHECK(s.exceptionStatus() == 0);
+
+    // On an attribute, and outside the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFD}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+    s.receive(msg({Station::kWriteControlData, Station::kControlResetException}));
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xD0}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchRange);
 }
 
 TEST_CASE("twinax station: a key goes back once with an acknowledge, the response level changing with each answer")
@@ -1303,12 +1342,12 @@ TEST_CASE("twinax console host: an input record's fields by address")
     using Host = sim36::machine::TwinaxDisplayHost;
     Station s;
     ready(s);
-    const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1});
+    const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1}, {});
     REQUIRE(c.size() == 2);
     CHECK(c[0].start == 5 * 80 + 10);
     CHECK(c[0].bytes == std::vector<uint8_t>{0xD6, 0xD7});
     CHECK(c[1].start == 7 * 80 + 10);
-    CHECK(Host::contents(s, {1, 1, 0xF1}).empty());
+    CHECK(Host::contents(s, {1, 1, 0xF1}, {}).empty());
 }
 
 TEST_CASE("twinax console host: a refused key shows its code, and the next input starts with Reset")
@@ -1361,6 +1400,22 @@ TEST_CASE("twinax console host: Enter with the field as the station shows it is 
     CHECK(host.repaints() == repaints + 1);
     f.station.receive(msg({Station::kPoll}));
     CHECK(host.repaints() == repaints + 1);
+}
+
+TEST_CASE("twinax console host: what the monitor types into the console's fields reaches the station")
+{
+    ConsoleFixture f;
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
+    ready(f.station);
+    f.station.receive(loadAddress(5, 0));
+    f.station.receive({Station::kWriteImmediateData, 0x01, 0x90, 0x24, 0x00, 0x00, 0x20});
+    f.station.receive(load(Station::kLoadCursorRegister, 5, 1));
+    f.station.receive(msg({Station::kPoll}));
+    REQUIRE(f.backend.console()->typeInto(6, 2, "18") != nullptr);
+    REQUIRE(f.backend.injectConsoleInput(0xF1));
+    std::vector<uint8_t> keys;
+    for (int i = 0; i < 4; i++) keys.push_back(f.station.receive(msg({Station::kAcknowledge})).at(1).data);
+    CHECK(keys == std::vector<uint8_t>{0x31, 0x38, 0x68, 0x00});
 }
 
 TEST_CASE("twinax console host: the data stream for a row")

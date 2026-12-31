@@ -1545,6 +1545,12 @@ SessionStatus SimulatorSession::status()
     now.poweredOff = !now.running && statusMonitor_ != nullptr && statusMonitor_->poweredOff();
     now.iplComplete = statusMonitor_ != nullptr && statusMonitor_->iplComplete();
     now.src = statusMonitor_ != nullptr ? statusMonitor_->displayedSrc() : -1;
+    if (statusMonitor_ != nullptr) {
+        using Check = machine::MachineState::CheckStop;
+        now.programCheck = statusMonitor_->checkStop() == Check::Program;
+        now.processorCheck = statusMonitor_->checkStop() == Check::Processor;
+        now.disketteRequests = statusMonitor_->disketteRequests();
+    }
     return now;
 }
 
@@ -1806,7 +1812,7 @@ void SimulatorSession::createMedia(const Args& a)
         if (tape) {
             if (words.size() < 3 || words.size() > 4) throw MonitorError("create tape0 <path> <volid> [owner] [--yes]");
         } else if (disk) {
-            if (words.size() != 3) throw MonitorError("create disk0 <image> <size> [--yes]   (size: 20M, 30M, 60M, 200M, ...)");
+            if (words.size() != 3) throw MonitorError("create disk0 <image> <size> [--yes]   (size: 20M, 30M, 60M, 120M, 200M, ...)");
             diskBytes = storage::BlankMedia::parseDiskBytes(words[2]);
         } else {
             if (words.size() < 3 || words.size() > 4)

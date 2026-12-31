@@ -179,6 +179,7 @@ bool VirtualDiskette::execute(int iob, uint8_t qByte)
         command == DisketteIoBlock::kCommandControlStorageDf)
         return acknowledgeVirtualCspOperation(iob, command);
 
+    drive_.noteRequest();
     if (!hasMedium()) {
         // An empty drive is a normal machine state, not an emulator gap, so
         // the request is ANSWERED rather than refused: the guest is told the
@@ -696,20 +697,13 @@ bool VirtualDiskette::transfer(int iob, int command, int modifier, int bufferFie
 }
 
 // Whether label-cylinder record (0, h, r) carries a deleted-data address
-// mark.  A flat image has no address marks, so the mark is read from the
-// record: on 8-inch media it is the EBCDIC 'D' (C4) the record starts with.
-// That is the deleted label's own marker, the one SSP tests for, and on
-// 8-inch media the two agree on every label-cylinder record of the 377
-// ImageDisk captures in the release corpus: 13532 records carry the mark and
-// every one starts with 'D', and no record without the mark does.  SSP
-// writes the deleted labels itself with D6, which writes control records,
-// and they start with 'D' too.  The 5 1/4-inch captures record their 'D'
-// labels without the mark, so on 5 1/4-inch media no record is marked.
+// mark, by the record itself (DisketteBackend::deletedLabel).  SSP writes the
+// deleted labels with D6, which writes control records, and they start with
+// 'D' too.
 bool VirtualDiskette::deletedLabelRecord(int h, int r)
 {
-    if (!medium()->geometry().isEightInch()) return false;
     std::vector<uint8_t> rec;
-    return medium()->readRecord(0, h, r, rec) && !rec.empty() && rec[0] == kDeletedLabelMarker;
+    return medium()->readRecord(0, h, r, rec) && storage::DisketteBackend::deletedLabel(medium()->geometry(), rec);
 }
 
 // The position, within a D1 request of `records` records from label
@@ -833,8 +827,8 @@ void VirtualDiskette::traceWriteProtected(const char* what)
 // track; and the residual byte iob+20 is X less the number of records
 // written.  Without that bit, or off
 // the label cylinder, the driver writes nothing: its record loop runs only
-// under the bit.  A flat image has no address marks, so the record is
-// written as data; SSP tells a deleted label by its leading 'D' anyway.
+// under the bit.  A flat image keeps the mark only while it is inserted; SSP
+// tells a deleted label by its leading 'D' anyway.
 bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField)
 {
     if ((modifier & DisketteIoBlock::kModifierChrnx) == 0) {
@@ -906,7 +900,7 @@ bool VirtualDiskette::writeControlRecords(int iob, int modifier, int bufferField
     }
     for (int rr = r; rr < r + count; rr++) {
         std::string why;
-        if (!medium()->writeRecord(0, h, rr, record.data(), declared, why)) {
+        if (!medium()->writeRecord(0, h, rr, record.data(), declared, why, true)) {
             trace_.diskIo("  write of C/H/R 0/{}/{} failed on the host: {}", h, rr, why);
             post(iob, DisketteIoBlock::kPermanentError);
             return false;

@@ -18,6 +18,7 @@ constexpr ULONGLONG kCodeMilliseconds = 200;
 constexpr int kWidth = 900, kHeight = 400;
 constexpr int kFaceWidth = 770, kFaceHeight = 380, kTop = 10;
 constexpr RECT kGlassAt{402, 168, 274, 68};   // x, y, width, height
+constexpr RECT kInUseAt{684, 60, 30, 13};
 constexpr int kKeysAt = 300, kKeyWidth = 60, kKeyHeight = 20;
 
 constexpr COLORREF kCabinet = RGB(226, 221, 206), kFace = RGB(203, 196, 176), kPale = RGB(219, 213, 196);
@@ -327,13 +328,13 @@ void PanelPage::drawPanel(HDC dc) const
         {IDS_PANEL_CONSOLE, 404, 86, 116, true, on[0]},
         {IDS_PANEL_PROGRAM, 474, 86, 116, true, on[1]},
         {IDS_PANEL_PROCESSOR, 544, 86, 116, true, on[2]},
-        {IDS_PANEL_IN_USE, 684, 20, 60, false, test},
+        {IDS_PANEL_IN_USE, kInUseAt.left, 20, kInUseAt.top, false, panel_.disketteInUse()},
         {IDS_PANEL_OUTPUT, 684, 150, 192, false, on[3]},
     };
     for (const auto& l : lights) {
         if (l.name != 0) label(dc, l.name, l.x, l.nameY, 80);
         const COLORREF colour = l.red ? (l.lit ? kRedLit : kRedDark) : (l.lit ? kGreenLit : kGreenDark);
-        rounded(dc, place(l.x, l.lightY, 30, 13), at(3), colour, kEdge);
+        rounded(dc, place(l.x, l.lightY, kInUseAt.right, kInUseAt.bottom), at(3), colour, kEdge);
     }
 
     const int function = test ? 8 : panel_.function();
@@ -424,7 +425,8 @@ void PanelPage::refresh(const monitor::SessionStatus& status)
 {
     const ULONGLONG now = GetTickCount64();
     const bool changed = status_.open != status.open || status_.constructed != status.constructed || status_.running != status.running ||
-                         status_.poweredOff != status.poweredOff || status_.diskette != status.diskette;
+                         status_.poweredOff != status.poweredOff || status_.diskette != status.diskette || status_.programCheck != status.programCheck ||
+                         status_.processorCheck != status.processorCheck;
     const int before = status_.src;
     status_ = status;
     // An IPL goes through codes faster than they can be read, and the timer
@@ -432,8 +434,10 @@ void PanelPage::refresh(const monitor::SessionStatus& status)
     if (!changed && status.running && now - codeAt_ < kCodeMilliseconds) status_.src = before;
     if (status_.src != before) codeAt_ = now;
     panel_.follow(status_, state_);
+    panel_.noteDiskette(status_.disketteRequests, now);
     if (changed) update();
     else showDigits();
+    showInUse();
     if (!status.constructed || !status.microcodeCsp) {
         show(std::nullopt);
         return;
@@ -495,6 +499,15 @@ void PanelPage::update()
     InvalidateRect(window_, &panel, FALSE);
     shownDigits_.clear();
     showDigits();
+}
+
+void PanelPage::showInUse()
+{
+    const bool on = panel_.disketteInUse();
+    if (on == shownInUse_) return;
+    shownInUse_ = on;
+    const RECT light = place(kInUseAt.left, kInUseAt.top, kInUseAt.right, kInUseAt.bottom);
+    InvalidateRect(window_, &light, FALSE);
 }
 
 // The digits alone, when they changed: the keys and lights stay as they are.

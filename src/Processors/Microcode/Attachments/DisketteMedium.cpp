@@ -30,6 +30,11 @@ bool DisketteMedium::noteCommand(bool write, long long records)
     return true;
 }
 
+void DisketteMedium::noteRequest()
+{
+    if (!wrap_ && drive_ != nullptr) drive_->noteRequest();
+}
+
 bool DisketteMedium::writeProtected() const { return !wrap_ && present() && drive_->medium()->readOnly(); }
 
 bool DisketteMedium::twoSided() const { return wrap_ || (present() && drive_->medium()->geometry().heads() > 1); }

@@ -11,6 +11,7 @@ namespace sim36::processors {
 
 using machine::MachineState;
 using machine::MspRegisters;
+using CheckStop = MachineState::CheckStop;
 
 namespace {
 
@@ -179,6 +180,7 @@ void MainStorageProcessor::reset()
     stopped_ = false;
     stopReason_.clear();
     stoppedAtBreakpoint_ = false;
+    m_.noteCheckStop(CheckStop::None);
     atPreemptionPoint_ = true;
     instructions_ = 0;
     iarWritten_ = false;
@@ -193,6 +195,7 @@ void MainStorageProcessor::restoreCheckpoint(bool stopped, const std::string& re
     stopped_ = stopped;
     stopReason_ = reason;
     stoppedAtBreakpoint_ = false;
+    m_.noteCheckStop(CheckStop::None);
     instructions_ = instructions;
     atPreemptionPoint_ = atPreemptionPoint;
     iarWritten_ = false;
@@ -200,9 +203,10 @@ void MainStorageProcessor::restoreCheckpoint(bool stopped, const std::string& re
     lastBreakpointDescription_.clear();
 }
 
-void MainStorageProcessor::stop(const std::string& why)
+void MainStorageProcessor::stop(const std::string& why, CheckStop check)
 {
     stopped_ = true;
+    m_.noteCheckStop(check);
     stopReason_ = why;
     stoppedAtBreakpoint_ = false;
     // A deferred trace exists to be read at the stop it was armed for.
@@ -216,7 +220,7 @@ void MainStorageProcessor::stopAddressing()
     const std::string message = m_.faultMessage();
     m_.clearFault();
     m_.reportCheck("program check - addressing exception", 0x0000, fmt::format("at IAR {:04X}: {}", m_.msp.iar, message));
-    stop(message);
+    stop(message, CheckStop::Program);
 }
 
 // A reference the control processor made outside main storage while it
@@ -237,7 +241,8 @@ bool MainStorageProcessor::stopOnServiceFault(const std::string& call, bool serv
     m_.reportCheck("machine check: storage fault in the control storage processor", 0x1000,
                    fmt::format("{} ({}): {}{}", call, csp_.modelName(), message, refusal));
     stop(fmt::format("{}: the {} control storage processor faulted while servicing it: {}{}", call, csp_.modelName(),
-                     message, refusal));
+                     message, refusal),
+         CheckStop::Processor);
     return true;
 }
 
@@ -264,7 +269,7 @@ bool MainStorageProcessor::recoverProtection(bool decoded)
     }
     if (outcome == MspEventOutcome::Level5Pending)
         return deferredWithoutSurfaces(fmt::format("storage exception at {:04X}", instructionIar_));
-    stop(protectionStop());
+    stop(protectionStop(), CheckStop::Program);
     return false;
 }
 
@@ -300,7 +305,8 @@ bool MainStorageProcessor::refuseUnprivileged(const Instruction& insn)
     if (outcome == MspEventOutcome::Level5Pending)
         return deferredWithoutSurfaces(fmt::format("{} at {:04X} while not privileged", insn.mnemonic, at));
     stop(fmt::format("{} q={:02X} at {:04X} while not privileged; task terminated, no other task ready",
-                     insn.mnemonic, insn.q, at));
+                     insn.mnemonic, insn.q, at),
+         CheckStop::Program);
     return false;
 }
 
@@ -332,7 +338,8 @@ bool MainStorageProcessor::invalidOpcode(const Instruction& insn, int fetch, con
                                insn.opcode, iar, m_.msp.pactIar, logicalPage, atr, fetch,
                                insn.opcode == 0 && iar == 0 ? " (branch-to-0)" : ""));
     stop(fmt::format("{} at {:04X} (PIAR {:02X}, ATR[{:02X}]={:04X}, physical {:06X})", what, iar, m_.msp.pactIar,
-                     logicalPage, atr, fetch));
+                     logicalPage, atr, fetch),
+         CheckStop::Program);
     return false;
 }
 
@@ -807,7 +814,8 @@ bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
         m_.reportCheck("SVC not serviced", 0x1000,
                        fmt::format("SVC {:02X} at {:04X} ({}){}", r, insn.address, csp_.modelName(), tail));
         stop(fmt::format("SVC {:02X} at {:04X} refused by the {} control storage processor{}",
-                         r, insn.address, csp_.modelName(), tail));
+                         r, insn.address, csp_.modelName(), tail),
+             CheckStop::Processor);
         return false;
     }
     return true;
@@ -1232,7 +1240,8 @@ bool MainStorageProcessor::transfer(const Instruction& insn)
                    fmt::format("XFER {:02X},{:02X} at {:04X} ({}){}", insn.q, r, insn.address,
                                csp_.modelName(), tail));
     stop(fmt::format("XFER {:02X},{:02X} at {:04X} refused by the {} control storage processor{}",
-                     insn.q, r, insn.address, csp_.modelName(), tail));
+                     insn.q, r, insn.address, csp_.modelName(), tail),
+         CheckStop::Processor);
     return false;
 }
 

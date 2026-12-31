@@ -11,6 +11,8 @@
 //   - stops on a SYS-nnnn message the definition does not expect, on a
 //     machine check, on the machine stopping when it should run, and on the
 //     step's timeout, reporting the step, W1's text and a hint.
+// While a microcode-CSP release's setup steps run, only the machine checks,
+// stops and timeouts apply.  On that CSP a failure also names the SRC.
 #pragma once
 
 #include <map>
@@ -19,6 +21,7 @@
 
 #include "Host/OperatorIo.h"
 #include "Install/ReleaseDefinition.h"
+#include "Processors/Microcode/CspState.h"
 
 namespace sim36::install {
 
@@ -47,6 +50,12 @@ struct MachineCondition {
     int checks = 0;              // machine checks recorded so far
     std::string lastCheck;       // the newest one's description
     std::string stopReason;
+    // Microcode CSP only.  `src` is the system reference code, always four
+    // upper-case hex digits ("0000" too); empty on a native CSP or with no
+    // machine.  `cspStop` is why the CSP stopped itself; None while it runs,
+    // on a native CSP, and after an operator's `stop`.
+    std::string src;
+    processors::microcode::CspStop cspStop = processors::microcode::CspStop::None;
 };
 
 class InstallTarget {
@@ -60,6 +69,8 @@ public:
     // input and no key has answered it since.  A key pressed otherwise is
     // type-ahead, which whatever reads next takes: a command the guest is
     // still busy with when the next one is typed can swallow it.
+    // On the microcode CSP: the console's keyboard is not inhibited and no
+    // key is still queued.  A repaint, such as a key's echo, is no invitation.
     virtual bool inputInvited() = 0;
     // W1's message-waiting light is on.
     virtual bool messageWaiting() { return false; }
@@ -68,7 +79,17 @@ public:
     // Stop and release the machine and IPL it again from the fixed disk.
     // From then on the diskette drive is writable: SSP writes to the
     // licensed-program diskettes it reads.
+    // On the microcode CSP the machine is not released: the drive is emptied
+    // and made writable, then panelLoad(1, "0000").
     virtual void iplFromDisk() = 0;
+    // Microcode CSP only; throws on another CSP.  Stops the machine if it
+    // runs, turns the panel's key to service, sets `function` (1 IPL, 2
+    // Reload, 3 IPL diagnostic diskette), keys `data` (four hex digits) and
+    // presses Load.  On return the machine is reset in place and running.
+    // The diskette and the drive's write protection stay as they are, and so
+    // does the configured `ipl-option`.  Recorded machine checks may be
+    // cleared: take a new baseline from condition().
+    virtual void panelLoad(int function, const std::string& data) = 0;
     // Stop the machine: the operator powers it off after STOP SYSTEM.
     virtual void powerOff() = 0;
     virtual MachineCondition condition() = 0;
@@ -100,7 +121,10 @@ public:
                   std::map<std::string, std::string> volumes);
 
     // Runs the steps, the success check and the shutdown.  The machine must
-    // already be IPLing from the definition's IPL volume.
+    // already be IPLing from the definition's IPL volume or, when the
+    // definition has a CSP setup, from the setup's volume and option; the
+    // setup's steps and the Reload then come first (see CspSetup), and all
+    // steps are numbered in one count.
     InstallFailure run();
     // `autoinstall check`: on an installed system whose console shows the
     // IPL sign-on, answer it (the definition's signOn steps), then run the
@@ -149,17 +173,33 @@ public:
 private:
     struct Abort {
         std::string reason, hint;
+        std::string screen = {};   // the screen it was judged on; empty: the one W1 shows
     };
+    // The microcode CSP powered the machine off during the shutdown: the
+    // rest of the shutdown's screens will not come.
+    struct PoweredOff {};
+    enum class Stage { Setup, Install, Shutdown };
     InstallFailure runSteps(const std::vector<Step>& first, const char* firstLabel, bool programChecks,
-                            bool verifyInstalled);
+                            bool verifyInstalled, bool withSetup);
     void runStep(const Step& s);
     void waitFor(const Step& s);
+    void waitForSrc(const Step& s);
     void readMessages(const Step& s);
+    // Throws Abort on a new machine check, and on a stopped machine unless
+    // `mayStop`; PoweredOff when the shutdown has powered it off.
+    void checkMachine(const MachineCondition& c, bool mayStop) const;
+    bool poweredOff(const MachineCondition& c) const;
+    // After a Load or IPL; `before` is W1's text from before it.
+    void loaded(const std::string& before);
+    // Whether W1 still shows the text from before the last Load.
+    bool stale(const std::string& text);
     // Every wait of the engine: throws host::Cancelled once cancelled.
     void pause(int milliseconds);
     void checkCancelled() const;
-    // One poll while waiting: false when nothing was done.  Throws Abort.
-    bool service(const ScreenSnapshot& snap, bool expectRunning);
+    // One poll while waiting: false when nothing was done.  Throws as
+    // checkMachine does.  A message it does not expect is judged again on
+    // the settled screen (`settledSnap`): a message and its text can arrive apart.
+    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop, bool settledSnap = false);
     void send(const std::string& key);
     // A settled W1 the guest invites input on.  Throws Abort.
     ScreenSnapshot invitedScreen();
@@ -179,6 +219,10 @@ private:
     std::map<std::string, std::string> volumes_;
     std::string inserted_;            // key of the volume in the drive
     std::string answeredScreen_;      // the screen the last responder or volume answer was for
+    // The microcode CSP is reset in place, so W1 keeps its last screen until
+    // the IPL writes to it.  Empty once W1 has changed.
+    std::string staleScreen_;
+    Stage stage_ = Stage::Install;
     int checkBaseline_ = 0;
     std::string currentStep_;
     bool verbose_ = false;

@@ -421,8 +421,15 @@ bool VirtualWorkstation::beginSaveScreen()
 
 bool VirtualWorkstation::tryTakeSaveScreen(std::vector<uint8_t>& body)
 {
-    if (!backend_->tryTakeSaveScreen(body)) return false;
+    host::WorkstationBackend::TypedScreen typed;
+    if (!backend_->tryTakeSaveScreen(body, &typed)) return false;
     if (!pendingScreenSaveStates_.empty()) {
+        if (!typed.cells.empty()) {
+            host::ConsoleDisplay display(0, false);
+            display.restoreState(pendingScreenSaveStates_.front());
+            typed.into(display);
+            pendingScreenSaveStates_.front() = display.captureState();
+        }
         while (static_cast<int>(savedDisplayStates_.size()) >= kSavedDisplayStateLimit) savedDisplayStates_.pop_front();
         savedDisplayStates_.push_back(SavedDisplayState{body, std::move(pendingScreenSaveStates_.front())});
         pendingScreenSaveStates_.pop_front();

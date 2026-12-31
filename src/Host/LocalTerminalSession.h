@@ -56,6 +56,8 @@ public:
     bool readySignalled() const override { return true; }
     bool connected() const override { return !closed_; }
     bool ready() const override { return !closed_; }
+    bool local() const override { return true; }
+    bool answersInSend() const override { return attached_ && !closed_; }
     void setTracer(monitor::Tracer* trace) override { trace_.set(trace); }
     const std::string& peer() const override { return peer_; }
     const char* keeper() const override { return "the GUI"; }
@@ -77,6 +79,9 @@ private:
     const std::string peer_ = "GUI";
     GuardedTracer trace_;
     std::atomic<bool> closed_{false};
+    // terminal_ takes records.  Read without terminalGate_, as a record from
+    // the terminal holds stationGate_.
+    std::atomic<bool> attached_{false};
     mutable std::mutex labelGate_;
     std::string label_;
     // Each held while its side's callback runs, so replacing the callback

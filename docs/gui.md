@@ -239,9 +239,22 @@ no panel, so the tab plays it (`FrontPanel`): Select Function has functions 1,
 2, 5, 6, 8 and 9 there, of the 1 to E of the microcode CSP, and the IPL option
 has no effect.
 
-Power On is lit while the power is on; `POWER OFF` at the console puts it out.
-Temp, Voltage, Current and Diskette in Use light only in the lamp test: SIM/36
-does not model them.
+The lights, all of which the lamp test lights as well:
+
+| Light | On |
+| --- | --- |
+| Power On | While the power is on; `POWER OFF` at the console puts it out. |
+| Temp, Voltage, Current | Never. On a 5362 they report a hardware fault that has switched the system off: too warm, or a wrong output of a power supply (SC21-9026-1 page 1-11, SA21-9436-5 page 2-11). SIM/36 has no such fault. |
+| Console | Microcode CSP: when SSP reports that the system console is not in operation, until it reports the opposite. advanced36: never; that CSP makes no such report. |
+| Program | The machine stopped at a program error the system cannot correct. |
+| Processor | The machine stopped at an error the processing unit found and cannot correct. On advanced36 also a supervisor call it cannot do. |
+| Diskette in Use | From the first request of SSP to the diskette drive until 2 seconds after the last. |
+| Output Display | Microcode CSP: with the code of a stop, or after the Display key. advanced36: never. |
+
+Diskette in Use is steady, not a blink for each access: on a 5362 it is on
+while the system has the drive reserved (SA21-9436-5 page 2-11). SIM/36 sees
+seeks, reads, writes and formats, not the reservation, so the 2 seconds are our
+choice, and the light can go out while a job still holds the drive.
 
 ### Network Terminals
 
@@ -342,7 +355,9 @@ Built: `Gui/NewMachineWizard`, and `Gui/TaskWindow` for progress.
 File > New Machine: install SSP, use an existing disk, import from an OS/400
 save file, or start empty. The install wizard asks for the release, then the
 disk, then shows what will be downloaded, erased or reset. That page is the
-only confirmation.
+only confirmation. The list has one item for each release `autoinstall` has
+working; those on a model's own CSP are named after it, as in "SSP Release 5.1
+(Model 5362 CSP)".
 
 `autoinstall` typed in the monitor installs on the machine as it is; from there
 on the two are the same.

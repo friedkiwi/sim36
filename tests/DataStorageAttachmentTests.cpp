@@ -745,6 +745,7 @@ TEST_CASE("diskette: read data moves a track's sectors into control storage once
     CHECK(b.drive.controllerTraffic().readsIssued == 1);
     CHECK(b.drive.controllerTraffic().recordsRead == 2);
     CHECK(b.drive.controllerTraffic().writesIssued == 0);
+    CHECK(b.drive.requests() == 2);   // the seek and the read
 }
 
 TEST_CASE("diskette: read data into main storage goes through the I/O ATR group IOCL E names")
@@ -813,7 +814,8 @@ TEST_CASE("diskette: an ImageDisk capture mounts from memory, keeps its deleted-
                 REQUIRE(flat->readRecord(c, h, r, b));
                 CHECK(a == b);
                 CHECK(capture->deletedMark(c, h, r) == (marks.count({c, h, r}) != 0));
-                CHECK_FALSE(flat->deletedMark(c, h, r));
+                // The flat image's deleted labels, by their EBCDIC 'D'.
+                CHECK(flat->deletedMark(c, h, r) == (c == 0 && b.front() == 0xC4));
                 marked += capture->deletedMark(c, h, r) ? 1 : 0;
             }
     CHECK(marked == 5);
@@ -1306,6 +1308,7 @@ TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, w
         CHECK(rec[511] == 0xFF);
     }
     const std::vector<uint8_t> before = d.bytes();
+    const uint32_t requests = b.drive.requests();
 
     // The wrap (CA 80): a format of the cylinder the head is on with IDs of
     // the test's own, a write of one 128-byte sector, a read back.
@@ -1330,6 +1333,7 @@ TEST_CASE("diskette: a write reaches the image; in the diagnostic wrap format, w
     for (int i = 0; i < 64; ++i) CHECK(b.channel.cs[0x6000 + i] == b.channel.cs[0x5000 + i]);
     b.drive.medium()->sync();
     CHECK(d.bytes() == before);
+    CHECK(b.drive.requests() == requests);
     // Out of the wrap the diskette's own cylinder 1 is there again.
     b.put(0xA, 0x10);
     b.toControlStorage(0x7000, 4, 128);
@@ -1410,6 +1414,80 @@ TEST_CASE("dlc 6: diagnostic index pulses step the wear counter and time the spe
     CHECK(b.get(0x4) == 0x08);
     b.put(0xA, 0x00);
     CHECK(b.get(0x4) == 0x00);
+}
+
+TEST_CASE("dlc 6: a diskette change shows as slow until C4 is written")
+{
+    Bench b;
+    // A diskette put in while the drive is off is no change to report.
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    CHECK(b.get(0x4) == 0x08);
+    SUBCASE("out and in with nothing between")
+    {
+        b.drive.eject();
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("one diskette for another")
+    {
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("an empty drive reads slow even after a write")
+    {
+        b.drive.eject();
+        CHECK(b.get(0x4) == 0x04);
+        b.put(0x4, 0x00);
+        CHECK(b.get(0x4) == 0x04);
+        b.drive.insert(TestDiskette().open(true));
+    }
+    CHECK(b.get(0x4) == 0x04);
+    CHECK(b.get(0x4) == 0x04);   // a read keeps it
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
+TEST_CASE("dlc 6: a checkpoint keeps a diskette change the CSP has not seen")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    a.drive.eject();
+    a.drive.insert(TestDiskette().open(true));
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(in.atEnd());
+    CHECK(b.get(0x4) == 0x04);
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
+TEST_CASE("dlc 6: restoring a checkpoint is no diskette change")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    CHECK(a.get(0x4) == 0x08);
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    // The restore puts the diskette in a drive that may turn already, and
+    // the change is not a new one afterwards.
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(b.get(0x4) == 0x08);
+    b.drive.eject();
+    b.drive.insert(TestDiskette().open(true));
+    CHECK(b.get(0x4) == 0x04);
 }
 
 // ---- the configured machine ----------------------------------------------------
