@@ -29,6 +29,7 @@ public:
     void sessionEnded() override;
     void refresh(const monitor::SessionStatus& status) override;
     bool mayClose() override;
+    bool edited() const override { return loaded_ && draft_.edited(); }
     bool mayGoWithout(UINT question) override;
     void setLocked(bool locked) override;
 
