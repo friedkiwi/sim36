@@ -1,3 +1,4 @@
 ### Fixes
 - On the microcode CSP the display station carries out Read Field Immediate, which SSP Release 3 and 4 read their input fields with.
 - On the microcode CSP the display station answers two polls busy after it is sent data, instead of one. The customer setup and SSP of Release 3 stopped with SRC A1C2 or A1C1 before.
+- On the microcode CSP a 256-byte read ID of the 21ED fixed disk no longer ends clean, as a test in the microcode of SSP Release 2 wants. Release 2 stopped at the IPL from a 60M disk with C927 and SYS-0019.
