@@ -553,6 +553,7 @@ BEGIN
     IDS_LINE_NOT_INSTALLED "Not installed"
     IDS_LINE_NOT_CONNECTED "Not connected"
     IDS_LINE_SNUSNU "snusnu"
+    IDS_LINE_CP_AUTODETECTED "Autodetected"
     IDS_NOT_FOUND "File not found: %1"
     IDS_INSTALL_PREPARING "Preparing"
     IDS_INSTALL_DOWNLOADING "Downloading %1"

@@ -46,9 +46,13 @@ struct Dialog {
                                                     {IDC_CFG_LINE_PARTNER, FieldKind::Edit, nullptr, kLineSettings[3]}};
         form = std::make_unique<ConfigForm>(window, IDD_LINE_SETTINGS_FORM, "communications", bindings, draft, std::move(events));
         form->select(line);
-        // Shown with the focus there too, which it has at first.
-        const std::wstring endpoint = widen(configuration::CommLineConfig::kDefaultSnusnuUrl);
-        SendMessageW(form->control(IDC_CFG_LINE_URL), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(endpoint.c_str()));
+        // What an empty field means; shown with the focus there too.
+        const auto whenEmpty = [this](int id, const std::wstring& value) {
+            SendMessageW(form->control(id), EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(value.c_str()));
+        };
+        whenEmpty(IDC_CFG_LINE_URL, widen(configuration::CommLineConfig::kDefaultSnusnuUrl));
+        whenEmpty(IDC_CFG_LINE_CP, text(IDS_LINE_CP_AUTODETECTED));
+        whenEmpty(IDC_CFG_LINE_PARTNER, widen(configuration::CommLineConfig::kDefaultSnusnuPartner));
         SetWindowPos(form->window(), HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE);
         ShowWindow(form->window(), SW_SHOW);
         show(window, true);
