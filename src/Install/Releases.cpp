@@ -24,7 +24,6 @@ namespace sim36::install {
 namespace {
 
 constexpr long long kMegabyte = 1024LL * 1024LL;
-const char* const kNotConfirmed = "no confirmed installation on the microcode CSP yet";
 const char* const kBits = "https://www.bitsavers.org/bits/IBM/System_36/";
 
 MediaFile bits(const std::string& path, const std::string& sha256, long long bytes)
@@ -1243,7 +1242,14 @@ void addEightInch51Programs(ReleaseDefinition& d)
             p = skipped(p.name, "SSP 5.1 stops at SYS-1305 (procedure WPOPMRI not found) with the R5 M0 diskettes");
         else if (p.name.rfind("DW/36", 0) == 0)
             p = skipped(p.name, "needs DisplayWrite/36");
+        else if (p.name.rfind("PC Support/36:", 0) == 0) {
+            p.name = "PC Support/36: shared folders, their online information, organizer, pass-through (5727-WS1)";
+            p.items.push_back("PC Support/36 pass-through");
+            p.installedMessages = {"PC Support/36 pass-through has been installed"};
+        }
     }
+    d.programs.push_back(skipped("PC Support/36 IBM Token-Ring Network support",
+                                 "needs LAN communications (5727-LC1), which is not on bitsavers"));
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
@@ -1390,8 +1396,6 @@ CspRoute release3Setup(const std::string& prefix)
     r.mainStorageKb = 1024;
     r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
     r.microcodeQuestion = false;
-    r.status = ReleaseStatus::Blocked;
-    r.blockedBy = kNotConfirmed;
     return r;
 }
 
@@ -1405,7 +1409,10 @@ ReleaseDefinition release3Csp()
     d.files.erase(std::remove_if(d.files.begin(), d.files.end(),
                                  [](const MediaFile& f) { return f.name == "S36_MCODE_DISKT24.IMD"; }),
                   d.files.end());
-    return withCsp(d, release3Setup(""));
+    CspRoute route = release3Setup("");
+    route.status = ReleaseStatus::Blocked;
+    route.blockedBy = "a rare stop with SRC 0083 in COBOLC is unexplained";
+    return withCsp(d, route);
 }
 
 // Release 2 on the 5362: its own setup diskettes offer no customer setup, so
@@ -1428,9 +1435,6 @@ ReleaseDefinition release2Csp()
 
 std::vector<ReleaseDefinition> build()
 {
-    CspRoute r5 = release5Route();
-    r5.status = ReleaseStatus::Blocked;
-    r5.blockedBy = kNotConfirmed;
     return {release1(),
             release2(),
             release3(),
@@ -1440,7 +1444,7 @@ std::vector<ReleaseDefinition> build()
             release2Csp(),
             release3Csp(),
             withCsp(release4(), release4Route()),
-            withCsp(release5(), r5),
+            withCsp(release5(), release5Route()),
             withCsp(release51EightInch(), release5Route())};
 }
 
@@ -1540,6 +1544,14 @@ const ReleaseDefinition* findRelease(const std::string& id)
     for (const ReleaseDefinition& d : releases())
         if (lower(d.id) == lower(id)) return &d;
     return nullptr;
+}
+
+std::vector<const ReleaseDefinition*> workingReleases()
+{
+    std::vector<const ReleaseDefinition*> working;
+    for (const ReleaseDefinition& d : releases())
+        if (d.status == ReleaseStatus::Works) working.push_back(&d);
+    return working;
 }
 
 const char* statusName(ReleaseStatus s) { return s == ReleaseStatus::Works ? "works" : "blocked"; }

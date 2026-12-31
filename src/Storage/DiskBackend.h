@@ -16,13 +16,22 @@ enum class VolumeMode {
     Overlay,     // writes are accepted and held in memory, never committed
 };
 
+// Sectors to read, wherever they are: an attached image, or a disk still
+// inside a save file.
+class SectorReader {
+public:
+    virtual ~SectorReader() = default;
+    // False when the sector is outside the volume or cannot be read.
+    virtual bool readSector(long long sector, uint8_t* dst) const = 0;
+};
+
 // Every attached image holds an operating-system lock (host::HostFile::lock)
 // for as long as the file stays open.  Two emulators writing one image
 // silently corrupt each other, so a writable attach takes the lock EXCLUSIVE
 // and every read-only or overlay attach takes it SHARED: any number of
 // readers, or one writer.
 
-class DiskBackend {
+class DiskBackend : public SectorReader {
 public:
     static constexpr int kSectorBytes = 256;
     static constexpr int kSectorsPerBlock = 10;
@@ -33,7 +42,7 @@ public:
     DiskBackend(const std::string& path, VolumeMode mode);
     DiskBackend(const std::string& path, bool readOnly)
         : DiskBackend(path, readOnly ? VolumeMode::ReadOnly : VolumeMode::ReadWrite) {}
-    ~DiskBackend();
+    ~DiskBackend() override;
     DiskBackend(const DiskBackend&) = delete;
     DiskBackend& operator=(const DiskBackend&) = delete;
 
@@ -48,7 +57,7 @@ public:
     // Sector I/O.  False when the sector is outside the volume, the volume is
     // read-only (writes), or the host I/O failed; the guest core sees status,
     // never an exception.
-    bool readSector(long long sector, uint8_t* dst) const;
+    bool readSector(long long sector, uint8_t* dst) const override;
     bool readSector(long long sector, std::vector<uint8_t>& dst) const;
     bool writeSector(long long sector, const uint8_t* src);
 

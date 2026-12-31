@@ -57,7 +57,7 @@ public:
     {
         CHECK(open == 0);   // one task at a time
         ++open;
-        events.push_back((kind == host::TaskKind::Download ? "download " : "install ") + label);
+        events.push_back((kind == host::TaskKind::Download ? "download " : kind == host::TaskKind::Install ? "install " : "import ") + label);
     }
     void taskAdvanced(const host::TaskProgress& p) override
     {

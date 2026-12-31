@@ -73,8 +73,10 @@ const std::vector<Command>& table()
         {"disconnect", L::Any, "session", "disconnect station <id>", "hang up on a station's client", {}},
         {"reset", L::Any, "session", "reset [--yes] | reset station <id>",
          "release the constructed machine, or switch a display off and on", {}},
-        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] [--force] ...",
+        {"autoinstall", L::Any, "session", "autoinstall list|media|check <release>|<release> [--yes] ...",
          "download a release from bitsavers and install it on disk0", {}},
+        {"savf", L::Any, "session", "savf list <file> | savf inspect <file> <machine> | savf import <file> <machine> [image] [--yes]",
+         "show or import the Advanced/36 machines (*M36) in an OS/400 save file", {}},
 
         {"ipl", L::ConstructsMachine, "execution", "ipl [pause]", "construct, reset, IPL and start", {}},
         {"start", L::Machine, "execution", "start", "resume continuous execution", {}},
@@ -615,13 +617,17 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
     } else if (verb == "autoinstall") {
         if (pos == 1) {
             words({"list", "media", "check"});
-            for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+            for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (at(1, "media") || at(1, "check")) {
             if (pos == 2)
-                for (const install::ReleaseDefinition& d : install::releases()) out.words.push_back(d.id);
+                for (const install::ReleaseDefinition* d : install::workingReleases()) out.words.push_back(d->id);
         } else if (!at(1, "list")) {
-            words({"--yes", "--force", "--offline", "--download-only", "--verbose"});
+            words({"--yes", "--offline", "--download-only", "--verbose"});
         }
+    } else if (verb == "savf") {
+        if (pos == 1) words({"list", "inspect", "import"});
+        else if (pos == 2 || (pos == 4 && at(1, "import"))) out.paths = true;
+        else if (pos == 5 && at(1, "import")) words({"--yes"});
     } else if (verb == "reset" && pos == 1) {
         words({"--yes", "station"});
     } else if (verb == "ipl" && pos == 1) {
@@ -816,7 +822,7 @@ bool CommandRegistry::isHostControl(const std::vector<std::string>& a)
     if (verb == "reset" && object == "station") return false;
     if (verb == "quit" || verb == "panic" || verb == "help" || verb == "do" || verb == "reset" || verb == "start" ||
         verb == "stop" || verb == "wait" || verb == "ipl" || verb == "get" || verb == "create" ||
-        verb == "autoinstall" || verb == "fetch" || verb == "disconnect")
+        verb == "autoinstall" || verb == "savf" || verb == "fetch" || verb == "disconnect")
         return true;
     if (verb == "save") return object == "config" || object == "snapshot";
     // `extract snapshot` reads only the file, and may ask before replacing

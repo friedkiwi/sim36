@@ -153,13 +153,21 @@ std::string stepNumber(const std::string& step) { return step.substr(0, step.fin
 
 const host::CancellationToken& cancellation() { return host::OperatorIo::current().cancellation(); }
 
-const install::ReleaseDefinition& releaseFor(const std::string& id)
+[[noreturn]] void unknownRelease(const std::string& id)
 {
-    if (const install::ReleaseDefinition* d = install::findRelease(id)) return *d;
     std::string ids;
-    for (const install::ReleaseDefinition& r : install::releases()) ids += (ids.empty() ? "" : ", ") + r.id;
+    for (const install::ReleaseDefinition* r : install::workingReleases()) ids += (ids.empty() ? "" : ", ") + r->id;
     throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them: " + ids,
                        "unknown release '" + id + "'");
+}
+
+// A release that isn't proven is unknown without `--force`, which only our
+// own test runs use.
+const install::ReleaseDefinition& releaseFor(const std::string& id, bool force)
+{
+    const install::ReleaseDefinition* d = install::findRelease(id);
+    if (d == nullptr || (d->status == install::ReleaseStatus::Blocked && !force)) unknownRelease(id);
+    return *d;
 }
 
 }  // namespace
@@ -484,7 +492,7 @@ void SimulatorSession::autoinstall(const Args& a)
 {
     const char* usage = "usage: autoinstall list | autoinstall media <release> | autoinstall programs <release> | "
                         "autoinstall check <release> [--verbose] | "
-                        "autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]";
+                        "autoinstall <release> [--yes] [--offline] [--download-only] [--verbose] [--check]";
     Args words;
     bool yes = false, force = false, offline = false, verbose = false, downloadOnly = false, check = false;
     for (std::size_t i = 1; i < a.size(); ++i) {
@@ -499,53 +507,50 @@ void SimulatorSession::autoinstall(const Args& a)
     }
     if (words.size() == 2 && eq(words[0], "media")) {
         // What the cache must hold, for an operator who fills it by hand.
-        const install::ReleaseDefinition* d = install::findRelease(words[1]);
-        if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
-        for (const install::MediaFile& f : install::requiredFiles(*d))
+        const install::ReleaseDefinition& d = releaseFor(words[1], force);
+        for (const install::MediaFile& f : install::requiredFiles(d))
             host::print("{} {} {} {}\n", f.name, f.sha256, f.bytes, f.url);
         host::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
-        host::print("disk size: {}\n", megabytes(newDiskBytes(*d)));
+        host::print("disk size: {}\n", megabytes(newDiskBytes(d)));
         return;
     }
     if (words.size() == 2 && eq(words[0], "programs")) {
         // The licensed programs the release installs after SSP, and the
         // ones it cannot, with the reason.
-        const install::ReleaseDefinition* d = install::findRelease(words[1]);
-        if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
-        if (d->programs.empty()) host::print("{} installs the base SSP only\n", d->id);
-        for (const install::LicensedProgram& p : d->programs)
+        const install::ReleaseDefinition& d = releaseFor(words[1], force);
+        if (d.programs.empty()) host::print("{} installs the base SSP only\n", d.id);
+        for (const install::LicensedProgram& p : d.programs)
             if (p.skipped.empty())
                 host::print("installs  {}{}\n", p.name, p.substitution.empty() ? "" : ": " + p.substitution);
-        for (const install::LicensedProgram& p : d->programs)
+        for (const install::LicensedProgram& p : d.programs)
             if (!p.skipped.empty()) host::print("skips     {}: {}\n", p.name, p.skipped);
         return;
     }
     if (words.size() == 2 && eq(words[0], "check")) {
-        checkInstalled(words[1], verbose, offline);
+        checkInstalled(releaseFor(words[1], force), verbose, offline);
         return;
     }
     if (words.size() != 1) throw MonitorError(usage);
 
     if (eq(words[0], "list")) {
         std::size_t idWidth = 2, titleWidth = 5;
-        for (const install::ReleaseDefinition& d : install::releases()) {
-            idWidth = std::max(idWidth, d.id.size());
-            titleWidth = std::max(titleWidth, d.title.size());
+        for (const install::ReleaseDefinition* d : install::workingReleases()) {
+            idWidth = std::max(idWidth, d->id.size());
+            titleWidth = std::max(titleWidth, d->title.size());
         }
-        host::print("{:<{}} | {:<{}} | {:<7} | {}\n", "id", idWidth, "title", titleWidth, "status", "programs");
-        for (const install::ReleaseDefinition& d : install::releases()) {
+        host::print("{:<{}} | {:<{}} | {}\n", "id", idWidth, "title", titleWidth, "programs");
+        for (const install::ReleaseDefinition* d : install::workingReleases()) {
             std::size_t skipped = 0;
-            for (const install::LicensedProgram& p : d.programs) skipped += p.skipped.empty() ? 0 : 1;
-            host::print("{:<{}} | {:<{}} | {:<7} | {} installed, {} skipped\n", d.id, idWidth, d.title, titleWidth,
-                       d.status == install::ReleaseStatus::Works ? std::string("works") : "blocked: " + d.blockedBy,
-                       d.programs.size() - skipped, skipped);
+            for (const install::LicensedProgram& p : d->programs) skipped += p.skipped.empty() ? 0 : 1;
+            host::print("{:<{}} | {:<{}} | {} installed, {} skipped\n", d->id, idWidth, d->title, titleWidth,
+                       d->programs.size() - skipped, skipped);
         }
         host::print("programs: installed after SSP; 'autoinstall programs <release>' lists them and the skips\n");
         host::print("media cache: {}\n", autoinstallCacheFolder());
         return;
     }
 
-    const install::ReleaseDefinition& d = releaseFor(words[0]);
+    const install::ReleaseDefinition& d = releaseFor(words[0], force);
     AutoInstallTarget target(*this);
     if (downloadOnly) {
         install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), offline);
@@ -609,10 +614,7 @@ std::string SimulatorSession::autoInstallDisk(const std::string& named) const
 void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk,
                                         bool force) const
 {
-    if (d.status == install::ReleaseStatus::Blocked && !force)
-        throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d.title,
-                                       d.blockedBy, d.id),
-                           fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
+    if (d.status == install::ReleaseStatus::Blocked && !force) unknownRelease(d.id);
     if (microcodeCsp(d) && d.setup.empty())
         throw MonitorError(fmt::format("{} has no CSP setup steps yet and cannot be installed", d.id));
     if (!configuration::ModelTable::isKnown(d.model) ||
@@ -732,7 +734,7 @@ void SimulatorSession::setReleaseMachine(const install::ReleaseDefinition& d,
 
 AutoInstallPlan SimulatorSession::planAutoInstall(const std::string& release, const std::string& disk) const
 {
-    const install::ReleaseDefinition& d = releaseFor(release);
+    const install::ReleaseDefinition& d = releaseFor(release, false);
     AutoInstallPlan plan;
     const std::string cache = autoinstallCacheFolder();
     for (const install::MediaFile& f : d.files) plan.files.push_back({f.name, install::MediaCache::holds(cache, f)});
@@ -764,7 +766,7 @@ AutoInstallPlan SimulatorSession::planAutoInstall(const std::string& release, co
 
 AutoInstallResult SimulatorSession::autoInstall(const AutoInstallRequest& request)
 {
-    const install::ReleaseDefinition& d = releaseFor(request.release);
+    const install::ReleaseDefinition& d = releaseFor(request.release, request.force);
     checkInstallable(d, request.disk, request.force);
     const std::string disk = autoInstallDisk(request.disk);
     std::error_code ec;
@@ -915,10 +917,9 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
 // IPL sign-on as the installation's last one did, and the engine runs the
 // success check, the program checks and the shutdown: the same steps, the
 // same expected messages, the same failure report.
-void SimulatorSession::checkInstalled(const std::string& id, bool verbose, bool offline)
+void SimulatorSession::checkInstalled(const install::ReleaseDefinition& release, bool verbose, bool offline)
 {
-    const install::ReleaseDefinition* d = install::findRelease(id);
-    if (d == nullptr) throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them");
+    const install::ReleaseDefinition* d = &release;
     if (definition_.volumePath.empty())
         throw MonitorError("autoinstall check: no fixed disk is attached; use 'attach disk0 <image>'");
     AutoInstallTarget target(*this);

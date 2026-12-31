@@ -411,6 +411,7 @@ void SimulatorSession::executeTokensCore(const Args& a)
     if ((verb == "attach" || verb == "detach") && !(verb == "attach" && object == "tu")) { media(a); return; }
     if (verb == "create") { createMedia(a); return; }
     if (verb == "autoinstall") { autoinstall(a); return; }
+    if (verb == "savf") { saveFileCommand(a); return; }
     if (verb == "trace" && !machineConstructed()) {
         if (object == "workstation" || object == "wscontract")
             throw MonitorError(fmt::format("'trace {}' requires a constructed machine; use 'ipl pause' first", object));
@@ -1746,20 +1747,27 @@ void SimulatorSession::reportVolume(const std::string& path)
                fileName(path), disk->sectorCount(), system.size(), user.size());
 }
 
+namespace {
+
+std::string replayText(const EmulatorConfig& definition)
+{
+    try {
+        return ConfigurationRenderer::renderReplay(definition);
+    } catch (const std::invalid_argument& e) {
+        throw MonitorError(e.what());
+    }
+}
+
+}  // namespace
+
 void SimulatorSession::saveConfig(const Args& a)
 {
     if (a.size() < 3 || a.size() > 4 || !eq(a[1], "config") || (a.size() == 4 && !eq(a[3], "--force")))
         throw MonitorError("save config stdout|<file> [--force]");
 
-    std::string replay;
-    try {
-        replay = ConfigurationRenderer::renderReplay(definition_);
-    } catch (const std::invalid_argument& e) {
-        throw MonitorError(e.what());
-    }
     if (eq(a[2], "stdout")) {
         if (a.size() != 3) throw MonitorError("save config stdout");
-        host::print("{}", replay);
+        host::print("{}", replayText(definition_));
         return;
     }
 
@@ -1773,7 +1781,12 @@ void SimulatorSession::saveConfig(const Args& a)
         host::print("save config cancelled\n");
         return;
     }
+    writeConfig(path);
+}
 
+void SimulatorSession::writeConfig(const std::string& path) const
+{
+    const std::string replay = replayText(definition_);
     std::filesystem::path directory = std::filesystem::path(path).parent_path();
     if (directory.empty()) directory = std::filesystem::current_path();
     if (!std::filesystem::is_directory(directory))

@@ -20,7 +20,7 @@ namespace sim36::install {
 
 enum class ReleaseStatus {
     Works,     // the definition reaches its success check on SIM/36 today
-    Blocked,   // a known emulator gap stops it; `blockedBy` names the item
+    Blocked,   // not proven, `blockedBy` says why: not listed, and only `--force` installs it
 };
 
 // One file fetched from the network.
@@ -248,6 +248,8 @@ std::vector<MediaFile> requiredFiles(const ReleaseDefinition& d);
 
 const std::vector<ReleaseDefinition>& releases();
 const ReleaseDefinition* findRelease(const std::string& id);
+// The releases that work: what `autoinstall list` and the completion show.
+std::vector<const ReleaseDefinition*> workingReleases();
 const char* statusName(ReleaseStatus s);
 
 // The `set machine model` names a definition may use.

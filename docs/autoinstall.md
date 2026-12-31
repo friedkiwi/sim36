@@ -28,25 +28,20 @@ answers.
 
 ```text
 sim36> autoinstall list
-id   | title                                                    | status  | programs
-r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
+id   | title                                                    | programs
+r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | 4 installed, 3 skipped
 ...
-r5.1 | System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch) | works   | 16 installed, 8 skipped
+r5.1 | System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch) | 16 installed, 8 skipped
 ...
-r5.1-csp | System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch), microcode 5362 | works   | ...
+r5.1-csp | System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch), microcode 5362 | ...
 ```
 
 An id that ends in `-csp` installs on a 5362 that runs IBM's own CSP
 microcode; see [Installing on the microcode CSP](#installing-on-the-microcode-csp).
 
-The third column says whether the release installs on this build of SIM/36.
-The fourth counts the licensed programs it installs after SSP and the ones it
-skips; `autoinstall programs <release>` names them, with the reason for each
-skipped one.
-`works` means the installation reaches its success check. `blocked:` names
-the emulator gap that stops it today, and the pull request or work item that
-closes it. `autoinstall` refuses a blocked release. To see how far it gets,
-add `--force`: the installation stops where it fails and reports the step.
+The third column counts the licensed programs it installs after SSP and the
+ones it skips; `autoinstall programs <release>` names them, with the reason
+for each skipped one.
 
 | id | Release | Media (bitsavers) | Machine model | Install time |
 |---|---|---|---|---|
@@ -81,12 +76,12 @@ sim36> create disk0 ssp51-5362.img 60M
 sim36> autoinstall r5.1-csp
 ```
 
-| id | Release | Setup diskettes | State |
+| id | Release | Setup diskettes | Licensed programs |
 |---|---|---|---|
+| `r5-csp` | as `r5` | DSKT01-03 of Release 5.10, in the same file (it has no complete 5.00 set) | those of `r5` except external disk support: SSP asks a 5362 for feature 6267, whose diskette is not on bitsavers |
 | `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5` except DisplayWrite/36 (SSP 5.1 stops at SYS-1305 with the R5 M0 diskettes) and external disk support: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
-| `r5-csp` | as `r5` | the same DSKT01-03 of Release 5.10 (the file has no complete 5.00 set) | blocked: no confirmed installation yet; it leaves external disk support out |
 | `r4-csp` | SSP R4 M0, from `System/S36_R04.zip`, as `r4` | DSKT01-03 of Release 4.00, in the same file | the licensed programs of `r4`; the machine gets 1024K of main storage (this setup's storage test stops at 2048K) |
-| `r3-csp`, `r2-csp` | as `r3` and `r2` | | blocked: no confirmed installation yet |
+| `r2-csp` | as `r2`, with the 5362's DSKT02 (`System/DSKT/S36_1016.IMD`) for the 5360's | DSKT01-03 of Release 3.00, from `System/S36_R03.zip`: Release 2's own offer no customer setup | the licensed programs of `r2`. SSP reports the two microcode levels at the Reload (SYS-3922) and goes on |
 
 `r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
 SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364, so the two sets of
@@ -506,14 +501,13 @@ autoinstall list
 autoinstall media <release>
 autoinstall programs <release>
 autoinstall check <release> [--verbose]
-autoinstall <release> [--yes] [--force] [--offline] [--download-only] [--verbose] [--check]
+autoinstall <release> [--yes] [--offline] [--download-only] [--verbose] [--check]
 set autoinstall cache <dir>|default
 ```
 
 | Option | Effect |
 |---|---|
 | `--yes` | Erase a disk that holds data and reset a constructed machine without asking. |
-| `--force` | Try a release whose status is `blocked`. |
 | `--offline` | Never download; the cache must already hold the files. |
 | `--download-only` | Download and verify the media, and stop. |
 | `--verbose` | Report every key, typed field and inserted volume. |
@@ -548,8 +542,11 @@ A `-csp` variant is not written out again. `withCsp()` makes it from a
 release's definition and a `CspRoute`: the setup diskettes, the setup's steps,
 the disk sizes, and what the route answers or leaves out differently. The
 variant's id, title, model, firmware and shutdown follow from that, and its
-waits are three times as long. A variant that isn't confirmed yet is `Blocked` with the
-reason, and may leave its setup empty.
+waits are three times as long.
+
+A definition whose installation isn't proven yet has the status `Blocked` and
+a reason; a `-csp` one may leave its setup empty. Only `Works` releases are
+listed and installed.
 
 The unit tests check every definition. For example, each volume must have a
 source, each file a well-formed pin, and each model must exist. CI

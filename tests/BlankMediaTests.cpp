@@ -326,6 +326,23 @@ TEST_CASE("create: an existing file or an occupied slot is refused from a comman
     CHECK(session.definition().diskettePath == floppy);
 }
 
+TEST_CASE("create: an image that another emulator has attached is not overwritten")
+{
+    ScratchDir dir;
+    const std::string path = dir / "busy.img";
+    BlankMedia::writeDisk(path, 20 * BlankMedia::kMegabyte, false);
+    SimulatorSession session;
+    {
+        const sim36::storage::DiskBackend other(path, sim36::storage::VolumeMode::ReadWrite);
+        std::string why;
+        CHECK(BlankMedia::inUse(path, why));
+        const std::string text = message([&] { session.execute("create disk0 \"" + path + "\" 20M --yes"); });
+        CHECK(text.find("attached by another emulator") != std::string::npos);
+    }
+    std::string why;
+    CHECK_FALSE(BlankMedia::inUse(path, why));
+}
+
 TEST_CASE("create: argument errors name the fix")
 {
     ScratchDir dir;
