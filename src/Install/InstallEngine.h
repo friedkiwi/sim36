@@ -11,6 +11,8 @@
 //   - stops on a SYS-nnnn message the definition does not expect, on a
 //     machine check, on the machine stopping when it should run, and on the
 //     step's timeout, reporting the step, W1's text and a hint.
+// While a microcode-CSP release's setup steps run, only the machine checks,
+// stops and timeouts apply.  On that CSP a failure also names the SRC.
 #pragma once
 
 #include <map>
@@ -170,15 +172,29 @@ private:
     struct Abort {
         std::string reason, hint;
     };
+    // The microcode CSP powered the machine off during the shutdown: the
+    // rest of the shutdown's screens will not come.
+    struct PoweredOff {};
+    enum class Stage { Setup, Install, Shutdown };
     InstallFailure runSteps(const std::vector<Step>& first, const char* firstLabel, bool programChecks,
-                            bool verifyInstalled);
+                            bool verifyInstalled, bool withSetup);
     void runStep(const Step& s);
     void waitFor(const Step& s);
+    void waitForSrc(const Step& s);
+    // Throws Abort on a new machine check, and on a stopped machine unless
+    // `mayStop`; PoweredOff when the shutdown has powered it off.
+    void checkMachine(const MachineCondition& c, bool mayStop) const;
+    bool poweredOff(const MachineCondition& c) const;
+    // After a Load or IPL; `before` is W1's text from before it.
+    void loaded(const std::string& before);
+    // Whether W1 still shows the text from before the last Load.
+    bool stale(const std::string& text);
     // Every wait of the engine: throws host::Cancelled once cancelled.
     void pause(int milliseconds);
     void checkCancelled() const;
-    // One poll while waiting: false when nothing was done.  Throws Abort.
-    bool service(const ScreenSnapshot& snap, bool expectRunning);
+    // One poll while waiting: false when nothing was done.  Throws as
+    // checkMachine does.
+    bool service(const ScreenSnapshot& snap, const MachineCondition& c, bool mayStop);
     void send(const std::string& key);
     // A settled W1 the guest invites input on.  Throws Abort.
     ScreenSnapshot invitedScreen();
@@ -198,6 +214,10 @@ private:
     std::map<std::string, std::string> volumes_;
     std::string inserted_;            // key of the volume in the drive
     std::string answeredScreen_;      // the screen the last responder or volume answer was for
+    // The microcode CSP is reset in place, so W1 keeps its last screen until
+    // the IPL writes to it.  Empty once W1 has changed.
+    std::string staleScreen_;
+    Stage stage_ = Stage::Install;
     int checkBaseline_ = 0;
     std::string currentStep_;
     bool verbose_ = false;
