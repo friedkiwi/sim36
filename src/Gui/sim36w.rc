@@ -485,7 +485,7 @@ BEGIN
     IDS_DRIVE_EMPTY "Empty"
     IDS_TOKEN_VARIABLE "Variable %1"
     IDS_TOKEN_FILE "File %1"
-    IDS_SNUSNU_JOIN "<a href=""https://github.com/friedkiwi/snusnu"">Join snusnu</a>"
+    IDS_SNUSNU_JOIN "<a href=""https://snusnu.crusty.computer"">Join snusnu</a>"
     IDS_WIZARD_RELEASE "SSP Release %1"
     IDS_CHOICE_AUTOMATIC "Automatic"
     IDS_CHOICE_ADVANCED36 "Advanced/36"
