@@ -1303,12 +1303,12 @@ TEST_CASE("twinax console host: an input record's fields by address")
     using Host = sim36::machine::TwinaxDisplayHost;
     Station s;
     ready(s);
-    const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1});
+    const auto c = Host::contents(s, {1, 1, 0xF1, 0x11, 6, 11, 0xD6, 0xD7, 0x11, 8, 11, 0xF1}, {});
     REQUIRE(c.size() == 2);
     CHECK(c[0].start == 5 * 80 + 10);
     CHECK(c[0].bytes == std::vector<uint8_t>{0xD6, 0xD7});
     CHECK(c[1].start == 7 * 80 + 10);
-    CHECK(Host::contents(s, {1, 1, 0xF1}).empty());
+    CHECK(Host::contents(s, {1, 1, 0xF1}, {}).empty());
 }
 
 TEST_CASE("twinax console host: a refused key shows its code, and the next input starts with Reset")
@@ -1361,6 +1361,22 @@ TEST_CASE("twinax console host: Enter with the field as the station shows it is 
     CHECK(host.repaints() == repaints + 1);
     f.station.receive(msg({Station::kPoll}));
     CHECK(host.repaints() == repaints + 1);
+}
+
+TEST_CASE("twinax console host: what the monitor types into the console's fields reaches the station")
+{
+    ConsoleFixture f;
+    sim36::machine::TwinaxDisplayHost host(f.station, f.backend);
+    ready(f.station);
+    f.station.receive(loadAddress(5, 0));
+    f.station.receive({Station::kWriteImmediateData, 0x01, 0x90, 0x24, 0x00, 0x00, 0x20});
+    f.station.receive(load(Station::kLoadCursorRegister, 5, 1));
+    f.station.receive(msg({Station::kPoll}));
+    REQUIRE(f.backend.console()->typeInto(6, 2, "18") != nullptr);
+    REQUIRE(f.backend.injectConsoleInput(0xF1));
+    std::vector<uint8_t> keys;
+    for (int i = 0; i < 4; i++) keys.push_back(f.station.receive(msg({Station::kAcknowledge})).at(1).data);
+    CHECK(keys == std::vector<uint8_t>{0x31, 0x38, 0x68, 0x00});
 }
 
 TEST_CASE("twinax console host: the data stream for a row")
