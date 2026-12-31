@@ -855,7 +855,7 @@ void SimulatorSession::setLine(const Args& a)
         "set line<n> sdlc|none | set line<n> snusnu on|<url>|off | "
         "set line<n> snusnu-token env:NAME|file:PATH|none | "
         "set line<n> snusnu-ca-file <path>|default | set line<n> snusnu-cp NETID.CP|CP|none | "
-        "set line<n> snusnu-partner NETID.NAME|none   (n = 1..8)";
+        "set line<n> snusnu-partner NETID.NAME|none|default   (n = 1..8)";
     const int number = CommandRegistry::commLineNumber(a[1]);
     need(a, 3, usage);
     const std::string id = "line" + std::to_string(number);
@@ -938,7 +938,7 @@ void SimulatorSession::setLine(const Args& a)
         }
     } else if (key == "snusnu-cp" || key == "snusnu-partner") {
         std::string& field = key == "snusnu-cp" ? line.snusnuLocalCp : line.snusnuPartner;
-        if (eq(value, "none")) field.clear();
+        if (key == "snusnu-cp" && eq(value, "none")) field.clear();
         else refuse(settings::snaNameRefusal(key, value, field), id + ": ");
     } else {
         throw MonitorError(usage);

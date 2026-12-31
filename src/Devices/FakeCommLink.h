@@ -49,6 +49,8 @@ public:
 
     // Queue an event as if it had arrived from the network.  Any thread.
     void inject(CommLinkEvent event);
+    // The local CP status() reports.
+    void setLocalCp(std::string name, bool autodetected);
     std::vector<Call> sent() const;
     void clearSent();
     std::size_t pendingEvents() const;
@@ -83,6 +85,8 @@ private:
     std::deque<CommLinkEvent> events_;
     std::vector<Call> calls_;
     FakeCommLink* peer_ = nullptr;
+    std::string localCp_;
+    bool localCpAutodetected_ = false;
     bool enabled_ = false;
     bool circuit_ = false;
     bool contacted_ = false;

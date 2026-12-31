@@ -133,8 +133,9 @@ std::string ConfigurationRenderer::renderDevices(const EmulatorConfig& c)
                          l.snusnuCaFile.empty() ? "(platform trust store)" : l.snusnuCaFile));
         line(fmt::format("    local CP             {}",
                          l.snusnuLocalCp.empty() ? "(from the guest's XID3)" : l.snusnuLocalCp));
-        line(fmt::format("    partner              {}",
-                         l.snusnuPartner.empty() ? "none (answer only)" : l.snusnuPartner));
+        const std::string partner = l.effectivePartner();
+        line(fmt::format("    partner              {}{}", partner.empty() ? "none (answer only)" : partner,
+                         l.snusnuPartner.empty() ? " (default)" : ""));
     }
     return w;
 }

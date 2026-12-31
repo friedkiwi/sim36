@@ -105,9 +105,13 @@ struct CommLinkStatus {
     bool contacted = false;     // contact() called on the open circuit
     std::string state;          // short human-readable state
     std::string localCp;        // NETID.CP this line presents, when known
+    bool localCpAutodetected = false;   // localCp came from the guest's XID3, not from snusnu-cp
     std::string partner;        // NETID.NAME of the circuit's partner, when known
     uint64_t piusSent = 0, piusReceived = 0;
     uint64_t bytesSent = 0, bytesReceived = 0;
+
+    // ", CP <name>[ (autodetected)]" and ", partner <name>", each when known.
+    std::string describeNames() const;
 };
 
 class CommLinkBackend {
