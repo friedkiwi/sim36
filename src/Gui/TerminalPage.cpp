@@ -48,6 +48,12 @@ HFONT terminalFont(const std::wstring& face, int height)
     return CreateFontIndirectW(&f);
 }
 
+int CALLBACK foundFont(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM there)
+{
+    *reinterpret_cast<bool*>(there) = true;
+    return 0;
+}
+
 }  // namespace
 
 TerminalPage::TerminalPage(Shell& shell, HWND parent, std::string station, StationSettings settings)
@@ -459,7 +465,14 @@ void TerminalPage::fitFont()
     if (font_ != nullptr && fittedRows_ == picture_.rows && fittedCols_ == picture_.cols) return;
     HDC dc = GetDC(window_);
     const int gap = std::max(2, MulDiv(4, dpi_, 96));
-    const std::wstring face = widen(settings_.font);
+    const std::wstring face = widen(settings_.chosenFont([dc](const std::string& name) {
+        LOGFONTW f{};
+        f.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(f.lfFaceName, widen(name).c_str(), LF_FACESIZE);
+        bool there = false;
+        EnumFontFamiliesExW(dc, &f, foundFont, reinterpret_cast<LPARAM>(&there), 0);
+        return there;
+    }));
     int low = 4, high = std::max(5, height_ / std::max(picture_.rows, 1) + 1);
     const auto measure = [&](int size) {
         HFONT font = terminalFont(face, size);

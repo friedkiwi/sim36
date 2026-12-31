@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -70,7 +71,11 @@ struct StationSettings {
     enum Scheme { Standard, Green, Amber, Paper, kSchemes };
     static const Colours& scheme(int which);
 
-    std::string font = "Consolas";
+    // Empty: the first of defaultFonts() that is there.  Only the user names one.
+    std::string font;
+    static const std::vector<std::string>& defaultFonts();
+    // The font to use; `there` says whether the host has one.
+    std::string chosenFont(const std::function<bool(const std::string&)>& there) const;
     int points = 0;              // 0: as large as fits
     bool blockCursor = true;     // else an underline
     bool blinkingCursor = true;

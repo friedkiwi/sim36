@@ -148,6 +148,20 @@ const StationSettings::Colours& StationSettings::scheme(int which)
     return kColour[which >= 0 && which < kSchemes ? which : 0];
 }
 
+const std::vector<std::string>& StationSettings::defaultFonts()
+{
+    static const std::vector<std::string> fonts = {"IBM3270", "IBM 3270", "Cascadia Code", "Consolas", "Courier New"};
+    return fonts;
+}
+
+std::string StationSettings::chosenFont(const std::function<bool(const std::string&)>& there) const
+{
+    if (!font.empty()) return font;
+    const auto& all = defaultFonts();
+    const auto found = std::find_if(all.begin(), all.end(), there);
+    return found == all.end() ? all.back() : *found;
+}
+
 bool StationSettings::operator==(const StationSettings& o) const
 {
     return font == o.font && points == o.points && blockCursor == o.blockCursor && blinkingCursor == o.blinkingCursor &&

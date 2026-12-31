@@ -123,6 +123,8 @@ private:
         EnumFontFamiliesExW(dc, &any, addFont, reinterpret_cast<LPARAM>(&fonts), 0);
         ReleaseDC(window_, dc);
         for (const std::wstring& f : fonts) add(IDC_STATION_FONT, f);
+        // First, whatever the sorting.
+        SendDlgItemMessageW(window_, IDC_STATION_FONT, CB_INSERTSTRING, 0, reinterpret_cast<LPARAM>(text(IDS_CHOICE_DEFAULT).c_str()));
         for (int size : kSizes) add(IDC_STATION_SIZE, size == 0 ? text(IDS_STATION_FIT) : text(IDS_STATION_POINTS, std::to_wstring(size)));
         for (UINT id : {IDS_STATION_BLOCK, IDS_STATION_UNDERLINE}) add(IDC_STATION_CURSOR, text(id));
         for (int i = 0; i <= kCustom; ++i) add(IDC_STATION_SCHEME, text(static_cast<UINT>(IDS_STATION_SCHEME_FIRST + i)));
@@ -157,8 +159,9 @@ private:
         showing_ = true;
         const StationSettings& s = settings_;
         const std::wstring font = widen(s.font);
-        LRESULT at = SendDlgItemMessageW(window_, IDC_STATION_FONT, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
-                                         reinterpret_cast<LPARAM>(font.c_str()));
+        LRESULT at = 0;
+        if (!font.empty())
+            at = SendDlgItemMessageW(window_, IDC_STATION_FONT, CB_FINDSTRINGEXACT, 0, reinterpret_cast<LPARAM>(font.c_str()));
         // One that is not installed stays chosen.
         if (at == CB_ERR) at = SendDlgItemMessageW(window_, IDC_STATION_FONT, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(font.c_str()));
         choose(IDC_STATION_FONT, static_cast<int>(at));
@@ -293,7 +296,7 @@ private:
                 std::wstring name(static_cast<std::size_t>(SendDlgItemMessageW(window_, id, CB_GETLBTEXTLEN, static_cast<WPARAM>(at), 0)) + 1, L'\0');
                 SendDlgItemMessageW(window_, id, CB_GETLBTEXT, static_cast<WPARAM>(at), reinterpret_cast<LPARAM>(name.data()));
                 name.pop_back();
-                settings_.font = narrow(name);
+                settings_.font = at == 0 ? std::string() : narrow(name);
             } else if (id == IDC_STATION_SIZE) {
                 settings_.points = kSizes[at];
             } else if (id == IDC_STATION_CURSOR) {

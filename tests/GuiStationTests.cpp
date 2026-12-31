@@ -1,5 +1,6 @@
 // The GUI's per-user settings: station tabs and recent images; and the
 // diskette types Media > New offers.
+#include <algorithm>
 #include <doctest/doctest.h>
 
 #include <string>
@@ -92,6 +93,26 @@ TEST_CASE("station settings: what is wrong leaves the default")
     CHECK(StationSettings::fromText(s.text()) == s);
     CHECK(StationSettings::fromText("") == StationSettings());
     CHECK(StationSettings::fromText("size=900\ncolours=1 2\nfont=\nkey=zz\nkey=41 enter\nnonsense\n") == StationSettings());
+}
+
+TEST_CASE("station settings: the default font is the first one installed, and a chosen one stays")
+{
+    const auto has = [](std::vector<std::string> fonts) {
+        return [fonts](const std::string& f) { return std::find(fonts.begin(), fonts.end(), f) != fonts.end(); };
+    };
+    StationSettings s;
+    CHECK(s.chosenFont(has({"Courier New", "Consolas", "IBM 3270"})) == "IBM 3270");
+    CHECK(s.chosenFont(has({"IBM 3270", "IBM3270"})) == "IBM3270");
+    CHECK(s.chosenFont(has({"Consolas", "Cascadia Code"})) == "Cascadia Code");
+    CHECK(s.chosenFont(has({"Consolas"})) == "Consolas");
+    CHECK(s.chosenFont(has({})) == "Courier New");
+    // Saving other settings does not choose a font.
+    s.points = 12;
+    CHECK(StationSettings::fromText(s.text()).font.empty());
+    s.font = "Lucida Console";
+    CHECK(StationSettings::fromText(s.text()).chosenFont(has({"IBM3270"})) == "Lucida Console");
+    s.font = "Consolas";
+    CHECK(StationSettings::fromText(s.text()).chosenFont(has({"IBM3270"})) == "Consolas");
 }
 
 TEST_CASE("new medium: the diskette types offered, and the one for the machine")
