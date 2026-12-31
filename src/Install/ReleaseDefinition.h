@@ -60,6 +60,9 @@ enum class StepKind {
     // of every licensed program the definition installs, then press Enter;
     // done when W1 shows `text` (the configuration member menu).
     SelectPrograms,
+    // In console mode: read the console's message log until W1 shows `text`,
+    // with an Enter whenever the message-waiting light is on.
+    ReadMessages,
     PowerOff,        // stop the machine, as the operator powers it off after STOP SYSTEM
 };
 
@@ -67,7 +70,7 @@ struct Step {
     StepKind kind = StepKind::WaitScreen;
     std::string text;
     std::string value;
-    int timeoutSeconds = 0;   // WaitScreen / WaitStopped
+    int timeoutSeconds = 0;   // WaitScreen / WaitStopped / ReadMessages
     std::string what;         // the progress line; empty for none
 };
 

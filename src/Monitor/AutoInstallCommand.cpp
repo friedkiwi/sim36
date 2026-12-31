@@ -191,6 +191,16 @@ public:
         return invited;
     }
 
+    bool messageWaiting() override
+    {
+        bool on = false;
+        onGuest([this, &on] {
+            const host::WorkstationBackend* b = console();
+            on = b != nullptr && b->messageWaiting();
+        });
+        return on;
+    }
+
     void insertDiskette(const std::string& path) override
     {
         s_.executeTokens({"attach", "diskette0", path, s_.definition_.disketteReadOnly ? "ro" : "rw"});
