@@ -700,6 +700,20 @@ TEST_CASE("the microcode releases need the 5362 ROS and a disk a 5362 has")
     CHECK(d->setup.option == "1000");
     REQUIRE(d->volume("01") != nullptr);
     CHECK(d->volume("01")->member == "S36_R05/S36_144.IMD");
+    // Its programs are at R5 M1 where the 8-inch set has them, else declared
+    // substitutions.
+    for (const auto& v : std::map<std::string, std::string>{{"5727-UT1, 1", "234"}, {"5727-RG1, 1", "236"},
+                                                            {"5727-WS1, 1", "239"}, {"5727-WS1, 3", "237"},
+                                                            {"5727-SS1/FEAT-6001, 2", "241"}, {"5727-CB1, 1", "183"}}) {
+        INFO(v.first);
+        REQUIRE(d->volume(v.first) != nullptr);
+        CHECK(d->volume(v.first)->member == "S36_R05/S36_" + v.second + ".IMD");
+    }
+    for (const LicensedProgram& p : d->programs) {
+        INFO(p.name);
+        if (p.name.rfind("COBOL", 0) == 0) CHECK_FALSE(p.substitution.empty());
+        if (p.name.rfind("RPG II", 0) == 0) CHECK(p.substitution.empty());
+    }
     // The setup's answers and diskettes, in order.
     std::vector<std::string> operatorDid;
     for (const Step& s : d->setup.steps)

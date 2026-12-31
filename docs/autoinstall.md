@@ -83,11 +83,12 @@ sim36> autoinstall r5.1-csp
 
 | id | Release | Setup diskettes | State |
 |---|---|---|---|
-| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | base SSP; no licensed program yet |
+| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5`: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
 | `r5-csp`, `r4-csp`, `r3-csp`, `r2-csp` | as `r5`, `r4`, `r3` and `r2` | | blocked: no confirmed installation yet |
 
 `r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
-SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364. `r1` has no `-csp`
+SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364, so the two sets of
+licensed programs differ too. `r1` has no `-csp`
 variant.
 
 What differs from the other releases:
@@ -111,10 +112,11 @@ What differs from the other releases:
 Leave `tape0` unattached: with a tape drive the setup shows another checkout
 menu, and `autoinstall` stops there.
 
-A disk doesn't record which CSP it was installed on. Afterwards, `ipl` in
-the same session starts it. For later sessions, keep the settings with `save
-config <file>`: with only `attach disk0` and `ipl`, the disk would start on
-the default CSP.
+**Save the configuration when the installation ends**: `save config <file>`.
+The disk doesn't record which CSP it was installed on. In the same session
+`ipl` starts it, and so does the saved configuration later. With only `attach
+disk0` and `ipl` in a new session SIM/36 uses the default CSP, and SSP stops
+with `invalid extended-control-storage function`, whatever the machine model.
 
 ## The licensed programs
 
