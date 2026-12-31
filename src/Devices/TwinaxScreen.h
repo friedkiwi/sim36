@@ -83,6 +83,7 @@ public:
     enum class Key {
         None, Character, Aid, Attention, SystemRequest, Reset, FieldExit, FieldPlus, FieldMinus, Tab, Backtab, Backspace,
         NewLine, Home, End, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
+        TextFunction,
     };
     static constexpr uint8_t kAidEnter = 0xF1, kAidHelp = 0xF3, kAidRollDown = 0xF4, kAidRollUp = 0xF5, kAidPrint = 0xF6,
                              kAidRecordBackspace = 0xF8, kAidClear = 0xBD, kAidAutoEnter = 0x3F;
@@ -97,7 +98,7 @@ public:
     };
     using TextKeys = std::function<TextAnswer(Key key, uint8_t value)>;
     void setTextKeys(TextKeys keys) { textKeys_ = std::move(keys); }
-    // `value` is Character's EBCDIC byte or Aid's AID.
+    // `value` is Character's EBCDIC byte, Aid's AID or TextFunction's letter.
     void operate(Key key, uint8_t value = 0) { press({key, value}); }
     // Put the cursor on a cell, as the cursor keys would.
     void pointTo(int position)
@@ -166,6 +167,7 @@ private:
     int homePosition() const;
 
     // The keyboard.
+    static KeyMeaning textFunctionKey(char letter);
     static KeyMeaning typewriterKey(uint8_t code, bool shift, bool lock, bool command);
     static KeyMeaning enhancedKey(uint8_t code, bool shift, bool lock, bool alt);
     bool shiftKey(uint8_t code);

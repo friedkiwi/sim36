@@ -153,6 +153,7 @@ add_library(sim36core STATIC
     src/Firmware/FirmwareTable.cpp
     src/Host/ConsoleDisplay.cpp
     src/Host/ConsoleTextEditing.cpp
+    src/Host/ConsoleTextFunctions.cpp
     src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp

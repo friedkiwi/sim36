@@ -34,6 +34,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Host/DataStream5250.h"
@@ -193,7 +194,11 @@ public:
     enum class TextKey {
         Character, Return, Tab, Backtab, Backspace, Delete, Insert, Home, End, NewLine, Up, Down, Left, Right,
         Aid,   // `value` is the AID; none in the answer: the key stays here
+        Function,   // `value` is the letter pressed with Cmd, one of kTextFunctions
     };
+    // Bold, center, half index down, end of an attribute, next stop code,
+    // page end, stop code, underline, word underline, half index up.
+    static constexpr std::string_view kTextFunctions = "BCHJNPSUWY";
     // The AID the key sends or the operator error it is, or neither.
     struct TextAnswer {
         uint8_t aid = 0;
@@ -307,6 +312,13 @@ private:
     TextAnswer tabText(bool back);
     TextAnswer moveInText(TextKey key);
     void cursorAfterWrap();
+
+    // ConsoleTextFunctions.cpp
+    bool textSeeking() const;
+    uint8_t requiredReturn() const;
+    TextAnswer findInText(uint8_t value);
+    TextAnswer typeTextAttribute(uint8_t value);
+    TextAnswer textFunction(char letter);
 
     std::vector<uint8_t> textScreenImage(bool keyboardUnlocked) const;
     std::vector<uint8_t> readTextScreen(uint8_t aid) const;

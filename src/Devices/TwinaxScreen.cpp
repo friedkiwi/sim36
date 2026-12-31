@@ -605,6 +605,9 @@ uint8_t letter(char c, bool upper)
 
 }  // namespace
 
+// Cmd and a letter.
+TwinaxScreen::KeyMeaning TwinaxScreen::textFunctionKey(char c) { return {Key::TextFunction, static_cast<uint8_t>(c - 'a' + 'A')}; }
+
 // The 122-key typewriter keyboard (identification 02 or 0A): one code a key
 // position, the digit row from 31, the rows of letters from 21, 11 and 01.
 // The command keys are 6F and a digit-row key.
@@ -615,6 +618,9 @@ TwinaxScreen::KeyMeaning TwinaxScreen::typewriterKey(uint8_t code, bool shift, b
         if (code >= 0x31 && code <= 0x3C) return {Key::Aid, functionAid(code - 0x30 + (shift ? 12 : 0))};
         if (code == 0x3D && shift) return {Key::Aid, kAidClear};
         if (code == 0x6D) return {Key::Home};
+        if (code >= 0x21 && code <= 0x2A) return textFunctionKey(kTopRow[code - 0x21]);
+        if (code >= 0x11 && code <= 0x19) return textFunctionKey(kMiddleRow[code - 0x11]);
+        if (code >= 0x01 && code <= 0x07) return textFunctionKey(kBottomRow[code - 0x01]);
         return {Key::Undefined, 3};
     }
     if (code >= 0x31 && code <= 0x3C) {
@@ -692,6 +698,8 @@ TwinaxScreen::KeyMeaning TwinaxScreen::enhancedKey(uint8_t code, bool shift, boo
     if (alt) {
         if (code == 0x07) return {Key::Aid, kAidHelp};
         if (code == 0x67) return {Key::Dup};
+        for (const Typing& k : kLetters)
+            if (k.code == code) return textFunctionKey(k.low);
         return {Key::Undefined, 3};
     }
     for (const Typing& k : kLetters)
@@ -799,6 +807,7 @@ void TwinaxScreen::press(const KeyMeaning& k)
     default: break;
     }
     if (text_) return textKey(k);
+    if (k.key == Key::TextFunction) return operatorError(3);
     const int width = cols();
     switch (k.key) {
     case Key::Up: move(cursor_ - width); return;

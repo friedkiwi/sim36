@@ -125,7 +125,19 @@ own. A key does one thing, and a function can have several keys.
 | Alt+F1, Ctrl+P, Pause | Help, Print, Clear |
 | Alt+Insert, Alt+End | Dup, Erase Input |
 | Alt+B, Alt+U, Alt+W, Alt+J | In DisplayWrite/36: bold, underline, word underline, end of these |
-| Alt+S, Alt+P | In DisplayWrite/36: stop code, page end |
+| Alt+Y, Alt+H | In DisplayWrite/36: half a line up, half a line down |
+| Alt+C | In DisplayWrite/36: center the line |
+| Alt+S, Alt+N, Alt+P | In DisplayWrite/36: stop code, next stop code, page end |
+| Alt+T | In DisplayWrite/36: show the codes in the text, or only the one at the cursor |
+
+In DisplayWrite/36:
+
+- Bold and underline together: press the second key on the first one's place
+  in the text, the blank before the word.
+- Superscript is Alt+Y, the text, Alt+H. Subscript is Alt+H, the text, Alt+Y.
+  They and the word underline are not seen on the display, only in print.
+- While a block is marked for Move or Copy, a character moves the cursor to
+  the next one like it.
 
 Each station's tab has a toolbar with Attn, SysRq, Reset, Field Exit and
 Cancel. Cancel is PF19, the command key SSP's displays give it.

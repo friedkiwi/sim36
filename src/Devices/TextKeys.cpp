@@ -29,6 +29,7 @@ std::optional<host::ConsoleDisplay::TextKey> textKey(TwinaxScreen::Key key)
     case From::Left: return To::Left;
     case From::Right: return To::Right;
     case From::Aid: return To::Aid;
+    case From::TextFunction: return To::Function;
     default: return std::nullopt;
     }
 }

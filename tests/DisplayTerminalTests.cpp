@@ -380,6 +380,24 @@ TEST_CASE("display terminal: the text screen's functions for Cmd and a letter")
     CHECK(p.cells[2 * 80 + 2].look.underline);
     CHECK_FALSE(p.cells[2 * 80 + 4].look.underline);
     CHECK_FALSE(d.terminal.textFunction('Q'));
+
+    // Bold and underline together.
+    d.terminal.pointTo(2 * 80 + 1);
+    CHECK(d.terminal.textFunction('B'));
+    const DisplayTerminal::Look both = d.terminal.picture().cells[2 * 80 + 2].look;
+    CHECK(both.underline);
+    CHECK(both.color == DisplayTerminal::Color::White);
+
+    // A control character's code is shown at the cursor, or everywhere.
+    CHECK(d.terminal.textFunction('Y'));
+    CHECK(d.terminal.picture().cells[2 * 80 + 2].code == 0);
+    d.terminal.key(Key::Left);
+    CHECK(d.terminal.picture().cells[2 * 80 + 2].code == 0x09);
+    d.terminal.key(Key::Right);
+    CHECK(d.terminal.textFunction('T'));
+    CHECK(d.terminal.picture().cells[2 * 80 + 2].code == 0x09);
+    CHECK(d.terminal.textFunction('T'));
+    CHECK(d.terminal.picture().cells[2 * 80 + 2].code == 0);
     CHECK(d.terminal.textFunction('P'));
     REQUIRE_FALSE(d.sent.empty());
     CHECK(d.last()[2] == 0xE7);
