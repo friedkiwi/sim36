@@ -1,5 +1,7 @@
 #include "Gui/GuiIo.h"
 
+#include "Gui/PanicDialog.h"
+
 namespace sim36::gui {
 
 namespace {
@@ -59,22 +61,22 @@ std::string GuiIo::takeOutput()
     return std::exchange(output_, std::string());
 }
 
-std::optional<std::string> GuiIo::put(Question question)
+GuiIo::Question GuiIo::put(Question question)
 {
     const auto asked = std::make_shared<Question>(std::move(question));
     std::unique_lock<std::mutex> lock(gate_);
-    if (closed_ || window_ == nullptr) return std::nullopt;
+    if (closed_ || window_ == nullptr) return *asked;
     questions_.push_back(asked);
     PostMessageW(window_, WM_APP_QUESTION, 0, 0);
     answered_.wait(lock, [&] { return asked->answered || closed_; });
-    return asked->answer;
+    return *asked;
 }
 
 std::optional<std::string> GuiIo::ask(const std::string& question)
 {
     Question q;
     q.text = question;
-    return put(std::move(q));
+    return put(std::move(q)).answer;
 }
 
 bool GuiIo::confirm(const std::string& question)
@@ -82,7 +84,14 @@ bool GuiIo::confirm(const std::string& question)
     Question q;
     q.text = question;
     q.yesNo = true;
-    return put(std::move(q)).has_value();
+    return put(std::move(q)).answer.has_value();
+}
+
+std::optional<host::FaultReport> GuiIo::askFault()
+{
+    Question q;
+    q.fault = true;
+    return put(std::move(q)).report;
 }
 
 void GuiIo::put(TaskEvent event)
@@ -133,7 +142,10 @@ void GuiIo::answerQuestion(HWND owner)
         questions_.pop_front();
     }
     std::optional<std::string> answer;
-    if (q->yesNo) {
+    std::optional<host::FaultReport> report;
+    if (q->fault) {
+        report = askPanicDump(owner);
+    } else if (q->yesNo) {
         if (askYesNo(owner, widen(q->text))) answer = "y";
     } else if (const auto typed = askText(owner, widen(q->text))) {
         answer = narrow(*typed);
@@ -141,6 +153,7 @@ void GuiIo::answerQuestion(HWND owner)
     {
         std::lock_guard<std::mutex> lock(gate_);
         q->answer = answer;
+        q->report = report;
         q->answered = true;
     }
     answered_.notify_all();

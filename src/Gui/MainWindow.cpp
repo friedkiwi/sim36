@@ -126,7 +126,7 @@ bool MainWindow::create(int show, const std::wstring& file)
                     reinterpret_cast<UINT_PTR>(recentMenus_[drive]), text(IDS_RECENT).c_str());
         fillRecent(recentMenus_[drive], drive, false);
     }
-    stations_ = StationProfiles::fromText(readSettingText(kStations));
+    stations_ = StationSettings::fromText(readSettingText(kStations));
     accelerators_ = LoadAcceleratorsW(instance(), MAKEINTRESOURCEW(IDR_ACCELERATORS));
     window_ = CreateWindowExW(0, kClass, text(IDS_APP_TITLE).c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                               CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, menu_, instance(), this);
@@ -392,7 +392,7 @@ void MainWindow::syncTerminals(const std::vector<std::string>& stations)
             if (!(*have)->isConsole()) last = static_cast<std::size_t>(indexOf(*have));
             continue;
         }
-        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i], stations_.of(stations[i]));
+        auto page = std::make_unique<TerminalPage>(*this, window_, stations[i], stations_);
         terminals_.push_back(page.get());
         // The console is the first station, so nothing is placed after it here.
         insertPage(stations[i] == "0.0" ? kConsoleTab : last, std::move(page));
@@ -734,16 +734,9 @@ void MainWindow::recentCommand(int drive, int at)
 
 void MainWindow::configureStations()
 {
-    std::vector<std::pair<std::string, std::wstring>> stations;
-    std::string shown;
-    for (const TerminalPage* t : terminals_) {
-        stations.emplace_back(t->station(), t->title());
-        if (pages_[static_cast<std::size_t>(std::max(0, shownPage()))].get() == t) shown = t->station();
-    }
-    if (!editStations(window_, stations_, stations, shown)) return;
+    if (!editStations(window_, stations_)) return;
     writeSettingText(kStations, stations_.text());
-    // The stations may have changed while the dialog was open.
-    for (TerminalPage* t : terminals_) t->setSettings(stations_.of(t->station()));
+    for (TerminalPage* t : terminals_) t->setSettings(stations_);
 }
 
 bool MainWindow::maySaveOver(const std::wstring& file)
@@ -850,7 +843,7 @@ void MainWindow::menuCommand(int id)
         break;
     case IDM_MACHINE_RESET: command("reset"); break;
     case IDM_MACHINE_PANIC:
-        if (askYesNo(window_, text(IDS_PANIC_CONFIRM))) leave(false, [this] { command("panic"); });
+        leave(false, [this] { command("panic"); });
         break;
     case IDM_DISKETTE_NEW:
     case IDM_TAPE_NEW: {

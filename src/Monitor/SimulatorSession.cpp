@@ -2024,18 +2024,22 @@ namespace sim36::monitor {
 void SimulatorSession::panic(const Args& a)
 {
     if (a.size() != 1) throw MonitorError("panic");
+    const bool running = monitor_ && monitor_->executionActive();
     if (monitor_) monitor_->stopExecutionForTeardown();
 
-    const std::string description = host::OperatorIo::current().ask("What happened?").value_or("");
-    const std::string reproduction = host::OperatorIo::current().ask("How can it be reproduced?").value_or("");
+    const std::optional<host::FaultReport> report = host::OperatorIo::current().askFault();
+    if (!report) {
+        if (running) monitor_->executeTokens({"start"});
+        return;
+    }
 
     std::vector<host::StationBackend*> backends;
     for (auto& kv : stationBackends_) backends.push_back(kv.second.get());
     std::vector<const host::Twx1Listener*> cables;
     for (const auto& cable : twx1_)
         if (cable) cables.push_back(cable.get());
-    std::string path = PanicDump::create(panicAnswer(description), panicAnswer(reproduction), definition_, machine_.get(),
-                                         pendingTrace_, backends, cables);
+    std::string path = PanicDump::create(panicAnswer(report->happened), panicAnswer(report->reproduction), definition_, machine_.get(),
+                                         pendingTrace_, backends, cables, report->file);
     host::print("panic dump created: {}\n", path);
     quitRequested_ = true;
 }

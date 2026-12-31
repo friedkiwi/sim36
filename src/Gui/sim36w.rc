@@ -599,7 +599,6 @@ BEGIN
     IDS_EXIT_RUNNING "The machine is running. Stop it?"
     IDS_NEW_SESSION "The session has ended. Start a new one?"
     IDS_FILE_STOPPED "The file was not read to its end:\n\n%1"
-    IDS_PANIC_CONFIRM "Write a panic dump and end the session?"
     IDS_FILTER_CONFIG "SIM/36 machines (*.sim)|*.sim|All files|*.*|"
     IDS_FILTER_DISKETTE "Diskette images|*.img;*.imd;*.ima|All files|*.*|"
     IDS_FILTER_TAPE "Tape images|*.tap|All files|*.*|"
@@ -634,41 +633,39 @@ BEGIN
     END
 END
 
-IDD_STATION DIALOGEX 0, 0, 420, 246
+IDD_STATION DIALOGEX 0, 0, 420, 225
 STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Station Configuration"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    LTEXT "&Station", IDC_STATIC, 7, 9, 40, 9
-    COMBOBOX IDC_STATION_WHICH, 50, 7, 136, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    GROUPBOX "Display", IDC_STATIC, 7, 25, 179, 97
-    LTEXT "&Font", IDC_STATIC, 14, 38, 34, 9
-    COMBOBOX IDC_STATION_FONT, 50, 36, 129, 200, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
-    LTEXT "Si&ze", IDC_STATIC, 14, 54, 34, 9
-    COMBOBOX IDC_STATION_SIZE, 50, 52, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "C&ursor", IDC_STATIC, 14, 70, 34, 9
-    COMBOBOX IDC_STATION_CURSOR, 50, 68, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "&Blinking cursor", IDC_STATION_BLINK, 50, 84, 129, 10
-    AUTOCHECKBOX "Column se&parators", IDC_STATION_SEPARATORS, 50, 96, 129, 10
-    AUTOCHECKBOX "Al&arm sound", IDC_STATION_ALARM, 50, 108, 129, 10
-    GROUPBOX "Colours", IDC_STATIC, 7, 125, 179, 93
-    LTEXT "Sc&heme", IDC_STATIC, 14, 138, 34, 9
-    COMBOBOX IDC_STATION_SCHEME, 50, 136, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    CONTROL "Green", 2720, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 155, 78, 13
-    CONTROL "White", 2721, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 170, 78, 13
-    CONTROL "Red", 2722, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 185, 78, 13
-    CONTROL "Turquoise", 2723, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 200, 78, 13
-    CONTROL "Yellow", 2724, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 155, 78, 13
-    CONTROL "Pink", 2725, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 170, 78, 13
-    CONTROL "Blue", 2726, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 185, 78, 13
-    CONTROL "Background", 2727, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 200, 78, 13
-    GROUPBOX "Keyboard", IDC_STATIC, 193, 4, 220, 214
-    CONTROL "", IDC_STATION_KEYS, WC_LISTVIEW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 200, 16, 206, 178
-    PUSHBUTTON "Add &Key...", IDC_STATION_ADD, 200, 198, 60, 14
-    PUSHBUTTON "&Clear Keys", IDC_STATION_CLEAR, 264, 198, 60, 14
-    PUSHBUTTON "&Reset to Defaults", IDC_STATION_RESET, 7, 225, 80, 14
-    DEFPUSHBUTTON "OK", IDOK, 309, 225, 50, 14
-    PUSHBUTTON "Cancel", IDCANCEL, 363, 225, 50, 14
+    GROUPBOX "Display", IDC_STATIC, 7, 4, 179, 97
+    LTEXT "&Font", IDC_STATIC, 14, 17, 34, 9
+    COMBOBOX IDC_STATION_FONT, 50, 15, 129, 200, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Si&ze", IDC_STATIC, 14, 33, 34, 9
+    COMBOBOX IDC_STATION_SIZE, 50, 31, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "C&ursor", IDC_STATIC, 14, 49, 34, 9
+    COMBOBOX IDC_STATION_CURSOR, 50, 47, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Blinking cursor", IDC_STATION_BLINK, 50, 63, 129, 10
+    AUTOCHECKBOX "Column se&parators", IDC_STATION_SEPARATORS, 50, 75, 129, 10
+    AUTOCHECKBOX "Al&arm sound", IDC_STATION_ALARM, 50, 87, 129, 10
+    GROUPBOX "Colours", IDC_STATIC, 7, 104, 179, 93
+    LTEXT "Sc&heme", IDC_STATIC, 14, 117, 34, 9
+    COMBOBOX IDC_STATION_SCHEME, 50, 115, 129, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "Green", 2720, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 134, 78, 13
+    CONTROL "White", 2721, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 149, 78, 13
+    CONTROL "Red", 2722, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 164, 78, 13
+    CONTROL "Turquoise", 2723, "Button", BS_OWNERDRAW | WS_TABSTOP, 14, 179, 78, 13
+    CONTROL "Yellow", 2724, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 134, 78, 13
+    CONTROL "Pink", 2725, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 149, 78, 13
+    CONTROL "Blue", 2726, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 164, 78, 13
+    CONTROL "Background", 2727, "Button", BS_OWNERDRAW | WS_TABSTOP, 98, 179, 78, 13
+    GROUPBOX "Keyboard", IDC_STATIC, 193, 4, 220, 193
+    CONTROL "", IDC_STATION_KEYS, WC_LISTVIEW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 200, 16, 206, 157
+    PUSHBUTTON "Add &Key...", IDC_STATION_ADD, 200, 177, 60, 14
+    PUSHBUTTON "&Clear Keys", IDC_STATION_CLEAR, 264, 177, 60, 14
+    PUSHBUTTON "&Reset to Defaults", IDC_STATION_RESET, 7, 204, 80, 14
+    DEFPUSHBUTTON "OK", IDOK, 309, 204, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 363, 204, 50, 14
 END
 
 IDD_STATION_KEY DIALOGEX 0, 0, 200, 52
@@ -678,6 +675,20 @@ FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
     EDITTEXT IDC_STATION_KEY, 7, 9, 186, 13, ES_CENTER | ES_READONLY
     PUSHBUTTON "Cancel", IDCANCEL, 143, 31, 50, 14
+END
+
+IDD_PANIC DIALOGEX 0, 0, 290, 166
+STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Panic Dump"
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    LTEXT "&What happened?", IDC_STATIC, 7, 7, 276, 9
+    EDITTEXT IDC_PANIC_HAPPENED, 7, 18, 276, 40, ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL
+    LTEXT "&How can it be reproduced?", IDC_STATIC, 7, 65, 276, 9
+    EDITTEXT IDC_PANIC_REPRODUCE, 7, 76, 276, 40, ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL | WS_VSCROLL
+    LTEXT "The session ends when the dump is saved.", IDC_STATIC, 7, 123, 276, 9
+    DEFPUSHBUTTON "&Save...", IDOK, 179, 145, 50, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 233, 145, 50, 14
 END
 
 IDD_NEW_DISKETTE DIALOGEX 0, 0, 290, 92
@@ -792,16 +803,15 @@ BEGIN
     IDS_DISKETTE_8_SINGLE "8-inch single-sided, %1K"
     IDS_DISKETTE_525 "5.25-inch, %1K"
     IDS_IS_FOLDER "%1 is a folder."
-    IDS_DISKETTE_USE_SAVE_8 "For saves. Drives of a 5360, 5362 or Advanced/36."
-    IDS_DISKETTE_USE_SAVE_525 "For saves. Drives of a 5363, 5364 or Advanced/36."
-    IDS_DISKETTE_USE_EXCHANGE_8 "To exchange files with other systems. Drives of a 5360, 5362 or Advanced/36."
-    IDS_DISKETTE_USE_EXCHANGE_525 "To exchange files with other systems. Drives of a 5363, 5364 or Advanced/36."
-    IDS_DISKETTE_USE_BASIC "To exchange files with older systems, such as a 3741. Drives of a 5360, 5362 or Advanced/36."
+    IDS_DISKETTE_USE_SAVE_8 "Used for saves, supported by 5360, 5362 and Advanced/36."
+    IDS_DISKETTE_USE_SAVE_525 "Used for saves, supported by 5363, 5364 and Advanced/36."
+    IDS_DISKETTE_USE_EXCHANGE_8 "Used to exchange files with other systems, supported by 5360, 5362 and Advanced/36."
+    IDS_DISKETTE_USE_EXCHANGE_525 "Used to exchange files with other systems, supported by 5363, 5364 and Advanced/36."
+    IDS_DISKETTE_USE_BASIC "Used to exchange files with older systems such as the 3741, supported by 5360, 5362 and Advanced/36."
     IDS_RECENT "&Recent"
     IDS_RECENT_CLEAR "&Clear List"
     IDS_RECENT_NONE "None"
     IDS_RECENT_GONE "%1 is not there."
-    IDS_STATION_ALL "All stations"
     IDS_STATION_FIT "Fit the window"
     IDS_STATION_POINTS "%1 points"
     IDS_STATION_BLOCK "Block"
@@ -830,7 +840,7 @@ BEGIN
     3943 "Field-"
     3944 "Error Reset"
     3945 "Attn"
-    3946 "Sys Req"
+    3946 "SysRq"
     3947 "Help"
     3948 "Print"
     3949 "Clear"
@@ -852,6 +862,13 @@ BEGIN
     3965 "Erase Input"
     3966 "Copy"
     3967 "Paste"
+    IDS_PANIC_FILE "sim36-panic-%1.zip"
+    IDS_FILTER_PANIC "Panic dumps (*.zip)|*.zip|"
+    IDS_BAR_ATTENTION "Attn"
+    IDS_BAR_SYSTEM_REQUEST "SysRq"
+    IDS_BAR_RESET "Reset"
+    IDS_BAR_FIELD_EXIT "Field Exit"
+    IDS_BAR_CANCEL "Cancel"
 END
 
 VS_VERSION_INFO VERSIONINFO

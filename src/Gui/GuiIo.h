@@ -37,6 +37,7 @@ public:
     bool interactive() const override { return true; }
     std::optional<std::string> ask(const std::string& question) override;
     bool confirm(const std::string& question) override;
+    std::optional<host::FaultReport> askFault() override;
     void taskBegan(host::TaskKind kind, const std::string& label) override;
     void taskAdvanced(const host::TaskProgress& progress) override;
     // The failure comes with the command's result.
@@ -51,11 +52,14 @@ private:
     struct Question {
         std::string text;
         bool yesNo = false;
+        bool fault = false;
         bool answered = false;
         std::optional<std::string> answer;
+        std::optional<host::FaultReport> report;
     };
 
-    std::optional<std::string> put(Question question);
+    // The question again, with its answer.
+    Question put(Question question);
     void put(TaskEvent event);
 
     std::mutex gate_;

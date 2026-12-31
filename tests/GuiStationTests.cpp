@@ -94,34 +94,6 @@ TEST_CASE("station settings: what is wrong leaves the default")
     CHECK(StationSettings::fromText("size=900\ncolours=1 2\nfont=\nkey=zz\nkey=41 enter\nnonsense\n") == StationSettings());
 }
 
-TEST_CASE("station profiles: a station follows all stations until it has its own")
-{
-    StationProfiles p;
-    StationSettings all;
-    all.points = 12;
-    p.set("", all);
-    CHECK(p.of("0.2").points == 12);
-    StationSettings own = all;
-    own.colours = StationSettings::scheme(StationSettings::Green);
-    p.set("0.2", own);
-    all.points = 16;
-    p.set("", all);
-    CHECK(p.of("0.2").points == 12);
-    CHECK(p.of("0.3").points == 16);
-
-    const StationProfiles again = StationProfiles::fromText(p.text());
-    CHECK(again.of("0.2") == own);
-    CHECK(again.of("0.0") == all);
-    CHECK(StationProfiles::fromText("").of("0.0") == StationSettings());
-
-    p.set("0.2", all);   // no difference is no setting
-    p.reset("");
-    CHECK(p.of("0.2") == StationSettings());
-    p.set("0.2", own);
-    p.reset("0.2");
-    CHECK(p.of("0.2") == StationSettings());
-}
-
 TEST_CASE("new medium: the diskette types offered, and the one for the machine")
 {
     const auto offered = offeredDiskettes();

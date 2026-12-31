@@ -96,12 +96,10 @@ gets what was written while it had no tab.
 
 ### Station Configuration
 
-Machine > Station Configuration, and the menu of a station's tab. For all
-stations or for one: the font and its size, the cursor, column separators, the
-alarm sound, the colours and the keys. A station without settings of its own
-follows all stations. Reset to Defaults gives a station those of all stations,
-and all stations the ones the program came with. The model and keyboard type
-of a station are the machine's, in the Configuration tab.
+Machine > Station Configuration, and the menu of a station's tab: the font and
+its size, the cursor, column separators, the alarm sound, the colours and the
+keys. All station tabs share them. The model and keyboard type of a station
+are the machine's, in the Configuration tab.
 
 ### Keys
 
@@ -115,12 +113,15 @@ own. A key does one thing, and a function can have several keys.
 | Keypad + and - | Field+ and Field- |
 | F1 to F12, with Shift | PF1 to PF12, PF13 to PF24 |
 | Page Up, Page Down | Roll Down, Roll Up |
-| Esc, Shift+Esc | Attn, Sys Req |
+| Esc, Shift+Esc | Attn, SysRq |
 | Left Ctrl, Ctrl+R | Error Reset |
 | Tab, Shift+Tab, Shift+Enter | next field, previous field, New Line |
 | Home, End | Home, end of the text in the field |
 | Alt+F1, Ctrl+P, Pause | Help, Print, Clear |
 | Alt+Insert, Alt+End | Dup, Erase Input |
+
+Each station's tab has a toolbar with Attn, SysRq, Reset, Field Exit and
+Cancel. Cancel is PF19, the command key SSP's displays give it.
 
 A Ctrl key counts when it is released with no other key in between. A click
 moves the cursor; dragging selects a rectangle for Ctrl+C. Ctrl+V types into
@@ -141,7 +142,9 @@ four digits at its right end, whichever tab is open.
 
 Toolbar: IPL (with IPL paused), Start, Stop, Reset, Diskette, Tape and, set
 apart, Panic. A button is off when its command would be refused. After a
-panic dump the GUI offers a new session. Function keys go to the terminal
+panic dump the GUI offers a new session. Panic, and `panic` in the monitor, has
+one dialog: what happened, how to reproduce it, and Save, which asks for the
+file. Cancel lets the machine run on. Function keys go to the terminal
 that has the focus. Stop also ends a long command such as `wait` or `step`.
 
 Diskette and Tape, in the toolbar and in the Media menu, have New: a file and

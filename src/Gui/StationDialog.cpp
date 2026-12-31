@@ -91,11 +91,7 @@ int CALLBACK addFont(const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM to)
 
 class Dialog {
 public:
-    Dialog(StationProfiles profiles, const std::vector<std::pair<std::string, std::wstring>>& stations, const std::string& station)
-        : profiles_(std::move(profiles)), stations_(stations), station_(station)
-    {
-        stations_.insert(stations_.begin(), {"", text(IDS_STATION_ALL)});
-    }
+    explicit Dialog(StationSettings settings) : settings_(std::move(settings)) {}
 
     static INT_PTR CALLBACK proc(HWND window, UINT message, WPARAM wp, LPARAM lp)
     {
@@ -110,7 +106,7 @@ public:
         return self != nullptr ? self->handle(message, wp, lp) : FALSE;
     }
 
-    const StationProfiles& profiles() const { return profiles_; }
+    const StationSettings& settings() const { return settings_; }
 
 private:
     HWND item(int id) const { return GetDlgItem(window_, id); }
@@ -120,14 +116,6 @@ private:
 
     void create()
     {
-        int at = 0;
-        for (std::size_t i = 0; i < stations_.size(); ++i) {
-            add(IDC_STATION_WHICH, stations_[i].second);
-            if (stations_[i].first == station_) at = static_cast<int>(i);
-        }
-        choose(IDC_STATION_WHICH, at);
-        station_ = stations_[static_cast<std::size_t>(at)].first;
-
         std::set<std::wstring> fonts;
         LOGFONTW any{};
         any.lfCharSet = DEFAULT_CHARSET;
@@ -164,11 +152,10 @@ private:
         show();
     }
 
-    // All of the station's settings.
     void show()
     {
         showing_ = true;
-        const StationSettings& s = profiles_.of(station_);
+        const StationSettings& s = settings_;
         const std::wstring font = widen(s.font);
         LRESULT at = SendDlgItemMessageW(window_, IDC_STATION_FONT, CB_FINDSTRINGEXACT, static_cast<WPARAM>(-1),
                                          reinterpret_cast<LPARAM>(font.c_str()));
@@ -188,7 +175,7 @@ private:
 
     void showColours() const
     {
-        const StationSettings& s = profiles_.of(station_);
+        const StationSettings& s = settings_;
         int scheme = 0;
         while (scheme < kCustom && StationSettings::scheme(scheme) != s.colours) ++scheme;
         choose(IDC_STATION_SCHEME, scheme);
@@ -199,15 +186,8 @@ private:
     void showKey(StationKey key) const
     {
         std::wstring names;
-        for (const KeyChord& c : profiles_.of(station_).keys.chords(key)) names += (names.empty() ? L"" : L", ") + chordName(c);
+        for (const KeyChord& c : settings_.keys.chords(key)) names += (names.empty() ? L"" : L", ") + chordName(c);
         ListView_SetItemText(item(IDC_STATION_KEYS), static_cast<int>(key) - 1, 1, names.data());
-    }
-
-    template <typename F> void change(F&& edit)
-    {
-        StationSettings s = profiles_.of(station_);
-        edit(s);
-        profiles_.set(station_, s);
     }
 
     StationKey selectedKey() const
@@ -224,13 +204,13 @@ private:
         prompt.function = stationKeyName(key);
         if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_STATION_KEY), window_, promptProc, reinterpret_cast<LPARAM>(&prompt)) != IDOK)
             return;
-        const StationKey had = profiles_.of(station_).keys.assigned(*prompt.chord);
+        const StationKey had = settings_.keys.assigned(*prompt.chord);
         if (had == key) return;
         if (had != StationKey::None && !askYesNo(window_, text(IDS_STATION_KEY_USED, stationKeyName(had)))) return;
         if (had == StationKey::None && shortcut(*prompt.chord) &&
             !askYesNo(window_, text(IDS_STATION_KEY_MENU, chordName(*prompt.chord))))
             return;
-        change([&](StationSettings& s) { s.keys.assign(*prompt.chord, key); });
+        settings_.keys.assign(*prompt.chord, key);
         showKey(key);
         if (had != StationKey::None) showKey(had);
     }
@@ -241,14 +221,12 @@ private:
         CHOOSECOLORW c{};
         c.lStructSize = sizeof c;
         c.hwndOwner = window_;
-        c.rgbResult = colorRef(profiles_.of(station_).colours[static_cast<std::size_t>(which)]);
+        c.rgbResult = colorRef(settings_.colours[static_cast<std::size_t>(which)]);
         c.lpCustColors = own;
         c.Flags = CC_RGBINIT | CC_FULLOPEN;
         if (!ChooseColorW(&c)) return;
-        change([&](StationSettings& s) {
-            s.colours[static_cast<std::size_t>(which)] =
-                static_cast<uint32_t>(GetRValue(c.rgbResult)) << 16 | static_cast<uint32_t>(GetGValue(c.rgbResult)) << 8 | GetBValue(c.rgbResult);
-        });
+        settings_.colours[static_cast<std::size_t>(which)] =
+            static_cast<uint32_t>(GetRValue(c.rgbResult)) << 16 | static_cast<uint32_t>(GetGValue(c.rgbResult)) << 8 | GetBValue(c.rgbResult);
         showColours();
     }
 
@@ -261,7 +239,7 @@ private:
         InflateRect(&box, -2, -2);
         RECT name = box;
         box.right = box.left + (box.bottom - box.top) * 2;
-        HBRUSH brush = CreateSolidBrush(colorRef(profiles_.of(station_).colours[which]));
+        HBRUSH brush = CreateSolidBrush(colorRef(settings_.colours[which]));
         FillRect(d.hDC, &box, brush);
         DeleteObject(brush);
         FrameRect(d.hDC, &box, GetSysColorBrush(COLOR_BTNSHADOW));
@@ -297,12 +275,12 @@ private:
         case IDC_STATION_CLEAR: {
             const StationKey key = selectedKey();
             if (key == StationKey::None) return TRUE;
-            change([&](StationSettings& s) { s.keys.clear(key); });
+            settings_.keys.clear(key);
             showKey(key);
             return TRUE;
         }
         case IDC_STATION_RESET:
-            profiles_.reset(station_);
+            settings_ = {};
             show();
             return TRUE;
         default: break;
@@ -311,49 +289,41 @@ private:
         if (code == CBN_SELCHANGE) {
             const int at = chosen(id);
             if (at < 0) return TRUE;
-            if (id == IDC_STATION_WHICH) {
-                station_ = stations_[static_cast<std::size_t>(at)].first;
-                show();
-            } else if (id == IDC_STATION_FONT) {
+            if (id == IDC_STATION_FONT) {
                 std::wstring name(static_cast<std::size_t>(SendDlgItemMessageW(window_, id, CB_GETLBTEXTLEN, static_cast<WPARAM>(at), 0)) + 1, L'\0');
                 SendDlgItemMessageW(window_, id, CB_GETLBTEXT, static_cast<WPARAM>(at), reinterpret_cast<LPARAM>(name.data()));
                 name.pop_back();
-                change([&](StationSettings& s) { s.font = narrow(name); });
+                settings_.font = narrow(name);
             } else if (id == IDC_STATION_SIZE) {
-                change([&](StationSettings& s) { s.points = kSizes[at]; });
+                settings_.points = kSizes[at];
             } else if (id == IDC_STATION_CURSOR) {
-                change([&](StationSettings& s) { s.blockCursor = at == 0; });
+                settings_.blockCursor = at == 0;
             } else if (id == IDC_STATION_SCHEME) {
-                if (at < kCustom) change([&](StationSettings& s) { s.colours = StationSettings::scheme(at); });
+                if (at < kCustom) settings_.colours = StationSettings::scheme(at);
                 showColours();
             }
         } else if (code == BN_CLICKED) {
             const bool on = IsDlgButtonChecked(window_, id) == BST_CHECKED;
-            change([&](StationSettings& s) {
-                if (id == IDC_STATION_BLINK) s.blinkingCursor = on;
-                else if (id == IDC_STATION_SEPARATORS) s.separators = on;
-                else if (id == IDC_STATION_ALARM) s.alarm = on;
-            });
+            if (id == IDC_STATION_BLINK) settings_.blinkingCursor = on;
+            else if (id == IDC_STATION_SEPARATORS) settings_.separators = on;
+            else if (id == IDC_STATION_ALARM) settings_.alarm = on;
         }
         return TRUE;
     }
 
-    StationProfiles profiles_;   // a copy: Cancel drops it
-    std::vector<std::pair<std::string, std::wstring>> stations_;
-    std::string station_;
+    StationSettings settings_;   // a copy: Cancel drops it
     HWND window_ = nullptr;
     bool showing_ = false;
 };
 
 }  // namespace
 
-bool editStations(HWND owner, StationProfiles& profiles, const std::vector<std::pair<std::string, std::wstring>>& stations,
-                  const std::string& station)
+bool editStations(HWND owner, StationSettings& settings)
 {
-    Dialog dialog(profiles, stations, station);
+    Dialog dialog(settings);
     if (DialogBoxParamW(instance(), MAKEINTRESOURCEW(IDD_STATION), owner, Dialog::proc, reinterpret_cast<LPARAM>(&dialog)) != IDOK)
         return false;
-    profiles = dialog.profiles();
+    settings = dialog.settings();
     return true;
 }
 

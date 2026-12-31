@@ -1,4 +1,4 @@
-// How a station's tab looks and what its keys do.  These are the user's own,
+// How the stations' tabs look and what their keys do.  These are the user's own,
 // not the machine's: they are kept per user, and not in the command file.
 #pragma once
 
@@ -85,24 +85,6 @@ struct StationSettings {
     std::string text() const;
     // A line it does not know, or that is wrong, leaves the default.
     static StationSettings fromText(const std::string& text);
-};
-
-// The settings of all stations, and of those that have their own.
-class StationProfiles {
-public:
-    // "" for all stations.
-    const StationSettings& of(const std::string& station) const;
-    // The same as all stations is no setting of its own.
-    void set(const std::string& station, const StationSettings& settings);
-    // A station goes back to those of all stations, these to the defaults.
-    void reset(const std::string& station);
-
-    std::string text() const;
-    static StationProfiles fromText(const std::string& text);
-
-private:
-    StationSettings all_;
-    std::map<std::string, StationSettings> own_;
 };
 
 }  // namespace sim36::gui

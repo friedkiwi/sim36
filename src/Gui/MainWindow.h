@@ -119,7 +119,7 @@ private:
     RecentMedia recent_[2];
     std::vector<std::string> offered_[2];   // by the menu filled last
     std::string drives_[2];       // what was in them at the last refresh
-    StationProfiles stations_;
+    StationSettings stations_;
     HACCEL accelerators_ = nullptr;
     HIMAGELIST images_ = nullptr;
     std::unique_ptr<SrcDisplay> src_;   // on the toolbar, at its right end

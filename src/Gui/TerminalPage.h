@@ -60,6 +60,9 @@ private:
     void drawCursor(HDC dc);
     void drawStatus(HDC dc);
     void fitFont();
+    void createBar();
+    void updateBar();
+    void barFont();
     COLORREF colour(std::size_t which) const;
     COLORREF background() const { return colour(StationSettings::kBackground); }
     // Between a colour and the background.
@@ -72,6 +75,9 @@ private:
     // A change has been posted and not yet drawn.
     std::shared_ptr<std::atomic<bool>> posted_ = std::make_shared<std::atomic<bool>>(false);
     HWND window_ = nullptr;
+    HWND bar_ = nullptr;     // the keys a PC keyboard has no obvious place for
+    HFONT barFont_ = nullptr;
+    int barHeight_ = 0;
     DisplayTerminal::Picture picture_;
     int dpi_ = 96;
 

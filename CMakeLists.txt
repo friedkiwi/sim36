@@ -377,6 +377,7 @@ if(WIN32)
         src/Gui/MonitorPage.cpp
         src/Gui/PagePainter.cpp
         src/Gui/PanelPage.cpp
+        src/Gui/PanicDialog.cpp
         src/Gui/PrintPreview.cpp
         src/Gui/PrintersPage.cpp
         src/Gui/RowList.cpp

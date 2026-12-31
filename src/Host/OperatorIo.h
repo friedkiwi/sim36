@@ -85,6 +85,13 @@ struct TaskProgress {
     std::string text;
 };
 
+// What the operator says about a fault.
+struct FaultReport {
+    std::string happened;
+    std::string reproduction;
+    std::string file;   // where the panic dump goes; empty: a new file in the temporary folder
+};
+
 class OperatorIo {
 public:
     virtual ~OperatorIo() = default;
@@ -104,6 +111,9 @@ public:
     virtual std::optional<std::string> ask(const std::string& question) = 0;
     // Yes or no.  Called only when interactive.
     virtual bool confirm(const std::string& question) = 0;
+    // For a panic dump; nullopt when the operator thinks better of it.  Two
+    // questions unless overridden, and no answer is an answer.
+    virtual std::optional<FaultReport> askFault();
 
     // One long-running task: it begins, advances and ends, all on the thread
     // that runs the command.  `label` names it in a few words ("5362 IPL

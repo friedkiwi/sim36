@@ -16,6 +16,20 @@ constexpr wchar_t kClass[] = L"Sim36Terminal";
 constexpr UINT WM_APP_SCREEN = WM_APP + 20;
 constexpr UINT_PTR kBlinkTimer = 1;
 
+// The toolbar's keys.  SSP's displays have Cancel on command key 19.
+struct BarKey {
+    int id;
+    UINT name;
+    StationKey key;
+};
+constexpr BarKey kBarKeys[] = {
+    {IDM_KEY_ATTENTION, IDS_BAR_ATTENTION, StationKey::Attention},
+    {IDM_KEY_SYSTEM_REQUEST, IDS_BAR_SYSTEM_REQUEST, StationKey::SystemRequest},
+    {IDM_KEY_RESET, IDS_BAR_RESET, StationKey::ErrorReset},
+    {IDM_KEY_FIELD_EXIT, IDS_BAR_FIELD_EXIT, StationKey::FieldExit},
+    {IDM_KEY_CANCEL, IDS_BAR_CANCEL, static_cast<StationKey>(static_cast<int>(StationKey::Function1) + 18)},
+};
+
 void fill(HDC dc, const RECT& r, COLORREF c)
 {
     SetBkColor(dc, c);
@@ -46,13 +60,14 @@ TerminalPage::TerminalPage(Shell& shell, HWND parent, std::string station, Stati
     c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     c.lpszClassName = kClass;
     RegisterClassExW(&c);
-    window_ = CreateWindowExW(0, kClass, L"", WS_CHILD | WS_TABSTOP, 0, 0, 0, 0, parent, nullptr, instance(), this);
+    window_ = CreateWindowExW(0, kClass, L"", WS_CHILD | WS_TABSTOP | WS_CLIPCHILDREN, 0, 0, 0, 0, parent, nullptr, instance(), this);
     // Called on the guest's thread, perhaps after this page has gone.
     terminal_ = std::make_shared<DisplayTerminal>([window = window_, posted = posted_] {
         if (!posted->exchange(true) && PostMessageW(window, WM_APP_SCREEN, 0, 0) == 0) *posted = false;
     });
     picture_ = terminal_->picture();
     dpi_ = dpiOf(parent);
+    createBar();
     attach();
 }
 
@@ -61,6 +76,48 @@ TerminalPage::~TerminalPage()
     DestroyWindow(window_);
     dropBitmap();
     if (font_ != nullptr) DeleteObject(font_);
+    DeleteObject(barFont_);
+}
+
+void TerminalPage::createBar()
+{
+    bar_ = CreateWindowExW(0, TOOLBARCLASSNAMEW, L"",
+                           WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NODIVIDER | CCS_NORESIZE | CCS_NOPARENTALIGN,
+                           0, 0, 0, 0, window_, nullptr, instance(), nullptr);
+    SendMessageW(bar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+    SendMessageW(bar_, TB_SETBITMAPSIZE, 0, MAKELPARAM(0, 0));
+    for (const BarKey& k : kBarKeys) {
+        const std::wstring name = text(k.name);
+        TBBUTTON t{};
+        t.iBitmap = I_IMAGENONE;
+        t.idCommand = k.id;
+        t.fsStyle = BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+        t.iString = reinterpret_cast<INT_PTR>(name.c_str());
+        SendMessageW(bar_, TB_ADDBUTTONSW, 1, reinterpret_cast<LPARAM>(&t));
+    }
+    barFont();
+}
+
+void TerminalPage::barFont()
+{
+    HFONT old = barFont_;
+    barFont_ = messageFont(dpi_);
+    SendMessageW(bar_, WM_SETFONT, reinterpret_cast<WPARAM>(barFont_), TRUE);
+    SendMessageW(bar_, TB_SETPADDING, 0, MAKELPARAM(MulDiv(12, dpi_, 96), MulDiv(6, dpi_, 96)));
+    SendMessageW(bar_, TB_AUTOSIZE, 0, 0);
+    if (old != nullptr) DeleteObject(old);
+    barHeight_ = HIWORD(SendMessageW(bar_, TB_GETBUTTONSIZE, 0, 0)) + MulDiv(4, dpi_, 96);
+    RECT r{};
+    GetClientRect(window_, &r);
+    MoveWindow(bar_, 0, 0, r.right, barHeight_, TRUE);
+}
+
+void TerminalPage::updateBar()
+{
+    const bool on = picture_.connected && !picture_.locked;
+    for (const BarKey& k : kBarKeys)
+        if ((SendMessageW(bar_, TB_ISBUTTONENABLED, static_cast<WPARAM>(k.id), 0) != 0) != on)
+            SendMessageW(bar_, TB_ENABLEBUTTON, static_cast<WPARAM>(k.id), MAKELPARAM(on, 0));
 }
 
 void TerminalPage::setSettings(StationSettings settings)
@@ -108,9 +165,17 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
 {
     switch (message) {
     case WM_APP_SCREEN: screenChanged(); return 0;
-    case WM_ERASEBKGND: return 1;
+    case WM_ERASEBKGND:
+        // The toolbar has its background from here.
+        if (WindowFromDC(reinterpret_cast<HDC>(wp)) != window_) {
+            RECT r{};
+            GetClientRect(bar_, &r);
+            FillRect(reinterpret_cast<HDC>(wp), &r, GetSysColorBrush(COLOR_BTNFACE));
+        }
+        return 1;
     case WM_PAINT: paint(); return 0;
     case WM_SIZE:
+        MoveWindow(bar_, 0, 0, LOWORD(lp), barHeight_, TRUE);
         dropBitmap();
         fittedRows_ = 0;
         redraw();
@@ -152,6 +217,13 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED: pressedAt_ = -1; return 0;
     case WM_CONTEXTMENU: contextMenu(lp); return 0;
     case WM_COMMAND:
+        for (const BarKey& k : kBarKeys)
+            if (LOWORD(wp) == k.id) {
+                SetFocus(window_);
+                reader_.reset();
+                perform(k.key);
+                return 0;
+            }
         switch (LOWORD(wp)) {
         case IDM_TERMINAL_COPY: copy(); break;
         case IDM_TERMINAL_PASTE: paste(); break;
@@ -318,6 +390,7 @@ void TerminalPage::screenChanged()
     if (hasSelection() && !std::equal(next.cells.begin(), next.cells.end(), picture_.cells.begin(), picture_.cells.end(), same))
         selectedFrom_ = selectedTo_ = pressedAt_ = -1;
     picture_ = std::move(next);
+    updateBar();
     if (terminal_->takeAlarm() && settings_.alarm) MessageBeep(MB_OK);
     blinkOn_ = true;
     redraw();
@@ -332,6 +405,7 @@ void TerminalPage::redraw()
 void TerminalPage::dpiChanged(int dpi)
 {
     dpi_ = dpi;
+    barFont();
     fittedRows_ = 0;
     redraw();
 }
@@ -402,7 +476,7 @@ void TerminalPage::fitFont()
     while (high - low > 1) {
         const int middle = (low + high) / 2;
         DeleteObject(measure(middle));
-        const bool fits = cellWidth_ * picture_.cols <= width_ && cellHeight_ * (picture_.rows + 1) + gap <= height_;
+        const bool fits = cellWidth_ * picture_.cols <= width_ && cellHeight_ * (picture_.rows + 1) + gap <= height_ - barHeight_;
         (fits ? low : high) = middle;
     }
     if (font_ != nullptr) DeleteObject(font_);
@@ -410,7 +484,7 @@ void TerminalPage::fitFont()
     font_ = measure(low);
     ReleaseDC(window_, dc);
     left_ = std::max(0, (width_ - cellWidth_ * picture_.cols) / 2);
-    top_ = std::max(0, (height_ - cellHeight_ * (picture_.rows + 1) - gap) / 2);
+    top_ = barHeight_ + std::max(0, (height_ - barHeight_ - cellHeight_ * (picture_.rows + 1) - gap) / 2);
     fittedRows_ = picture_.rows;
     fittedCols_ = picture_.cols;
 }

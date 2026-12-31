@@ -32,6 +32,8 @@ public:
     bool interactive() const override { return true; }
     std::optional<std::string> ask(const std::string&) override { return std::nullopt; }
     bool confirm(const std::string&) override { return true; }
+    std::optional<host::FaultReport> askFault() override { return fault; }
+    std::optional<host::FaultReport> fault;
     std::string text()
     {
         std::lock_guard<std::mutex> lock(gate_);
@@ -110,6 +112,34 @@ private:
 };
 
 }  // namespace
+
+TEST_CASE("a panic dump goes to the file chosen, and the session stays when none is")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\n");
+    SessionController controller(events, false);
+    CHECK(events.wait(controller.open(file.path())).empty());
+    CHECK(events.wait(controller.submit("panic")).empty());
+    CHECK(controller.status().open);
+    CHECK(events.ended == 0);
+
+    const std::filesystem::path folder = std::filesystem::path(file.path()).parent_path(), dump = folder / "dump.zip";
+    std::ofstream(dump) << "old";
+    io.fault = host::FaultReport{"it stopped", "", (folder / "none" / "dump.zip").string()};
+    CHECK_FALSE(events.wait(controller.submit("panic")).empty());
+    CHECK(events.ended == 0);
+
+    io.fault->file = dump.string();
+    CHECK(events.wait(controller.submit("panic")).empty());
+    CHECK(events.waitEnded());
+    CHECK(io.text().find("panic dump created: " + dump.string()) != std::string::npos);
+    std::string start(2, ' ');
+    std::ifstream(dump, std::ios::binary).read(start.data(), 2);
+    CHECK(start == "PK");
+    // Nothing half written stays beside it.
+    CHECK(std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()) == 2);
+}
 
 TEST_CASE("the controller opens a file and runs commands in order")
 {
