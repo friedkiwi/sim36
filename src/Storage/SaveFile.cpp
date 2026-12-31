@@ -205,7 +205,7 @@ void SaveFile::readObjects()
             const long long slack = stored - packed;
             const long long within = at % 512;
             if (slack < 0) step = packed;
-            else if (within != 0) step = within < slack ? packed + slack - within : stored + 512 - within;
+            else if (slack > 0 && within != 0) step = within < slack ? packed + slack - within : stored + 512 - within;
         }
         o.storedBytes = std::max(stored, packed);
 
