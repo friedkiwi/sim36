@@ -164,6 +164,9 @@ struct ReleaseDefinition {
     // `set machine csp-type` value.  The release decides the CSP, as it
     // decides the model, whatever the user's configuration says.
     std::string cspType = "advanced36";
+    // Main storage, in K, the release needs (`set machine storage`); 0 keeps
+    // the size configured.
+    int mainStorageKb = 0;
     long long minimumDiskBytes = 0;
     // The exact sizes, in bytes, disk0 may have; the first is the one a new
     // disk gets.  Empty: any size from minimumDiskBytes up.  Required for the
@@ -216,9 +219,14 @@ struct CspRoute {
     std::vector<MediaFile> files;       // beside the base's
     std::vector<VolumeSource> volumes;  // the setup diskettes
     CspSetup setup;
+    int mainStorageKb = 0;              // ReleaseDefinition::mainStorageKb
     std::vector<long long> diskSizes;
     // The answer to "Load functional microcode?"; empty keeps the base's.
     std::string microcodeAnswer;
+    // False: the sign-on of the Reload does not ask that question.
+    bool microcodeQuestion = true;
+    // SSP reports that the setup's microcode is another release's (SYS-3922).
+    bool levelMessage = false;
     // Licensed programs this route leaves out: LicensedProgram::name, reason.
     std::vector<std::pair<std::string, std::string>> skips;
     ReleaseStatus status = ReleaseStatus::Works;

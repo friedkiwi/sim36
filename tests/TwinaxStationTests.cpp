@@ -357,7 +357,7 @@ TEST_CASE("twinax station: write data and load cursor takes one byte, or a count
     CHECK(s.cursor() == 5);
 }
 
-TEST_CASE("twinax station: after a Write Activate's data the next poll answers busy")
+TEST_CASE("twinax station: after a Write Activate's data two polls answer busy")
 {
     Station s;
     ready(s);
@@ -365,10 +365,18 @@ TEST_CASE("twinax station: after a Write Activate's data the next poll answers b
     s.receive(msg({Station::kWriteActivate, 0x40, 0x40}));
     // A key pressed meanwhile waits for the poll after.
     s.pressKey(0x2D);
-    std::vector<TwinaxFrame> a = s.receive(msg({Station::kAcknowledge}));
-    REQUIRE(a.size() == 2);
-    CHECK((a[0].data & Station::kStatusBusy) != 0);
-    CHECK(a[1].data == 0x00);
+    std::vector<TwinaxFrame> a;
+    uint8_t alternate = 0;
+    for (int i = 0; i < Station::kStoreBusyPolls; i++) {
+        a = s.receive(msg({Station::kAcknowledge}));
+        REQUIRE(a.size() == 2);
+        CHECK((a[0].data & Station::kStatusBusy) != 0);
+        CHECK(a[1].data == 0x00);
+        alternate ^= a[0].data & Station::kStatusAlternate;
+    }
+    // One of the two has bit 20 off: Release 3's controller code passes over
+    // an answer with it on.
+    CHECK(alternate == Station::kStatusAlternate);
     a = s.receive(msg({Station::kAcknowledge}));
     CHECK((a[0].data & Station::kStatusBusy) == 0);
     CHECK(a[1].data == 0x2D);
@@ -565,6 +573,37 @@ TEST_CASE("twinax station: reads queue buffer bytes that read activate returns")
     s.receive(msg({Station::kReadToEndOfLine}));
     s.receive(msg({Station::kSetMode, 0x00}));
     CHECK(s.receive(msg({Station::kReadActivate})) == std::vector<TwinaxFrame>{{0x00, 7}});
+}
+
+TEST_CASE("twinax station: Read Field Immediate queues the field at the position it gives")
+{
+    Station s;
+    ready(s);
+    writeText(s, 3, 10, "AB");
+    s.receive(loadAddress(3, 13));
+    s.receive(msg({Station::kWriteDataLoadCursor, 0x24}));
+    s.receive(loadAddress(1, 0));
+    // Up to the next attribute, a null cell included; the address counter
+    // stays, and an End of Queue in the same message is carried out.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFA, Station::kEndOfQueue}));
+    const std::vector<uint8_t> ab = ebcdic("AB");
+    CHECK(s.receive(msg({Station::kReadActivate})) ==
+          std::vector<TwinaxFrame>{{ab[0], 0}, {ab[1], 0}, {0x00, 7}});
+    CHECK(s.addressCounter() == 80);
+    CHECK(s.exceptionStatus() == 0);
+    CHECK(s.unmodelledCounts().empty());
+
+    // No attribute after it: to the end of the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xCE}));
+    CHECK(s.receive(msg({Station::kReadActivate})).size() == 2);
+    CHECK(s.exceptionStatus() == 0);
+
+    // On an attribute, and outside the presentation space.
+    s.receive(msg({Station::kReadFieldImmediate, 0x00, 0xFD}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchNotFound);
+    s.receive(msg({Station::kWriteControlData, Station::kControlResetException}));
+    s.receive(msg({Station::kReadFieldImmediate, 0x07, 0xD0}));
+    CHECK(s.exceptionStatus() == Station::kExceptionSearchRange);
 }
 
 TEST_CASE("twinax station: a key goes back once with an acknowledge, the response level changing with each answer")

@@ -128,7 +128,7 @@ void TwinaxDisplayStation::resetLogic()
     indicators_ = 0;
     mode_ = 0;
     modeSet_ = false;
-    busyNext_ = false;
+    busyPolls_ = 0;
     lastWrite_ = 0;
     exception_ = kExceptionPowerOn;
     responseLevel_ = false;
@@ -269,8 +269,8 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::answerPoll(bool acknowledge)
     polls_++;
     notePolled();
     if (observer_ != nullptr) observer_->polled(*this);
-    const bool busy = busyNext_;
-    busyNext_ = false;
+    const bool busy = busyPolls_ > 0;
+    if (busy) busyPolls_--;
     // A poll with the acknowledge bit confirms the last answer, and this
     // answer is a new one: the response level changes, and it carries the
     // next key, or 00 with none.  A poll without it means the controller
@@ -361,6 +361,7 @@ int queuedOperands(const std::vector<uint8_t>& frames)
     case TwinaxDisplayStation::kLoadAddressCounter:
     case TwinaxDisplayStation::kLoadReferenceCounter:
     case TwinaxDisplayStation::kLoadCursorRegister:
+    case TwinaxDisplayStation::kReadFieldImmediate:
         return 2;
     case TwinaxDisplayStation::kClear:
     case TwinaxDisplayStation::kMoveData:
@@ -415,10 +416,10 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kWriteActivate:
         // The data for the last write command: written from the address
         // counter on; after Write Data and Load Cursor the cursor follows.
-        // The station is busy storing it until the next poll has seen so.
+        // The station is busy storing it for the next polls.
         for (std::size_t i = 1; i < frames.size(); i++) writeAt(addressCounter_, frames[i]);
         if (lastWrite_ == kWriteDataLoadCursor) cursor_ = addressCounter_;
-        if (frames.size() > 1) busyNext_ = true;
+        if (frames.size() > 1) busyPolls_ = kStoreBusyPolls;
         touch();
         return {};
     case kEndOfQueue:
@@ -526,6 +527,23 @@ std::vector<TwinaxFrame> TwinaxDisplayStation::carryOut(const std::vector<uint8_
     case kReadDataModified:
         queueRead(addressCounter_, referenceCounter_ >= addressCounter_ ? referenceCounter_ : presentationSpace() - 1);
         return {};
+    case kReadFieldImmediate: {
+        // The field that starts at the position the operands give, up to the
+        // next attribute byte or the end of the presentation space.  The
+        // address counter stays.  A position on an attribute is exception
+        // 02, one outside the presentation space 0C.
+        const int from = operand16(frames, 1);
+        if (from >= presentationSpace()) {
+            exception_ = kExceptionSearchRange;
+        } else if (isAttribute(at(from))) {
+            exception_ = kExceptionSearchNotFound;
+        } else {
+            int last = from;
+            while (last + 1 < presentationSpace() && !isAttribute(at(last + 1))) last++;
+            queueRead(from, last);
+        }
+        return {};
+    }
     case kReadToEndOfLine:
         queueRead(addressCounter_, (addressCounter_ / rowLength()) * rowLength() + rowLength() - 1);
         return {};

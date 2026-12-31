@@ -80,6 +80,7 @@ sim36> autoinstall r5.1-csp
 |---|---|---|---|
 | `r5-csp` | as `r5` | DSKT01-03 of Release 5.10, in the same file (it has no complete 5.00 set) | those of `r5` except external disk support: SSP asks a 5362 for feature 6267, whose diskette is not on bitsavers |
 | `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | the licensed programs of `r5` except DisplayWrite/36 (SSP 5.1 stops at SYS-1305 with the R5 M0 diskettes) and external disk support: utilities, RPG II, PC Support/36 and communications at R5 M1, the others at R5 M0 (substitutions; no 8-inch R5 M1 copy is on bitsavers) |
+| `r2-csp` | as `r2`, with the 5362's DSKT02 (`System/DSKT/S36_1016.IMD`) for the 5360's | DSKT01-03 of Release 3.00, from `System/S36_R03.zip`: Release 2's own offer no customer setup | the licensed programs of `r2`. SSP reports the two microcode levels at the Reload (SYS-3922) and goes on |
 
 `r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
 SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364, so the two sets of
@@ -94,6 +95,8 @@ What differs from the other releases:
 - **The disk is 60M or 120M.** The microcode takes the kind of drive from the
   size, so no other size will do. `autoinstall media <release>` shows the
   size to create.
+- **The main storage** is set too where a release needs a particular size
+  (`set machine storage`), and `save config` keeps it.
 - **The 5362's IPL ROS** (`8264791.bin`) is part of the media. A copy SIM/36
   already finds is used; otherwise it is downloaded with the diskettes. See
   [firmware.md](firmware.md).

@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <string>
@@ -308,7 +309,8 @@ TEST_CASE("autoinstall on the microcode CSP: a stopped installation leaves a mac
         Scratch dir;
         QuietIo io;
         NoSavedFirmware home(dir);
-        const install::ReleaseDefinition d = microcodeRelease(dir);
+        install::ReleaseDefinition d = microcodeRelease(dir);
+        d.mainStorageKb = 1024;
         // Not IBM's ROS: the CSP does not get far with it.
         writeFile(dir.path / "ros.bin", std::string(8192, '\0'));
         const fs::path disk = dir.path / "new.img";
@@ -329,6 +331,12 @@ TEST_CASE("autoinstall on the microcode CSP: a stopped installation leaves a mac
         CHECK(c.cspType == "microcode");
         CHECK(c.model == "5362");
         CHECK(c.cspAttachments == "default");
+        CHECK(c.mainStorageKb == 1024);
+        CHECK(io.text.find("main storage 1024K") != std::string::npos);
+        s.execute("save config \"" + dir.file("saved.sim") + "\"");
+        std::ifstream saved(dir.path / "saved.sim");
+        const std::string text((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        CHECK(text.find("set machine storage 1024K") != std::string::npos);
         CHECK(c.iplSourceName == "disk");
         CHECK(c.iplOption == 0);
         CHECK_FALSE(c.disketteReadOnly);

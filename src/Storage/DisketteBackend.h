@@ -354,9 +354,18 @@ public:
     // The medium came from an ImageDisk capture, held in memory.
     bool isCapture() const { return capture_; }
     // The record was recorded with a deleted-data mark.  A capture brings
-    // its marks.  A flat image has none: a mark written to it is remembered
-    // only while the diskette is in the drive.
+    // its marks.  A flat image has none: at insertion its label cylinder
+    // takes them from deletedLabel(), and the mark of a record written since
+    // is remembered while the diskette is in the drive.
     bool deletedMark(int cylinder, int head, int record) const;
+    // Whether a label-cylinder record read from an image without marks has a
+    // deleted-data mark on the diskette: on 8-inch media it starts with the
+    // deleted label's EBCDIC 'D' (C4).  The two agree on every
+    // label-cylinder record of the 377 ImageDisk captures in the release
+    // corpus: 13532 records carry the mark and every one starts with 'D',
+    // and no record without the mark does.  The 5 1/4-inch captures record
+    // their 'D' labels without the mark, so there no record has one.
+    static bool deletedLabel(const DisketteGeometry& g, const std::vector<uint8_t>& record);
 
     // Write one record.  `count` is the caller's record length, which may be
     // SHORTER than the physical sector: a 128-byte label lives in a 256-byte
@@ -381,6 +390,8 @@ private:
     DisketteBackend(const std::string& path, bool readOnly, std::FILE* f, const DisketteGeometry& g)
         : path_(path), readOnly_(readOnly), file_(f), geometry_(g) {}
     bool reopen(std::string& why);
+    // Give the label cylinder of a flat image its marks.
+    void markDeletedLabels();
     // The whole image replaced by `bytes`, the file resized to fit.  On a
     // failure the old bytes are put back as far as the host allows.
     bool replaceImage(std::vector<uint8_t> bytes, std::string& why);

@@ -252,6 +252,7 @@ void DataStorageAttachment::checkpoint(CspArchive& a)
 void Dlc6Diskette::checkpoint(CspArchive& a)
 {
     a.section("diskette card");
+    noticeChange();
     a.io(reg_);
     a.io(data_);
     a.io(armed_);
@@ -263,6 +264,7 @@ void Dlc6Diskette::checkpoint(CspArchive& a)
     a.io(indexSeen_);
     a.io(measuredAtSpeed_);
     a.io(lastIndex_);
+    a.io(stopped_);
     medium_.checkpoint(a);
     fdc_.checkpoint(a);
 }
@@ -555,7 +557,7 @@ void TwinaxDisplayStation::checkpoint(CspArchive& a)
     a.io(indicators_);
     a.io(mode_);
     a.io(modeSet_);
-    a.io(busyNext_);
+    a.io(busyPolls_);
     a.io(lastWrite_);
     a.io(exception_);
     a.io(responseLevel_);

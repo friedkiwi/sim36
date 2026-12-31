@@ -398,7 +398,7 @@ TEST_CASE("media: diskette vtoc and files read the label track")
     CHECK(contains(vtoc, "owner id        TESTOWNER"));
     CHECK(contains(vtoc, "code '2' = 512 bytes"));
     CHECK(contains(vtoc, "    8  DATA               01/0/01-74/1/15     00512  512"));
-    CHECK(contains(vtoc, "    9  (deleted: D)"));
+    CHECK(contains(vtoc, "    9  (deleted)"));
     const std::string files = monitor::media::disketteFiles(*d);
     CHECK(contains(files, "DATA               01/0/01     74/1/15        2220    1136640"));
     CHECK(contains(files, "microcode identification: TEST01"));
