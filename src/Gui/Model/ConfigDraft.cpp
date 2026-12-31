@@ -426,7 +426,7 @@ bool ConfigDraft::applies(const Field& f) const
         if (f.field == "id") return !s->isConsole();
         if (f.field == "output") return printer;
         if (f.field == "output-path") return printer && settings::outputTakesPath(s->printerOutput);
-        if (f.field == "paper") return printer && (s->printerOutput == "pdfout" || s->printerOutput == "tray");
+        if (f.field == "paper") return printer && (s->printerOutput == "pdfout" || s->printerOutput == "tray" || s->printerOutput == "console");
         if (f.field == "listen") {
             if (printer) return s->printerOutput == "tn5250";
             return !s->isConsole() && (s->access == StationAccess::Listener || s->access == StationAccess::Default);

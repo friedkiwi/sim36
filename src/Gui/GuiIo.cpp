@@ -1,6 +1,7 @@
 #include "Gui/GuiIo.h"
 
 #include "Gui/PanicDialog.h"
+#include "Host/HostFile.h"
 
 namespace sim36::gui {
 
@@ -92,6 +93,15 @@ std::optional<host::FaultReport> GuiIo::askFault()
     Question q;
     q.fault = true;
     return put(std::move(q)).report;
+}
+
+std::string GuiIo::printFolder() const
+{
+    try {
+        return (host::HostFile::userDataDirectory() / "output").u8string();
+    } catch (const std::exception&) {
+        return {};   // no such folder on this host: text in the monitor
+    }
 }
 
 void GuiIo::put(TaskEvent event)

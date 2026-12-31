@@ -145,6 +145,9 @@ public:
     // The GUI's terminals, one for each station it reaches: there from
     // activateConfiguredServices on.  Safe from any thread.
     host::LocalTerminals& localTerminals() { return localTerminals_; }
+    // The station as this program serves it: console output of a printer
+    // goes to the folder the program has for it.  The definition is not changed.
+    static configuration::StationConfig served(const configuration::StationConfig& s);
     // Every connected TN5250 client and GUI terminal, in station order, then
     // the clients on the multiplexer's menu.  From the thread that runs the
     // commands.

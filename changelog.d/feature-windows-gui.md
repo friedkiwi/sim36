@@ -8,6 +8,7 @@
   Select Function and Start Function; at Normal it IPLs from the disk.
 - Station Configuration: the font, colours, cursor and keys of the station tabs.
 - Each station tab has buttons for Attn, SysRq, Reset, Field Exit and Cancel.
+- The Printers tab has the jobs of a printer that has no other output.
 - A panic dump has one dialog, and is saved where you choose.
 - The Diskette and Tape menus have the images last used.
 

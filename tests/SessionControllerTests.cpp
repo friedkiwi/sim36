@@ -34,6 +34,8 @@ public:
     bool confirm(const std::string&) override { return true; }
     std::optional<host::FaultReport> askFault() override { return fault; }
     std::optional<host::FaultReport> fault;
+    std::string printFolder() const override { return folder; }
+    std::string folder;
     std::string text()
     {
         std::lock_guard<std::mutex> lock(gate_);
@@ -139,6 +141,25 @@ TEST_CASE("a panic dump goes to the file chosen, and the session stays when none
     CHECK(start == "PK");
     // Nothing half written stays beside it.
     CHECK(std::distance(std::filesystem::directory_iterator(folder), std::filesystem::directory_iterator()) == 2);
+}
+
+TEST_CASE("a program with a print folder keeps the jobs of a printer with console output")
+{
+    CapturedIo io;
+    Events events;
+    CommandFile file("set terminal multiplex off\n");
+    io.folder = std::filesystem::path(file.path()).parent_path().string();
+    SessionController controller(events, false);
+    CHECK(events.wait(controller.open(file.path())).empty());
+    const std::string settings = controller.status().settings;
+    CHECK(events.wait(controller.submit("show stations")).empty());
+    CHECK(io.text().find("tray " + io.folder) != std::string::npos);
+    CHECK(io.text().find("console output") == std::string::npos);
+    // It is the program's choice, not the machine's.
+    CHECK(settings.find("tray") == std::string::npos);
+    CHECK(events.wait(controller.submit("set station 0.1 output tn5250")).empty());
+    CHECK(events.wait(controller.submit("set station 0.1 output console")).empty());
+    CHECK(controller.status().settings == settings);
 }
 
 TEST_CASE("the controller opens a file and runs commands in order")

@@ -1276,7 +1276,8 @@ void SimulatorSession::showConfigurableStations()
     if (definition_.multiplexerNeeded(guiTerminals_))
         host::print("  station multiplexer on {}:{}\n",
                    definition_.multiplexHost, definition_.multiplexPort);
-    for (const StationConfig& s : definition_.stations) {
+    for (const StationConfig& defined : definition_.stations) {
+        const StationConfig s = served(defined);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
         const StationRoute route = routeOf(s);
@@ -1340,7 +1341,8 @@ void SimulatorSession::showTerminals()
         host::print("  twx1 {}  {:<24} {}, {} messages, {} answers\n", cable->bus(), cable->endpoint(),
                    peer.empty() ? "listening" : "connected " + peer, cable->messages(), cable->answers());
     }
-    for (const StationConfig& s : definition_.stations) {
+    for (const StationConfig& defined : definition_.stations) {
+        const StationConfig s = served(defined);
         auto it = stationBackends_.find(s.id());
         host::StationBackend* backend = it == stationBackends_.end() ? nullptr : it->second.get();
         bool console = s.isConsole();
@@ -1376,8 +1378,17 @@ void SimulatorSession::showTerminals()
     }
 }
 
-bool SimulatorSession::backendFits(const StationConfig& s, host::StationBackend* backend) const
+StationConfig SimulatorSession::served(const StationConfig& s)
 {
+    StationConfig out = s;
+    const std::string folder = host::OperatorIo::current().printFolder();
+    if (s.isPrinter() && s.printerOutput == "console" && !folder.empty()) out.changeOutput("tray", folder);
+    return out;
+}
+
+bool SimulatorSession::backendFits(const StationConfig& defined, host::StationBackend* backend) const
+{
+    const StationConfig s = served(defined);
     if (backend == nullptr) return false;
     const bool printer = s.isPrinter();
     if (backend->kind() != (printer ? host::StationKind::Printer : host::StationKind::Display) ||
@@ -1399,7 +1410,8 @@ void SimulatorSession::reconcileListeners()
     if (machineConstructed()) return;
     std::string bindFailure;
     std::set<std::string> wanted;
-    for (const StationConfig& s : definition_.stations) {
+    for (const StationConfig& defined : definition_.stations) {
+        const StationConfig s = served(defined);
         wanted.insert(s.id());
         bool printer = s.isPrinter();
         // 0.0 made a printer is refused at IPL; until then it gets a printer

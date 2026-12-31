@@ -114,6 +114,9 @@ public:
     // For a panic dump; nullopt when the operator thinks better of it.  Two
     // questions unless overridden, and no answer is an answer.
     virtual std::optional<FaultReport> askFault();
+    // Where this program keeps the jobs of a printer with console output;
+    // empty: it writes them as text.
+    virtual std::string printFolder() const { return {}; }
 
     // One long-running task: it begins, advances and ends, all on the thread
     // that runs the command.  `label` names it in a few words ("5362 IPL

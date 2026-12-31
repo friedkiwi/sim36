@@ -43,7 +43,7 @@ constexpr struct {
     {"access", "twx1", IDS_CHOICE_TWX1},
     {"access", "not-plugged", IDS_CHOICE_NOT_PLUGGED},
     {"output", "tn5250", IDS_CHOICE_TN5250},
-    {"output", "console", IDS_CHOICE_CONSOLE},
+    {"output", "console", IDS_CHOICE_PRINTERS_TAB},
     {"output", "file", IDS_CHOICE_RAW_FILE},
     {"output", "txtout", IDS_CHOICE_TEXT_FILES},
     {"output", "pdfout", IDS_CHOICE_PDF_FILES},

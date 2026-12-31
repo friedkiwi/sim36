@@ -334,7 +334,9 @@ void PrintersPage::pollPrinters()
     auto found = std::make_shared<Found>();
     shell_.poll(
         [found](monitor::SimulatorSession& session) {
-            found->printers = trayPrinters(session.definition());
+            configuration::EmulatorConfig definition = session.definition();
+            for (configuration::StationConfig& s : definition.stations) s = session.served(s);
+            found->printers = trayPrinters(definition);
             found->filled = true;
         },
         [this, found](const Shell::Result&) {
@@ -717,15 +719,7 @@ void PrintersPage::print()
 
 void PrintersPage::useTray()
 {
-    std::string folder;
-    try {
-        folder = narrow((host::HostFile::userDataDirectory() / "output").wstring());
-    } catch (const std::exception& e) {
-        showError(shell_.window(), widen(e.what()));
-        return;
-    }
-    shell_.command("set station " + printers_.defaultPrinter + " output tray " +
-                   monitor::ConfigurationRenderer::quoteArgument(folder));
+    shell_.command("set station " + printers_.defaultPrinter + " output console");
     polled_ = 0;
     pollPrinters();
 }

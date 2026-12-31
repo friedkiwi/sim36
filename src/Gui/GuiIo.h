@@ -38,6 +38,8 @@ public:
     std::optional<std::string> ask(const std::string& question) override;
     bool confirm(const std::string& question) override;
     std::optional<host::FaultReport> askFault() override;
+    // The Printers tab lists these.
+    std::string printFolder() const override;
     void taskBegan(host::TaskKind kind, const std::string& label) override;
     void taskAdvanced(const host::TaskProgress& progress) override;
     // The failure comes with the command's result.

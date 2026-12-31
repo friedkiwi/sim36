@@ -8,13 +8,11 @@
 
 namespace sim36::gui {
 
-configuration::EmulatorConfig newMachine(const std::string& disk, const std::string& outputFolder)
+configuration::EmulatorConfig newMachine(const std::string& disk)
 {
     configuration::EmulatorConfig c;
     c.volumePath = disk;
     c.applyDefaultStationsIfNoneDeclared();
-    for (configuration::StationConfig& s : c.stations)
-        if (s.isPrinter()) s.changeOutput("tray", outputFolder);
     return c;
 }
 

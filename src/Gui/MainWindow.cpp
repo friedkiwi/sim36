@@ -74,9 +74,6 @@ std::string quotedPath(const std::wstring& path)
     return monitor::ConfigurationRenderer::quoteArgument(narrow(path));
 }
 
-// Where the printers of a machine made here print.
-std::string outputFolder() { return (host::HostFile::userDataDirectory() / "output").u8string(); }
-
 // "RPG II (5727-RG6)" is "RPG II": the transcript has the part numbers and
 // reasons.
 std::string withoutAsides(const std::string& name)
@@ -917,7 +914,7 @@ void MainWindow::newMachine()
         return;
     }
     run([disk = choice->disk](monitor::SimulatorSession& session) {
-            session.applyConfiguration(sim36::gui::newMachine(disk, outputFolder()));
+            session.applyConfiguration(sim36::gui::newMachine(disk));
         }, nullptr);
 }
 
@@ -930,7 +927,7 @@ void MainWindow::install(const NewMachineWizard::Choice& choice)
     auto done = std::make_shared<monitor::AutoInstallResult>();
     run(
         [request = choice.install, done](monitor::SimulatorSession& session) {
-            session.applyConfiguration(sim36::gui::newMachine({}, outputFolder()));
+            session.applyConfiguration(sim36::gui::newMachine({}));
             *done = session.autoInstall(request);
         },
         [this, choice, done](const Result& result) { installEnded(choice, result, *done); });

@@ -397,18 +397,11 @@ TEST_CASE("a progress bar's position")
     CHECK(gui::taskPosition(step, 1000) == 750);
 }
 
-TEST_CASE("a new machine prints to the tray")
+TEST_CASE("a new machine is the built-in one with its disk")
 {
-    const EmulatorConfig c = gui::newMachine("/disks/a.img", "/data/output");
+    const EmulatorConfig c = gui::newMachine("/disks/a.img");
     CHECK(c.volumePath == "/disks/a.img");
-    int printers = 0;
-    for (const auto& s : c.stations) {
-        if (!s.isPrinter()) continue;
-        ++printers;
-        CHECK(s.printerOutput == "tray");
-        CHECK(s.printerOutputPath == "/data/output");
-    }
-    CHECK(printers > 0);
+    CHECK(c.stations == EmulatorConfig::defaultStations());
     CHECK(configuration::checkDraft(c, true).empty());
 }
 

@@ -143,8 +143,8 @@ four digits at its right end, whichever tab is open.
 Toolbar: IPL (with IPL paused), Start, Stop, Reset, Diskette, Tape and, set
 apart, Panic. A button is off when its command would be refused. After a
 panic dump the GUI offers a new session. Panic, and `panic` in the monitor, has
-one dialog: what happened, how to reproduce it, and Save, which asks for the
-file. Cancel lets the machine run on. Function keys go to the terminal
+one dialog: what happened, how to reproduce it, and Save and terminate,
+which asks for the file. Cancel lets the machine run on. Function keys go to the terminal
 that has the focus. Stop also ends a long command such as `wait` or `step`.
 
 Diskette and Tape, in the toolbar and in the Media menu, have New: a file and
@@ -222,15 +222,15 @@ terminal is disconnected, and Reset connects it.
 
 The jobs SSP has printed, not SSP's own spool queue.
 
-- `set station <port.address> output tray <folder>` keeps each job: one folder
+- `set station <port.address> output tray <folder>` keeps each job there: one folder
   with the raw data stream and a description. The CLI can write one too.
 - A job ends where `txtout` and `pdfout` end theirs.
 - List: time, printer, title, pages; unread in bold. Preview on the
   configured paper.
 - Actions: print, save as PDF, text or raw data, mark read, delete, clear all,
   end job. Nothing is deleted automatically.
-- Machines created in the GUI print to the tray. Existing files keep their
-  output.
+- `output console`, which printer 0.1 has by default, comes here in the GUI and
+  is text in the CLI. The definition is the same; the program names the folder.
 
 ### Configuration
 

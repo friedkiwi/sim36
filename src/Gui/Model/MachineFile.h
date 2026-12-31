@@ -12,9 +12,8 @@
 
 namespace sim36::gui {
 
-// The built-in machine with `disk` (or none), its printers printing to
-// `outputFolder`.
-configuration::EmulatorConfig newMachine(const std::string& disk, const std::string& outputFolder);
+// The built-in machine with `disk` (or none).
+configuration::EmulatorConfig newMachine(const std::string& disk);
 
 struct FileLoss {
     bool comments = false;
