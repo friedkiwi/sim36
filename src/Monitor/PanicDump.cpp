@@ -532,11 +532,13 @@ void writePrinters(Archive& archive, machine::Machine& m)
 std::string PanicDump::create(const std::string& description, const std::string& reproduction,
                               const configuration::EmulatorConfig& config, machine::Machine* machine,
                               uint32_t pendingTrace, const std::vector<host::StationBackend*>& backends,
-                              const std::vector<const host::Twx1Listener*>& cables)
+                              const std::vector<const host::Twx1Listener*>& cables, const std::string& file)
 {
-    std::string path = (host::HostFile::temporaryDirectory() /
+    const std::string path =
+        file.empty() ? (host::HostFile::temporaryDirectory() /
                         fmt::format("sim36-panic-{}-{}.zip", utcNow("%Y%m%d-%H%M%S"), host::HostFile::randomHex(32)))
-                           .string();
+                           .string()
+                     : file + "." + host::HostFile::randomHex(8) + ".tmp";
     // Create the file first, owner-only and exclusively, so guest memory is
     // never readable by another user, not even through a descriptor opened
     // before the permissions are set, and a planted file or link at this
@@ -618,12 +620,13 @@ std::string PanicDump::create(const std::string& description, const std::string&
             if (!errors.empty()) archive.text("capture-errors.txt", join(errors) + "\n");
             archive.close();
         }
+        if (!file.empty()) host::HostFile::replace(path, file);
     } catch (...) {
         std::error_code ec;
         fs::remove(path, ec);
         throw;
     }
-    return path;
+    return file.empty() ? path : file;
 }
 
 }  // namespace sim36::monitor

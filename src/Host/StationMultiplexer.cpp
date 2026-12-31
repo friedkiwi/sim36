@@ -395,6 +395,30 @@ bool StationMultiplexer::disconnectClient(const std::string& stationId)
     return true;
 }
 
+bool StationMultiplexer::disconnectMenuClient(const std::string& peer)
+{
+    std::shared_ptr<Conversation> conversation;
+    std::shared_ptr<TerminalSession> session;
+    {
+        std::lock_guard<std::mutex> lock(conversationGate_);
+        for (const auto& pair : conversations_) {
+            const auto candidate = pair.second->session();
+            if (pair.second->handedOver() || candidate == nullptr || !candidate->connected() || candidate->peer() != peer)
+                continue;
+            conversation = pair.second;
+            session = candidate;
+            break;
+        }
+    }
+    if (session == nullptr) return false;
+    session->dispose();
+    // Its reader may still be in a callback of the conversation, which is
+    // held here until that has returned.
+    session->waitForReader();
+    trace_->ws("multiplexer: client {} is disconnected", peer);
+    return true;
+}
+
 std::vector<TerminalSessionInfo> StationMultiplexer::sessions()
 {
     using State = TerminalSessionInfo::State;

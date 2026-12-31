@@ -392,6 +392,9 @@ private:
     void noteOutput(WorkstationOpcode opcode);
     // consoleGate_ held.
     std::vector<uint8_t> consoleImageLocked(bool keyboardUnlocked) const;
+    // consoleGate_ held: the client's text lines go into console_.  Not done as
+    // they arrive: a client on this machine can answer inside send().
+    void takeClientInputLocked() const;
     // consoleGate_ held: send the console's image to a mirror client,
     // unlocked and followed by the outstanding read command when the guest
     // is reading.
@@ -407,6 +410,8 @@ private:
     mutable std::mutex gate_;
     std::deque<WorkstationRecord> inbound_;
     std::deque<WorkstationRecord> saveResponses_;
+    // Console only: what its client sent and console_ has not taken yet.
+    mutable std::deque<std::vector<uint8_t>> clientInput_;
     // Read Screen: requests sent and not yet answered, and the answers not
     // yet taken.  A No-op record is input or a Read Screen answer depending
     // only on whether a Read Screen is outstanding, so the count is what

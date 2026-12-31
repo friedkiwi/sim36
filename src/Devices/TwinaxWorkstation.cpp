@@ -4,6 +4,8 @@
 
 #include <fmt/format.h>
 
+#include "Devices/TextKeys.h"
+
 namespace sim36::devices {
 
 TwinaxWorkstation::TwinaxWorkstation(const configuration::StationConfig& cfg, bool declared,
@@ -11,6 +13,7 @@ TwinaxWorkstation::TwinaxWorkstation(const configuration::StationConfig& cfg, bo
                                      std::function<void()> doorbell)
     : VirtualWorkstation(cfg, backend, trace), declared_(declared), doorbell_(std::move(doorbell))
 {
+    editTextScreen(screen_, deviceDisplay());
 }
 
 // ---- the controller's side ------------------------------------------------------
@@ -177,7 +180,10 @@ void TwinaxWorkstation::endSession(const std::string& why)
 {
     forgetInput();
     const uint8_t clear[] = {0x04, 0x40};
-    deviceDisplay().apply(clear, 0, 2);
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        deviceDisplay().apply(clear, 0, 2);
+    }
     wake();
     trace().ws("station {}: session ended ({})", id(), why);
 }
@@ -186,13 +192,12 @@ bool TwinaxWorkstation::output(const uint8_t* data, int offset, int length, bool
 {
     noteOutput(data + offset, length);
     selectReadMode(data, offset, length);
-    host::ConsoleDisplay& image = deviceDisplay();
-    image.apply(data, offset, length);
     {
+        // Keys change the decoded display too.
         std::lock_guard<std::mutex> lock(gate_);
+        deviceDisplay().apply(data, offset, length);
         screen_.apply(data + offset, length);
-        // The text support fields paint through the decoded display.
-        if (image.textMode()) screen_.showText(image.copyScreenBytes(), image.cursorRow(), image.cursorCol());
+        showTextScreen(screen_, deviceDisplay());
         changed();
     }
     trace().ws("station {}: {}, {} bytes", id(), withInvite ? "put with invite" : "put", length);
@@ -343,7 +348,9 @@ bool TwinaxWorkstation::tryTakeInputFields(uint8_t command, std::vector<uint8_t>
     TwinaxScreen::Input in;
     if (!takeAnswer(in)) return false;
     host::ConsoleDisplay& image = deviceDisplay();
-    if (mode == 0x21) {
+    std::lock_guard<std::mutex> lock(gate_);
+    // DW/36 reads its editor with an ordinary read when Help has ended.
+    if (mode == 0x21 || image.textMode()) {
         image.setCursor(in.row, in.col);
         stream = image.buildInput(in.aid);
         image.clearPending();
@@ -374,8 +381,8 @@ bool TwinaxWorkstation::beginSaveScreen()
     {
         std::lock_guard<std::mutex> lock(gate_);
         image.body = screen_.save();
+        image.display = deviceDisplay().captureState();
     }
-    image.display = deviceDisplay().captureState();
     saveAnswers_.push_back(image.body);
     while (savedImages_.size() >= kSavedImages) savedImages_.pop_front();
     savedImages_.push_back(std::move(image));
@@ -418,7 +425,11 @@ bool TwinaxWorkstation::restoreScreen(const uint8_t* data, int offset, int lengt
         return static_cast<int>(s.body.size()) == length && std::equal(s.body.begin(), s.body.end(), data + offset);
     };
     const auto kept = std::find_if(savedImages_.rbegin(), savedImages_.rend(), same);
-    if (kept != savedImages_.rend()) deviceDisplay().restoreState(kept->display);
+    if (kept != savedImages_.rend()) {
+        std::lock_guard<std::mutex> lock(gate_);
+        deviceDisplay().restoreState(kept->display);
+        showTextScreen(screen_, deviceDisplay());
+    }
     wake();
     trace().ws("station {}: restore screen, {} bytes", id(), length);
     return attached();
@@ -450,12 +461,11 @@ bool TwinaxWorkstation::restoreCheckpoint(int tub, WorkstationOutputMode mode, P
 
 void TwinaxWorkstation::repaintFromImage()
 {
-    const std::vector<uint8_t> image = deviceDisplay().screenImage(inviteOutstanding());
     {
         std::lock_guard<std::mutex> lock(gate_);
+        const std::vector<uint8_t> image = deviceDisplay().screenImage(inviteOutstanding());
         screen_.apply(image.data(), static_cast<int>(image.size()));
-        const host::ConsoleDisplay& display = deviceDisplay();
-        if (display.textMode()) screen_.showText(display.copyScreenBytes(), display.cursorRow(), display.cursorCol());
+        showTextScreen(screen_, deviceDisplay());
         if (inviteOutstanding()) screen_.beginRead();
         generation_++;
     }

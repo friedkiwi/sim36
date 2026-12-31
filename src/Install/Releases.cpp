@@ -625,25 +625,21 @@ void addApingMember(ReleaseDefinition& d)
 // The end state: STOP SYSTEM ends the job queue and the subsystems, and the
 // machine is powered off.  SSP answers SYS-5676 "STOP SYSTEM command in
 // progress" at once (SC21-8297 6.2) and SYS-5677 "STOP SYSTEM command has
-// completed" when the system has stopped.  The operator presses Sys Req for
-// console mode and types STOP SYSTEM; SYS-5677 then goes to the console's
-// message log, its message-waiting indicator comes on, and console mode
-// shows it once the console is read again (the Enter on the empty command
-// line).  On SIM/36 the Sys Req takes effect only at the next keystroke (the
-// command router's parked-wait registers, As36WorkStation.cpp), so STOP
-// SYSTEM is typed on W1's command line and console mode follows its Enter;
-// the outcome is the same.  When console mode came up at once (after the
-// licensed-program checks the router is not parked), STOP SYSTEM was already
-// typed on the console's own command line and stays there, so the Enter
-// repeats it and SSP answers SYS-5668 "Requested STOP function already
-// performed" under the SYS-5677 it has shown.  R1's damaged SSPMRI lacks both texts and shows
+// completed" when the system has stopped.  The operator presses Sys Req, SSP
+// shows console mode, and STOP SYSTEM is typed on its command line; SYS-5677
+// goes to the console's message log, lights the message-waiting light, and
+// shows once the console is read again.  Jobs that still have to end put it
+// off, so Enter is pressed when the light is on: an earlier one only repeats
+// the command left on the command line (SYS-5668 "Requested STOP function
+// already performed").  R1's damaged SSPMRI lacks these texts and shows
 // SYS-5542 "MIC number 5676 (5677) not found" instead, which names the number.
 void powerDown(ReleaseDefinition& d)
 {
     addMessages(d, {"SYS-5676", "SYS-5677", "SYS-5668"});
-    d.shutdown = {press("SysReq"), command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"),
-                  wait("CONSOLE", 300, "console mode"), press("Enter"),
-                  wait("5677", 300, "SYS-5677 in console mode"),
+    d.shutdown = {press("SysReq"), wait("CONSOLE", 300, "console mode"),
+                  command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"),
+                  wait("5676", 300),
+                  Step{StepKind::ReadMessages, "5677", "", 300, "SYS-5677 in console mode"},
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
@@ -696,10 +692,13 @@ ReleaseDefinition release1()
     d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3913"};
     // Volume 2's zero-filled sectors are inside SSPMRI: STOP SYSTEM's
     // SYS-5676 and SYS-5677 texts are among the lost ones.
-    d.knownDamage = {{"2", "SYS-5542", "MIC number 5676 not found",
+    d.knownDamage = {{"2", "SYS-5542", "MIC number 5668 not found",
+                      "SYS-5668 'Requested STOP function already performed' has no text on this system"},
+                     {"2", "SYS-5542", "MIC number 5676 not found",
                       "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
                      {"2", "SYS-5542", "MIC number 5677 not found",
                       "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
+    d.damage = {"S36_064: some message texts are missing"};
     // R1 with "Load functional microcode? N" stops at "Relocating system
     // area" and never completes, so it loads DIAG24: SSP lists the
     // modules the virtual CSP does not resolve (SYS-3913, one Enter
@@ -927,6 +926,7 @@ ReleaseDefinition release4()
         "the only capture of SSP volume 13 (S36_121) has 30 unreadable sectors, inside #ONLPD and PD3.COMM";
     d.knownDamage = {{"5727-SS1, 13", "SYS-2520", "#ONLPD  --Invalid directory entry",
                       "online problem determination (#ONLPD) is not installed"}};
+    d.damage = {"S36_121: online problem determination is not installed"};
     d.responders.push_back({"#ONLPD  --Invalid directory entry", "Enter", "2"});
     addRange(d, "5727-UT1", "S36_R04.zip", "S36_R04", 24, 25);
     addRange(d, "5727-RG1", "S36_R04.zip", "S36_R04", 100, 100);
@@ -1687,10 +1687,8 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         for (const Step& s : steps) {
             if (s.kind == StepKind::InsertVolume && d.volume(s.text) == nullptr)
                 problem(std::string(where) + " inserts volume " + s.text + ", which has no source");
-            if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc || s.kind == StepKind::ReadMessages) {
-                if (!microcode) problem(std::string(where) + " needs the microcode CSP");
-            }
             if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc) {
+                if (!microcode) problem(std::string(where) + " needs the microcode CSP");
                 if (s.kind == StepKind::PanelLoad && s.text != "1" && s.text != "2" && s.text != "3")
                     problem(std::string(where) + " presses Load with function '" + s.text + "', not 1, 2 or 3");
                 if (!fourHexDigits(s.kind == StepKind::PanelLoad ? s.value : s.text))
@@ -1729,6 +1727,9 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         if (k.message.empty() || k.text.empty() || k.consequence.empty())
             problem("known damage on volume " + k.volume + " needs a message, a text and a consequence");
     }
+    const bool accepted = std::any_of(d.volumes.begin(), d.volumes.end(),
+                                      [](const VolumeSource& v) { return !v.allowBadReason.empty(); });
+    if (accepted == d.damage.empty()) problem("the summary's damage and the volumes with accepted bad sectors do not agree");
     checkSteps(d.shutdown, "the shutdown");
     bool selects = false;
     for (const Step& s : d.steps) selects = selects || s.kind == StepKind::SelectPrograms;

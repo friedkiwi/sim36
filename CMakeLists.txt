@@ -135,6 +135,7 @@ add_library(sim36core STATIC
     src/Devices/IWorkStationBackend.cpp
     src/Devices/MediaSet.cpp
     src/Devices/TwinaxController.cpp
+    src/Devices/TextKeys.cpp
     src/Devices/TwinaxScreen.cpp
     src/Devices/TwinaxWorkstation.cpp
     src/Devices/VirtualDiskette.cpp
@@ -151,6 +152,8 @@ add_library(sim36core STATIC
     src/Firmware/FirmwareLocator.cpp
     src/Firmware/FirmwareTable.cpp
     src/Host/ConsoleDisplay.cpp
+    src/Host/ConsoleTextEditing.cpp
+    src/Host/ConsoleTextFunctions.cpp
     src/Host/CurlWebSocket.cpp
     src/Host/HostClock.cpp
     src/Host/HostFile.cpp
@@ -347,6 +350,75 @@ target_link_libraries(sim36 PRIVATE sim36cli cxxopts::cxxopts)
 target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 
 # ---------------------------------------------------------------------------
+# The Windows GUI, over the same core (docs/gui.md).  What does not need
+# Windows is built and tested everywhere.
+# ---------------------------------------------------------------------------
+add_library(sim36gui_model STATIC
+    src/Gui/DisplayTerminal.cpp
+    src/Gui/Model/ChoiceLabels.cpp
+    src/Gui/Model/ConfigDraft.cpp
+    src/Gui/Model/FrontPanel.cpp
+    src/Gui/Model/MachineFile.cpp
+    src/Gui/Model/NewMedium.cpp
+    src/Gui/Model/TaskFeed.cpp
+    src/Gui/Model/PrinterJobs.cpp
+    src/Gui/Model/RecentMedia.cpp
+    src/Gui/Model/RowSync.cpp
+    src/Gui/Model/StationSettings.cpp
+    src/Gui/Model/TerminalRows.cpp
+)
+target_link_libraries(sim36gui_model PUBLIC sim36core)
+
+if(WIN32)
+    enable_language(RC)
+    add_executable(sim36w WIN32
+        src/Gui/AdvancedSettings.cpp
+        src/Gui/ConfigForm.cpp
+        src/Gui/ConfigPage.cpp
+        src/Gui/NewMachineWizard.cpp
+        src/Gui/NewMediumDialog.cpp
+        src/Gui/TaskWindow.cpp
+        src/Gui/GuiIo.cpp
+        src/Gui/MainWindow.cpp
+        src/Gui/MonitorPage.cpp
+        src/Gui/PagePainter.cpp
+        src/Gui/PanelPage.cpp
+        src/Gui/PanicDialog.cpp
+        src/Gui/PrintPreview.cpp
+        src/Gui/PrintersPage.cpp
+        src/Gui/RowList.cpp
+        src/Gui/Segments.cpp
+        src/Gui/SrcDisplay.cpp
+        src/Gui/StationDialog.cpp
+        src/Gui/StationKeys.cpp
+        src/Gui/TerminalPage.cpp
+        src/Gui/TerminalsWindow.cpp
+        src/Gui/Worker.cpp
+        src/Gui/Win32.cpp
+        src/Gui/main.cpp
+        src/Gui/sim36w.rc
+    )
+    # The manifest is a resource of ours; the linker must not add another.
+    if(MSVC)
+        target_link_options(sim36w PRIVATE /MANIFEST:NO)
+    else()
+        target_link_options(sim36w PRIVATE -municode -static)
+    endif()
+    target_link_libraries(sim36w PRIVATE sim36gui_model advapi32 comctl32 comdlg32 gdi32 ole32 shell32 user32 uuid)
+    string(REPLACE "." "," sim36_version_commas "${PROJECT_VERSION}")
+    target_compile_definitions(sim36w PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
+    # In a header: windres loses the quotes of a definition on its command line.
+    file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/gui/sim36w-version.h CONTENT
+"#define SIM36_VERSION_COMMAS @sim36_version_commas@,0
+#define SIM36_VERSION_TEXT \"@PROJECT_VERSION@\"
+" @ONLY)
+    file(GLOB SIM36W_ICONS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/src/Gui/res/*.ico)
+    set_source_files_properties(src/Gui/sim36w.rc PROPERTIES
+        INCLUDE_DIRECTORIES ${CMAKE_BINARY_DIR}/generated/gui
+        OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/src/Gui/sim36w.manifest;${CMAKE_SOURCE_DIR}/src/Gui/resource.h;${SIM36W_ICONS}")
+endif()
+
+# ---------------------------------------------------------------------------
 # Unit tests (doctest).
 # ---------------------------------------------------------------------------
 add_executable(sim36_tests
@@ -357,18 +429,23 @@ add_executable(sim36_tests
     tests/InstallEngineTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
+    tests/GuiListTests.cpp
     tests/CommandLineTests.cpp
     tests/CompletionTests.cpp
     tests/ConfigTests.cpp
     tests/SaveConfigTests.cpp
     tests/SettingMessageTests.cpp
     tests/ConfigDraftTests.cpp
+    tests/GuiConfigTests.cpp
+    tests/FrontPanelTests.cpp
+    tests/GuiStationTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp
     tests/CommLineTests.cpp
     tests/CspTests.cpp
     tests/DecodeTests.cpp
+    tests/DisplayTerminalTests.cpp
     tests/DeviceSetTests.cpp
     tests/MediaSetTests.cpp
     tests/DisketteCompressionTests.cpp
@@ -428,7 +505,7 @@ add_executable(sim36_tests
     tests/WorkStationConfigurationTests.cpp
     tests/VirtualWorkstationTests.cpp
 )
-target_link_libraries(sim36_tests PRIVATE sim36cli sim36_snusnu_wire doctest::doctest)
+target_link_libraries(sim36_tests PRIVATE sim36cli sim36gui_model sim36_snusnu_wire doctest::doctest)
 
 # Test tooling for the snusnu link: drives a link against a live concentrator
 # (test/snusnu-qa.sh runs it against a local QA concentrator).
@@ -974,6 +1051,9 @@ else()
 endif()
 
 install(TARGETS sim36 RUNTIME DESTINATION .)
+if(TARGET sim36w)
+    install(TARGETS sim36w RUNTIME DESTINATION .)
+endif()
 install(FILES LICENSE README.md RUNNING.md DESTINATION .)
 install(DIRECTORY assets/fonts DESTINATION .)
 install(DIRECTORY etc DESTINATION . FILES_MATCHING PATTERN "*.sim")

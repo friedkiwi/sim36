@@ -72,7 +72,7 @@ public:
     // On the microcode CSP: the console's keyboard is not inhibited and no
     // key is still queued.  A repaint, such as a key's echo, is no invitation.
     virtual bool inputInvited() = 0;
-    // Microcode CSP only: W1's message-waiting light is on.
+    // W1's message-waiting light is on.
     virtual bool messageWaiting() { return false; }
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;

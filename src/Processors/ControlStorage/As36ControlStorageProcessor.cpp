@@ -1702,6 +1702,25 @@ IControlProcessor::DiagnosticDescribers As36ControlStorageProcessor::diagnosticD
     return d;
 }
 
+// Transient 22, the last thing #CCPW does: the disk is written out and the
+// power goes off.  The caller is known by the name in its program block.
+bool As36ControlStorageProcessor::transientPowerOff(int requestBlock)
+{
+    constexpr int kOffName = 58;
+    const int program = requestBlock != 0 ? m_.readAddr24(requestBlock + RequestBlock::kOffProgramBlock) : 0;
+    std::vector<uint8_t> name;
+    if (program != 0 && m_.inRange(program + kOffName, 5))
+        for (int i = 0; i < 5; ++i) name.push_back(m_.readByte(program + kOffName + i));
+    if (name != storage::Ebcdic::fromAscii("#CCPW"))
+        return refuse("transient 22 (power off): program block {:06X} is not #CCPW's; error 96 not supported", program);
+    if (!disk_.sync()) return refuse("transient 22 (power off): the disk image cannot be written");
+    systemPowerOffRequested_ = true;
+    const std::string reason = "system powered off by SSP (#CCPW, transient 22)";
+    trace_.csp("{}", reason);
+    msp_->halt(reason);
+    return true;
+}
+
 // The physical machine removes power after #CCPW has completed shutdown and
 // entered its final three-byte wait: JC condition-on 87 back by its own
 // length (F1 87 03). On an emulator there is no power-control switch to

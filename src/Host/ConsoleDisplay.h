@@ -31,8 +31,10 @@
 // the sign-on panel's fields are returned in normal screen order.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Host/DataStream5250.h"
@@ -85,6 +87,16 @@ class ConsoleDisplay {
 public:
     static constexpr int kRows = 24, kCols = 80;
 
+    // The block of a copy, move or delete: its PENDING DATA flag, its start
+    // and the characters displaced there.  It is held while the program shows
+    // something else, until its next DEFINE PENDING OPERATIONS.
+    struct TextBlock {
+        uint8_t operation = 0;
+        int row = 0, col = 0;   // 0: no block
+        std::array<uint8_t, 3> displaced{};
+        bool held = false;
+    };
+
     struct RetainedState {
         std::vector<uint8_t> screen;
         std::vector<ConsoleField> fields;
@@ -100,6 +112,7 @@ public:
         std::vector<uint8_t> textFormat;
         int textHomeRow = 1, textHomeCol = 1;
         std::vector<ConsoleTextLine> textLines;
+        TextBlock textBlock;
         // The display's 27x132 mode, as the controller tracks it.
         bool wideScreen = false;
     };
@@ -177,6 +190,25 @@ public:
     // marked modified for the next READ TEXT SCREEN.  False when not in WP
     // mode, the row is not a text line, or the line inhibits input.
     bool typeText(int row, int col, const std::string& text);
+    // A key on a text screen, at the cursor.
+    enum class TextKey {
+        Character, Return, Tab, Backtab, Backspace, Delete, Insert, Home, End, NewLine, Up, Down, Left, Right,
+        Aid,   // `value` is the AID; none in the answer: the key stays here
+        Function,   // `value` is the letter pressed with Cmd, one of kTextFunctions
+    };
+    // Bold, center, half index down, end of an attribute, next stop code,
+    // page end, stop code, underline, word underline, half index up.
+    static constexpr std::string_view kTextFunctions = "BCHJNPSUWY";
+    // The AID the key sends or the operator error it is, or neither.
+    struct TextAnswer {
+        uint8_t aid = 0;
+        int error = 0;
+    };
+    // `value` is Character's EBCDIC byte, or a control character of the text.
+    TextAnswer editText(TextKey key, uint8_t value = 0);
+    bool textInserting() const;
+    // The cells as shown, a block being marked included.
+    std::vector<uint8_t> textScreenBytes() const;
 
     // The controller's record of the display's screen size: true after an
     // output stream that begins with Clear Unit Alternate (27x132), false
@@ -224,6 +256,9 @@ public:
     // Drop the typed values and the MDTs after a record is sent, exactly as
     // a display does when it transmits.
     void clearPending();
+    // The changed lines a display sent from its text screen: they stay on it,
+    // and a Save Screen that follows has them.
+    void takeTextInput(const std::vector<uint8_t>& record);
     // AID codes an operator can send from the monitor.
     static bool tryParseAid(const std::string& name, uint8_t& aid);
 
@@ -246,6 +281,48 @@ private:
     void writeTextScreen(const uint8_t* data, int start, int end);
     void paintTextLine(int row, const uint8_t* image, int length);
     void leaveTextMode();
+
+    // ConsoleTextEditing.cpp
+    struct TextMargins {
+        int left = 2, right = kCols - 1;
+        bool moreLeft = false, moreRight = false;   // the text goes on outside the window
+        std::vector<int> stops;
+    };
+    struct TextRow {
+        int row = 0;
+        TextMargins margins;
+        std::vector<uint8_t> characters;
+        std::vector<int> columns;
+        bool ended = false;   // the last character is the line's end
+
+        void place();
+        std::size_t textLength() const { return characters.size() - (ended ? 1 : 0); }
+        std::size_t at(int col) const;
+    };
+    void keepTextField(const uint8_t* data, int start, int end);
+    std::size_t textField(uint8_t type) const;
+    uint8_t textPendingFlags() const;
+    bool textBlockPending() const;
+    void holdTextBlock();
+    bool markingTextBlock() const { return block_.row != 0 && !block_.held && !textBlockPending(); }
+    bool endsLine(uint8_t b) const;
+    TextMargins textMargins(const ConsoleTextLine& line) const;
+    bool onTextLine(int row) const;
+    TextRow textRow(int row) const;
+    bool putTextRow(TextRow& t);
+    TextAnswer typeTextCharacter(uint8_t value);
+    TextAnswer backspaceText();
+    TextAnswer tabText(bool back);
+    TextAnswer moveInText(TextKey key);
+    void cursorAfterWrap(bool home);
+
+    // ConsoleTextFunctions.cpp
+    bool textSeeking() const;
+    uint8_t requiredReturn() const;
+    TextAnswer findInText(uint8_t value);
+    TextAnswer typeTextAttribute(uint8_t value);
+    TextAnswer textFunction(char letter);
+
     std::vector<uint8_t> textScreenImage(bool keyboardUnlocked) const;
     std::vector<uint8_t> readTextScreen(uint8_t aid) const;
 
@@ -259,9 +336,23 @@ private:
     std::vector<ConsoleField> fields_;
     std::vector<std::string> log_;
     bool textMode_ = false;
-    std::vector<uint8_t> textFormat_;   // the whole D934 field, LL to its end
+    // The whole D934 field, then the last D933, D935 and D937 fields.
+    std::vector<uint8_t> textFormat_;
     int textHomeRow_ = 1, textHomeCol_ = 1;
     std::vector<ConsoleTextLine> textLines_;
+    TextBlock textBlockAtCursor(uint8_t operation) const;
+    TextBlock block_;
+    uint8_t textKey_ = 0;   // the character to look for, for the next answer
+    // The word wrap the program was asked for: the line, and the cursor's
+    // column in it, or 0 and its distance from the end of the word.
+    struct Wrap {
+        bool pending = false;
+        uint32_t lineId = 0;
+        int column = 0, back = 0;
+        bool answered = false;  // it ends with the next key
+        int row = 0, col = 0;   // behind the word, once the program has said where
+    };
+    Wrap wrap_;
     int limit_;
     bool writeLog_;
     bool messageWaiting_ = false;

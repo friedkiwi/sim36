@@ -17,9 +17,6 @@ namespace {
 constexpr uint8_t kBlank = 0x40, kMinus = 0x60, kDup = 0x1C, kZero = 0xF0;
 constexpr uint8_t kNormalAttribute = 0x20, kHighIntensity = 0x22;
 
-constexpr uint8_t kAidEnter = 0xF1, kAidHelp = 0xF3, kAidRollDown = 0xF4, kAidRollUp = 0xF5, kAidPrint = 0xF6,
-                  kAidRecordBackspace = 0xF8, kAidClear = 0xBD, kAidAutoEnter = 0x3F;
-
 uint8_t ebcdic(char c)
 {
     const std::vector<uint8_t> b = storage::Ebcdic::fromAscii(std::string(1, c));
@@ -41,8 +38,6 @@ int functionKey(uint8_t aid)
     if (aid >= 0xB1 && aid <= 0xBC) return aid - 0xB0 + 12;
     return 0;
 }
-
-uint8_t functionAid(int n) { return static_cast<uint8_t>(n <= 12 ? 0x30 + n : 0xB0 + n - 12); }
 
 }  // namespace
 
@@ -89,6 +84,8 @@ void TwinaxScreen::reset()
     reading_ = false;
     request_ = Request::None;
     alarm_ = false;
+    keepsKeys_ = false;
+    kept_.clear();
 }
 
 void TwinaxScreen::put(uint8_t b)
@@ -314,12 +311,13 @@ void TwinaxScreen::apply(const uint8_t* data, int length)
     if (reading_ && aid_ == 0) unlock();
 }
 
-void TwinaxScreen::showText(const std::vector<uint8_t>& cells, int row, int col)
+void TwinaxScreen::showText(const std::vector<uint8_t>& cells, int row, int col, bool inserting)
 {
     if (wide_ || static_cast<int>(cells.size()) != size()) return;
     cells_ = cells;
     fields_.clear();
     text_ = true;
+    inserting_ = inserting;
     cursor_ = at(row, col);
     exitRequired_ = adjustPending_ = false;
 }
@@ -341,6 +339,14 @@ void TwinaxScreen::beginRead()
     reading_ = true;
     if (aid_ != 0) deliver();
     else unlock();
+    keepsKeys_ = keepsKeys_ && locked_;
+    if (!text_) kept_.clear();
+    while (!kept_.empty() && !inhibited()) {
+        const KeyMeaning k = kept_.front();
+        kept_.pop_front();
+        press(k);
+    }
+    if (inError()) kept_.clear();
 }
 
 void TwinaxScreen::cancelRead()
@@ -547,6 +553,7 @@ bool TwinaxScreen::restore(const uint8_t* data, int length)
     s.alt_ = alt_;
     s.messageWaiting_ = messageWaiting_;
     s.request_ = request_;
+    s.textKeys_ = std::move(textKeys_);
     *this = std::move(s);
     return true;
 }
@@ -556,8 +563,7 @@ bool TwinaxScreen::restore(const uint8_t* data, int length)
 uint8_t TwinaxScreen::shown(int position) const
 {
     if (inError()) {
-        const int row = errorRow_ >= 1 && errorRow_ <= rows() ? errorRow_ : rows();
-        const int col = position - (row - 1) * cols();
+        const int col = position - errorLine() * cols();
         if (col >= 0 && col < cols())
             return col < static_cast<int>(errorText_.size()) ? errorText_[static_cast<std::size_t>(col)] : 0x00;
     }
@@ -574,16 +580,6 @@ void TwinaxScreen::operatorError(int number)
 void TwinaxScreen::clearError() { errorText_.clear(); }
 
 // ---- the keyboard: what a key is --------------------------------------------------
-
-enum class TwinaxScreen::Key {
-    None, Character, Aid, Attention, SystemRequest, Reset, FieldExit, FieldPlus, FieldMinus, Tab, Backtab, Backspace,
-    NewLine, Home, Up, Down, Left, Right, Insert, Delete, EraseInput, Dup, Overrun, Undefined,
-};
-
-struct TwinaxScreen::KeyMeaning {
-    Key key = Key::None;
-    uint8_t value = 0;   // Character: the EBCDIC byte; Aid: the AID
-};
 
 namespace {
 
@@ -609,6 +605,9 @@ uint8_t letter(char c, bool upper)
 
 }  // namespace
 
+// Cmd and a letter.
+TwinaxScreen::KeyMeaning TwinaxScreen::textFunctionKey(char c) { return {Key::TextFunction, static_cast<uint8_t>(c - 'a' + 'A')}; }
+
 // The 122-key typewriter keyboard (identification 02 or 0A): one code a key
 // position, the digit row from 31, the rows of letters from 21, 11 and 01.
 // The command keys are 6F and a digit-row key.
@@ -619,6 +618,9 @@ TwinaxScreen::KeyMeaning TwinaxScreen::typewriterKey(uint8_t code, bool shift, b
         if (code >= 0x31 && code <= 0x3C) return {Key::Aid, functionAid(code - 0x30 + (shift ? 12 : 0))};
         if (code == 0x3D && shift) return {Key::Aid, kAidClear};
         if (code == 0x6D) return {Key::Home};
+        if (code >= 0x21 && code <= 0x2A) return textFunctionKey(kTopRow[code - 0x21]);
+        if (code >= 0x11 && code <= 0x19) return textFunctionKey(kMiddleRow[code - 0x11]);
+        if (code >= 0x01 && code <= 0x07) return textFunctionKey(kBottomRow[code - 0x01]);
         return {Key::Undefined, 3};
     }
     if (code >= 0x31 && code <= 0x3C) {
@@ -696,6 +698,8 @@ TwinaxScreen::KeyMeaning TwinaxScreen::enhancedKey(uint8_t code, bool shift, boo
     if (alt) {
         if (code == 0x07) return {Key::Aid, kAidHelp};
         if (code == 0x67) return {Key::Dup};
+        for (const Typing& k : kLetters)
+            if (k.code == code) return textFunctionKey(k.low);
         return {Key::Undefined, 3};
     }
     for (const Typing& k : kLetters)
@@ -784,17 +788,26 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::SystemRequest: request_ = Request::SystemRequest; return;
     case Key::Reset:
         clearError();
-        inserting_ = false;
+        if (!text_) inserting_ = false;
+        kept_.clear();
         return;
     default: break;
     }
-    if (inhibited()) return;
+    if (inhibited()) {
+        if (text_ && keepsKeys_ && !inError()) kept_.push_back(k);
+        return;
+    }
     switch (k.key) {
-    case Key::Aid: aid(k.value); return;
+    case Key::Aid:
+        keepsKeys_ = false;
+        aid(k.value);
+        return;
     case Key::Overrun: operatorError(1); return;
     case Key::Undefined: operatorError(k.value); return;
     default: break;
     }
+    if (text_) return textKey(k);
+    if (k.key == Key::TextFunction) return operatorError(3);
     const int width = cols();
     switch (k.key) {
     case Key::Up: move(cursor_ - width); return;
@@ -803,8 +816,6 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::Right: move(cursor_ + 1); return;
     default: break;
     }
-    // A text screen has no fields to work on.
-    if (text_) return operatorError(5);
     switch (k.key) {
     case Key::Character: type(k.value); break;
     case Key::FieldExit:
@@ -821,6 +832,15 @@ void TwinaxScreen::press(const KeyMeaning& k)
     case Key::Dup: duplicate(); break;
     default: break;
     }
+}
+
+void TwinaxScreen::textKey(const KeyMeaning& k)
+{
+    const TextAnswer answer = textKeys_ ? textKeys_(k.key, k.value) : TextAnswer{0, 5};
+    if (answer.error != 0) return operatorError(answer.error);
+    if (answer.aid == 0) return;
+    keepsKeys_ = true;
+    aid(answer.aid);
 }
 
 TwinaxScreen::Field* TwinaxScreen::fieldAt(int position)
@@ -1057,7 +1077,7 @@ void TwinaxScreen::home()
 void TwinaxScreen::aid(uint8_t code)
 {
     if (code != kAidAutoEnter) {
-        if (inserting_ && code != kAidEnter && functionKey(code) == 0) return operatorError(13);
+        if (inserting_ && !text_ && code != kAidEnter && functionKey(code) == 0) return operatorError(13);
         if (adjustPending_ && inputFieldAt(cursor_) != nullptr) return operatorError(20);
     }
     if (code == kAidEnter || code == kAidAutoEnter) {
@@ -1067,6 +1087,11 @@ void TwinaxScreen::aid(uint8_t code)
             cursor_ = f.start;
             return operatorError(missing ? 7 : 14);
         }
+    }
+    if (text_ && textKeys_) {
+        const TextAnswer answer = textKeys_(Key::Aid, code);
+        if (answer.error != 0) return operatorError(answer.error);
+        if (answer.aid == 0) return;
     }
     aid_ = code;
     lock();

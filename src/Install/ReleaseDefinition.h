@@ -60,6 +60,9 @@ enum class StepKind {
     // of every licensed program the definition installs, then press Enter;
     // done when W1 shows `text` (the configuration member menu).
     SelectPrograms,
+    // In console mode: read the console's message log until W1 shows `text`,
+    // with an Enter whenever the message-waiting light is on.
+    ReadMessages,
     PowerOff,        // stop the machine, as the operator powers it off after STOP SYSTEM
     // Microcode CSP only: press Load on the control panel, with function
     // `text` ("1" IPL, "2" Reload, "3" IPL diagnostic diskette) and data
@@ -73,11 +76,6 @@ enum class StepKind {
     // whether the machine runs or is stopped.  A machine stopped with
     // another code fails at once, as does the timeout.
     WaitSrc,
-    // Microcode CSP only: wait until W1 shows `text`, and press Enter
-    // whenever the display's message-waiting light is on: console mode shows
-    // the messages in its log at an Enter, and does nothing at one that
-    // comes before the message.
-    ReadMessages,
 };
 
 struct Step {
@@ -213,6 +211,8 @@ struct ReleaseDefinition {
     // licensed program is started (SEU edits a member, RPG compiles, ...).
     std::vector<Step> programChecks;
     std::vector<KnownDamage> knownDamage;
+    // For the summary: one line a damaged diskette, what the system lacks.
+    std::vector<std::string> damage;
     std::vector<Step> shutdown;
 
     const VolumeSource* volume(const std::string& key) const;

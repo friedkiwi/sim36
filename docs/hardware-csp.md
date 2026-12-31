@@ -1819,7 +1819,7 @@ get through them either yet.
 | SENSE DRIVE STATUS shows ST3 40 (write protected) only for a diskette inserted read-only. The diagnostic diskette in the customer setup is write-enabled | INFERRED (one program) | the 5362 customer setup (DSKT01 5.10, IPL option 1000) runs a drive-status segment on the diskette entry: it resets the controller, issues SENSE DRIVE STATUS away from cylinder 0 and wants ST3 exactly 28 (ready, two-sided), then C4 with nothing but 08. With the capture always read-only it read 68 and halted (SRC CFD2, CS 603A D234). Whether the real diskette is write-enabled or the card does not wire write protect into ST3 is not known; the first keeps `ro` meaning a protected diskette. Run the setup with the `.IMD` attached without `ro`. The test "diskette: sense drive status shows write protect only ..." |
 | READ DATA meeting a deleted mark, or READ DELETED DATA meeting a normal one, moves that sector and ends: ST2 has the control mark (40), ST0 is a normal end (IC 00), and R is not advanced. With the skip flag that sector does not move and the read goes on with the next; ST2 has 40 at the end. When the track ends first the end is ST1 80 | HIGH (the uPD765 with skip off behaves so) / INFERRED | the diagnostic diskette's supervisor reads the deleted HDR1 slots with READ DATA. It takes an abnormal ST0 with no error bit for an unknown error (SRC 1D0F). The ROS's read-deleted of the volume label checks only ST2. Before, ST0 was 40; the test of that read now expects 00. SSP's search for a file on a feature diskette sets the skip flag. Without it the search read the first deleted label for ever |
 | A controller reset (C5 04) sets the present cylinder to 0 but leaves the head where it is. The card's stepper phases (C9) follow the present cylinder; track 0 in ST3 and the cylinder the drive reads and writes follow the head. A seek moves the head by the steps from the present cylinder; a recalibrate brings both to 0 | INFERRED (one program) | the customer setup resets the chip and then runs two segments with no recalibrate, the head at cylinder 65 where the module loader left it. The drive-status segment wants ST3 without track 0, so the head has not moved. The stepper-phase segment wants C9 08 at once and then the phases of cylinders 1, 2 and 3 after seeks to them; with the present cylinder kept at 65 the first read was 88 and halted (CS 603A D236). The uPD765 datasheet says a reset keeps the specify times, which we read as clearing the rest; MAME's upd765 keeps the present cylinder over a reset. The test "dlc 6: a controller reset clears the present cylinder ..." |
-| Taking a diskette out, or putting another in, while the drive turns (CA 10) sets C4 04 and drops 08 until the next write of C4. An empty turning drive reads 04 as well. The latch is in the checkpoint (version 57) | HIGH (04 is stopped or slow, and SSP looks for it at the start of each request) / INFERRED (it stays up once the new diskette turns) | the 5362 reference codes (S230-9002-3) describe SRC 1D0A as not at speed: stopped, slow or fast, or no diskette in the drive. SSP's diskette routine, the same in Releases 2 to 5.1, reads C4 before each request. With 04 on or 08 off it makes the drive not ready until a recalibrate, and writes C4 00 to start the check again. In the wrap the bit stays until C4 is written. Without the latch SSP 4 took a second program diskette for the first one (SYS-1494) |
+| Taking a diskette out, or putting another in, while the drive turns (CA 10) sets C4 04 and drops 08 until the next write of C4. An empty turning drive reads 04 as well. The latch is in the checkpoint (version 58) | HIGH (04 is stopped or slow, and SSP looks for it at the start of each request) / INFERRED (it stays up once the new diskette turns) | the 5362 reference codes (S230-9002-3) describe SRC 1D0A as not at speed: stopped, slow or fast, or no diskette in the drive. SSP's diskette routine, the same in Releases 2 to 5.1, reads C4 before each request. With 04 on or 08 off it makes the drive not ready until a recalibrate, and writes C4 00 to start the check again. In the wrap the bit stays until C4 is written. Without the latch SSP 4 took a second program diskette for the first one (SYS-1494) |
 | A C4 write clears the head-wear counter (C7 and C8's low four bits); C8's high bits stay | INFERRED (two programs) | the customer setup's head-wear segment wants C7 / C8 00 at its start, after the speed segment's index pulses had counted the counter up; only a C4 write (and the card's other resets) lies between. The register test writes C7 and reads it back across a fall of CA 80, so that edge does not clear it. Before, C7 read 39 and the walk halted (CS 603A D237). The test "dlc 6: a C4 write clears the head-wear counter ..." |
 | IOCL D 01 (the reset of the diagnostic requests) also clears the diskette card's forced request (C4 10 and 01) | INFERRED (one program) | the customer setup's head-wear segment writes C4 10 and leaves it; the next segment (format, write and read in the wrap), after the walker's IOCL D 00 / 01, reads C4 after each command byte and wants C4 & D0 clear. Before, C4 read 12 and the walk halted (CS 603A D238). The other readings that fit are that C4 10 does not read back, or that the walker's C5 00, IOL 3 or IOCL 6 08 clears it; the register test never writes C4 other than 00. The test "dlc 6: IOCL D 01 clears the card's forced request" |
 | The scan started with IOL 8 00: a device-to-storage transfer with IOL 9 bits 30 compares the device's data with a search argument in the selected buffer. The argument is the run of buffer bytes from the first one that is not the delimiter (IOL A) up to the next delimiter. IOS 8 then shows 04 equal, 01 data low, and 02 the hit when IOL 9's condition holds: 30 equal, 10 low or equal, 20 high or equal. IOS A reads the buffer offset of the delimiter that ended the argument until the next IOL 8. The data still go to storage; a scan in step with the serializer (IOL 8 20) does not store them (section 18.5). A scan started with IOL 8 20 is section 18.5's | INFERRED (one program) / ASSUMED (where the compared data come from) | the customer setup's scan segment (WD200 TD240's kind) loads a buffer of delimiters with a 16-byte argument at offset A0, reads a sector of 55 in the wrap with IOL 9 32, 12 and 22 against arguments of 55, 66 and 44, and wants IOS 8 1E, 1B and 1A and IOS A B0 each time. The three conditions are the System/3 disk's three scans. The data are uniform, so which data bytes meet the argument is not seen; SIM/36 takes them from the start of the transfer. A multi-sector scan is judged per sector. Before, IOS 8 read 18 and IOS A the delimiter, and the walk halted (CS 603A D240). The test "dsa: the scan compares ..." |
@@ -2634,6 +2634,10 @@ same state. On the native CSP it refuses, as the `cs` forms do.
 | `D` | Display/Alter control storage | `enter` an address, `press enter` to show the word; `enter` a value and `press enter` to alter it and step on |
 | `E` | Address Compare and Stop | `enter` a control-storage address, `press enter` to set a stop there |
 
+`press panel select` and `press panel input` follow the switch as the panel's
+program does: at Normal they reach only function 1 and key no digits, and the
+turn to Normal clears the digits.
+
 In functions `B`–`E` the Start key steps the CSP one instruction ("Start
 Function steps CSP"); the CSP is restored on Start CSP (`9`). The service
 functions (`7`, `B`–`E`) need the security key in Service or Manual.
@@ -2755,6 +2759,19 @@ a serial frame.
   SIM/36 routes these requests from `PanelServiceProcessor` to the card. If
   the card leaves the CSP stopped, that becomes the same stop the modelled
   panel would give.
+- **While the CSP runs, an IPL included,** the display does not follow the
+  reference code. The program's main loop waits for the CSP to stop, for a
+  check and for a key. Its timer interrupt scans the keys, the switch and the
+  digits, and shows the communications line status in function A. Neither
+  reads a register of the running CSP. The panel requests of an IPL (the
+  senses, E,A) carry no code to show. So during an IPL the display is:
+  - at Normal: blank, function digit included;
+  - at Service: the function and the option keyed.
+
+  A code shows when the CSP stops with it (E,0, E,3 or F,E), with the Output
+  Display light. `trace src` and `show csp` show the codes of a running CSP,
+  and so do the digits of the Windows GUI, by its own choice
+  ([gui.md](gui.md), "Operator Panel").
 - **Functions B-E** act on the stopped CSP as §18.9's grades describe.
   Function 9 starts the CSP. Function 8 lights every lamp and segment.
   Function F (beyond the list) shows a level number.
@@ -2765,7 +2782,8 @@ a serial frame.
 - until its program has gone quiet.
 
 It runs only at those points, so a run with the card is as repeatable as one
-without. The gates say which they use: `SIM36_FIRMWARE_5362_PANEL` names the
+without. No reference code is missed in between: the program shows none
+while the CSP runs. The gates say which they use: `SIM36_FIRMWARE_5362_PANEL` names the
 program, or the scripts set `set firmware 5362-panel none`.
 
 With the card, `csp_ros_5362` still matches the reference trace line for line:
@@ -2790,6 +2808,8 @@ program is refused, with the command that configures it.
 | `key` | turns the two-position switch (Manual is Service) |
 | `press load`, `start`, `enter` | Start Function |
 | `press display` | the Display key |
+| `press select` | Select Function, once |
+| `press input <1-4>` | an Input key, once; 1 is the leftmost |
 | `press stop` | explains that the 5362 panel has no Stop key |
 
 The answer is the panel as it then shows: digits, function, lights and
@@ -2802,7 +2822,7 @@ attachments; the media stay attached. With the card its program then does
 the IPL. Without it the modelled panel answers sense 7 with 10 for
 function 2. With the card, function 2 and 3 are selected at Service (`set panel
 key service` first), as on the real panel. Without it only function 3 asks
-for Service. `ipl` stays the monitor's own reset.
+for Service; `press panel select` also reaches function 2 only there. `ipl` stays the monitor's own reset.
 
 **The IPL option at Load.** The ROS and the microcode read the IPL option
 from the panel's digits (senses 9 and 5). `set machine ipl-option` gives the
@@ -2821,6 +2841,7 @@ program gets the same digits when it powers on again at Load.
 | The panel card's processor is an 8031 running 2462239, with the ROS in the same program space | VERIFIED | the program's reset and interrupt vectors, its use of the 8051's peripherals, and its ROS load from that space all run correctly on the core; the checksum rule is the same for both images |
 | The card's I/O, keys, display and service-interface commands as modelled | observed in the panel firmware | the unmodified program passes its own power-on tests on them and drives every function in the tests |
 | The CSP state after the card's IPL equals the modelled power-on for the ROS's path | observed in the panel firmware | with nothing attached the ROS stops at the same address with the same SRC either way (`tests/PanelCardTests.cpp`) |
+| The display does not show the reference codes an IPL passes through | VERIFIED (option 1000) / observed in the panel firmware (the rest) | SA21-9487-3 step 8.9: 1000 stays on the panel during the checkout, or until a reference code takes its place. SC21-9026-1: the display is blank in normal operation; it does not name the IPL. The program, run without a pause through three IPLs (the setup diskette with options 0000 and 1000, and the disk) of some 900 code changes each, read no register of the running CSP and changed no digit until the CSP stopped with a code. Only this one version of the program is known |
 | The two card inputs in the IPL status sense (bits 6-7) read 0 | ASSUMED | their source on the card is not known |
 
 ### 18.11 The data storage attachment's wraps (the 60 MB setup)

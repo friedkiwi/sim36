@@ -270,11 +270,10 @@ public:
 
     bool messageWaiting() override
     {
-        constexpr uint8_t kMessageWaiting = 0x80;
         bool on = false;
         onGuest([this, &on] {
-            const auto* station = s_.machine_->twinaxConsole();
-            on = station != nullptr && (station->indicators() & kMessageWaiting) != 0;
+            const host::WorkstationBackend* b = console();
+            on = b != nullptr && b->messageWaiting();
         });
         return on;
     }
@@ -455,12 +454,13 @@ install::MediaCache autoInstallMedia(AutoInstallTarget& target, const install::R
 
 // Media work with autoinstall's name on what goes wrong.
 template <class F>
-void mediaStep(const install::ReleaseDefinition& d, F work)
+void mediaStep(const install::ReleaseDefinition& d, const bool& machineReset, F work)
 {
     try {
         work();
     } catch (const host::Cancelled&) {
-        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started", d.id));
+        throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started{}", d.id,
+                                          machineReset ? "; the machine is reset" : ""));
     } catch (const host::TaskError& e) {
         throw MonitorError(std::string("autoinstall: ") + e.what(), e.failure());
     } catch (const std::exception& e) {
@@ -554,7 +554,7 @@ void SimulatorSession::autoinstall(const Args& a)
     AutoInstallTarget target(*this);
     if (downloadOnly) {
         install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), offline);
-        mediaStep(d, [&] {
+        mediaStep(d, false, [&] {
             media.prepare(d);
             for (const std::string& item : d.firmware) {
                 const firmware::RosImage& r = firmwareItem(item);
@@ -781,20 +781,60 @@ AutoInstallResult SimulatorSession::autoInstall(const AutoInstallRequest& reques
 AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinition& d,
                                                    const AutoInstallRequest& request)
 {
+    host::OperatorIo& io = host::OperatorIo::current();
+    host::InstallReport report;
+    report.release = d.id;
+    report.disk = autoInstallDisk(request.disk);
+    io.installBegan(d.id);
+    try {
+        AutoInstallResult result = runInstallation(d, request);
+        report.installed = result.installed;
+        report.skipped = result.skipped;
+        report.damage = d.damage;
+        io.installEnded(report);
+        return result;
+    } catch (const host::Cancelled&) {
+        report.end = host::TaskEnd::Cancelled;
+        io.installEnded(report);
+        throw;
+    } catch (const host::TaskError& e) {
+        report.end = host::TaskEnd::Failed;
+        report.failure = e.failure();
+        io.installEnded(report);
+        throw;
+    } catch (const std::exception& e) {
+        report.end = host::TaskEnd::Failed;
+        report.failure.reason = e.what();
+        io.installEnded(report);
+        throw;
+    }
+}
+
+AutoInstallResult SimulatorSession::runInstallation(const install::ReleaseDefinition& d,
+                                                    const AutoInstallRequest& request)
+{
     // ---- media: download (one file at a time) and verify, then convert
     AutoInstallTarget target(*this);
     install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), request.offline);
     std::map<std::string, std::string> files;
+    bool machineReset = false;
     std::map<std::string, std::string> firmwarePaths;
-    mediaStep(d, [&] {
+    mediaStep(d, machineReset, [&] {
         files = media.download(d);
         firmwarePaths = releaseFirmware(d, media);
     });
     AutoInstallResult result;
     host::runTask(host::TaskKind::Install, d.title, [&] {
         std::map<std::string, std::string> volumes;
-        mediaStep(d, [&] {
+        mediaStep(d, machineReset, [&] {
             target.prepare("converting the diskettes");
+            // The machine of an installation that failed still has a converted
+            // diskette open, and Windows does not replace an open file.
+            if (machineConstructed()) {
+                if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
+                executeTokens({"reset", "--yes"});
+                machineReset = true;
+            }
             volumes = media.convert(d, files);
         });
         result = installFromMedia(d, request, target, volumes, firmwarePaths);
@@ -814,10 +854,6 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
     bool erased = false;
     try {
         target.prepare("preparing the disk");
-        if (machineConstructed()) {
-            if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
-            executeTokens({"reset", "--yes"});
-        }
         // The machine first: what it refuses leaves the disk as it was.
         setReleaseMachine(d, firmwarePaths);
         std::error_code ec;
@@ -930,7 +966,7 @@ void SimulatorSession::checkInstalled(const install::ReleaseDefinition& release,
         if (ec) throw MonitorError("cannot read disk0 (" + definition_.volumePath + "): " + ec.message());
         checkDiskSize(*d, definition_.volumePath, diskBytes);
         install::MediaCache media = autoInstallMedia(target, *d, autoinstallCacheFolder(), offline);
-        mediaStep(*d, [&] { firmwarePaths = releaseFirmware(*d, media); });
+        mediaStep(*d, false, [&] { firmwarePaths = releaseFirmware(*d, media); });
     }
     if (machineConstructed()) {
         if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});

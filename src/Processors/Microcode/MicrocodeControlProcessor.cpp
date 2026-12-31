@@ -757,6 +757,7 @@ void MicrocodeControlProcessor::traceReferenceCode(bool stopped)
     const uint16_t src = core_->registers().src();
     if (src != lastSrc_) {
         lastSrc_ = src;
+        m_.displaySrc(src);
         srcSince_ = state_.instructions;
     }
     if (src == shownSrc_ || (!stopped && state_.instructions - srcSince_ < kSrcHoldInstructions)) return;

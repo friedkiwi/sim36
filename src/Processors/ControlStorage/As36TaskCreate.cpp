@@ -1354,6 +1354,7 @@ bool As36ControlStorageProcessor::runTransient(uint8_t transientId, uint8_t inli
         case 0x09: return transientStorageCleanup(xr1, xr2, requestBlock);
         case 0x0A: return transientTimer(inline2, xr2, taskBlock, requestBlock);
         case 0x0E: return transientTraceStatus(xr2);
+        case 0x22: return transientPowerOff(requestBlock);
         case 0x3F: return transientDeviceInquiry(inline2, inline3, requestBlock);
         case 0x37: return transientTimeOfDay(xr1);
         case 0x3E: return transientTransferM36(inline2, inline3, xr1, requestBlock);

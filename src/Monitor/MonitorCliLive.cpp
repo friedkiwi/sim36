@@ -136,6 +136,7 @@ void MonitorCli::startExecution(processors::IControlProcessor* csp, const std::s
     liveFault_ = nullptr;
     liveInstructions_ = 0;
     liveIdle_.store(false);
+    panelAsked_ = false;
     {
         std::lock_guard<std::mutex> lock(liveLock_);
         if (liveThread_.joinable()) liveThread_.join();
@@ -173,6 +174,8 @@ void MonitorCli::liveBody(processors::IControlProcessor* csp)
         runLiveItem(*item);
     }
     liveIdle_.store(false);
+    notePower();
+    noteIpl();
     if (csp != nullptr && csp->powerOffRequested())
         host::print("execution: system powered off by SSP after {} instructions\n",
                    m_.msp().instructionsExecuted());
@@ -349,6 +352,11 @@ bool MonitorCli::refuseWithoutNativeSvc(const char* verb)
 
 // ---- the driver loop ----------------------------------------------------
 
+bool MonitorCli::stopAsked() const
+{
+    return liveStopRequested_.load() || (stepping_.load() && host::OperatorIo::current().cancellation().cancelled());
+}
+
 long long MonitorCli::driveMachine(long long cap) { return driveMachine(cap, 0); }
 
 // Which loop runs the machine is the control processor's kind.  The native
@@ -408,11 +416,12 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     machine::RealTimePacer linkPacer;
     while (total < cap) {
         if (livePending_.load() != 0) pumpLiveWork();
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         if (hasDeadline && clock::now() >= deadline) break;
         const long long slice = std::min(kSlice, cap - total);
         const auto ran = static_cast<long long>(cp->run(static_cast<uint64_t>(slice)));
         total += ran;
+        noteIpl();
         m_.watchTwinaxClients(cp->state().clockTime);
         // A partner on the communications line runs in real time, so the
         // whole guest does too while there is one.
@@ -484,7 +493,8 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 // same position a slightly earlier real one would, rather
                 // than reordering that chain against itself.
                 if (livePending_.load() != 0) pumpLiveWork();
-                if (liveStopRequested_.load()) break;
+                if (stopAsked()) break;
+                noteIpl();
                 // The preemption point is where a post made by host work
                 // (here or from a live monitor command) gets its switch.
                 if (csp->hostDispatchPending()) csp->dispatchAtHostBoundary("host work at preemption point");
@@ -535,15 +545,16 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 }
             }
         }
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         if (csp != nullptr && csp->systemPowerOffRequested()) break;
         if (csp == nullptr || !m_.msp().stopped() || !csp->idleEventWait()) break;  // fault, or capped
         recordWorkstationNativeState("driver-idle");
+        noteIpl();
         // The second safe boundary.  A `send console` serviced here is
         // consumed by the very delivery chain that follows, in the same
         // pass, exactly as a socket-side response would be.
         if (livePending_.load() != 0) pumpLiveWork();
-        if (liveStopRequested_.load()) break;
+        if (stopAsked()) break;
         // Native timers share the appliance event pump, but their exact
         // second-level disposition decides whether execution resumes: only
         // an expiry that readied an SSP task resumes it, so elapsed wall
@@ -948,6 +959,9 @@ void MonitorCli::resetHostEventState()
     wsPresented_.clear();
     unconfiguredNoticed_.clear();
     pendingScanUnits_.clear();
+    notePower();
+    ipl_.reset(m_.state);
+    panelAsked_ = false;
 }
 
 void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s)

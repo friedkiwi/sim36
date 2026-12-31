@@ -1,0 +1,10 @@
+### Fixes
+- DisplayWrite/36 on the terminals: center, half a line up and down, the next
+  stop code, and bold with underline.
+- DisplayWrite/36: a character typed while a block is marked moves the cursor
+  to the next one like it. It was refused.
+- DisplayWrite/36: the functions of Cmd and a letter work on the keyboards of
+  twinax displays.
+- Windows GUI: Alt+T shows the codes in a DisplayWrite/36 text.
+- DisplayWrite/36 on the console: Help keeps the text typed since the last key.
+  A change to an existing line was lost.

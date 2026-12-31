@@ -184,6 +184,7 @@ private:
     bool transientTimer(uint8_t inline2, int xr2, int taskBlock, int requestBlock);
     bool transientTraceStatus(int xr2);
     bool transientDeviceInquiry(uint8_t inline2, uint8_t inline3, int requestBlock);
+    bool transientPowerOff(int requestBlock);
     bool transientTimeOfDay(int xr1);
     bool transientLoadControl(int xr2);
     bool loadControlChain(int block, uint8_t control);

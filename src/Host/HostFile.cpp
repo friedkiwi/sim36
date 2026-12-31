@@ -37,6 +37,12 @@ namespace {
 #ifdef _WIN32
 // The lock byte sits at 2^62, beyond any image a disk or diskette can be.
 constexpr DWORD kWindowsLockOffsetHigh = 0x40000000;
+
+// Open a new file for binary writing; 0 or the errno, EEXIST for a name taken.
+int createExclusive(const std::filesystem::path& path, int& fd)
+{
+    return _wsopen_s(&fd, path.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYNO, _S_IREAD | _S_IWRITE);
+}
 #endif
 
 }  // namespace
@@ -152,15 +158,43 @@ bool HostFile::seek(std::FILE* f, long long offset)
 #endif
 }
 
+UniqueFile HostFile::createNew(const std::filesystem::path& path)
+{
+    int fd = -1;
+#ifdef _WIN32
+    if (const int error = createExclusive(path, fd); error != 0) {
+        errno = error;
+        return nullptr;
+    }
+    std::FILE* f = _fdopen(fd, "wb");
+    if (f == nullptr) {
+        const int error = errno;
+        _close(fd);
+        errno = error;
+    }
+#else
+    int flags = O_CREAT | O_EXCL | O_WRONLY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    // The umask decides, as it does for std::fopen.
+    fd = ::open(path.c_str(), flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
+    if (fd < 0) return nullptr;
+    std::FILE* f = ::fdopen(fd, "wb");
+    if (f == nullptr) {
+        const int error = errno;
+        ::close(fd);
+        errno = error;
+    }
+#endif
+    return UniqueFile(f);
+}
+
 int HostFile::createPrivate(const std::string& path)
 {
 #ifdef _WIN32
     int fd = -1;
-    const std::wstring wide = std::filesystem::path(path).wstring();
-    if (const errno_t error = _wsopen_s(&fd, wide.c_str(), _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _SH_DENYNO,
-                                       _S_IREAD | _S_IWRITE);
-        error != 0)
-        return error;
+    if (const int error = createExclusive(path, fd); error != 0) return error;
     _close(fd);
     return 0;
 #else

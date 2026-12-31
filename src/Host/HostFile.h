@@ -50,6 +50,12 @@ public:
     // Seek to an absolute 64-bit offset.  False on failure.
     static bool seek(std::FILE* f, long long offset);
 
+    // Create a new file and open it for binary writing.  Null with errno set
+    // on failure: EEXIST when something already has that name, which is then
+    // left alone.  Use this and not the "x" mode of std::fopen: a MinGW
+    // program runs on msvcrt.dll, which fails that mode with EINVAL.
+    static UniqueFile createNew(const std::filesystem::path& path);
+
     // Create a new, empty file that only its owner can read and write.  The
     // file is created with those permissions in one step, so no other user
     // can open it between its creation and its first byte, and an existing

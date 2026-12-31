@@ -12,6 +12,7 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Devices/WorkStationIob.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
@@ -239,6 +240,36 @@ TEST_CASE("a task woken at the park after it was the last to run re-enters from 
     CHECK(m.state.msp.xr1 == TwoTaskCsp::kXr1A);
     CHECK(m.owner().state == Owner::Running);
     CHECK(m.owner().requestBlock == TwoTaskCsp::kRbA);
+}
+
+TEST_CASE("a System Request wakes the parked command router with the condition its wait returns")
+{
+    TwoTaskCsp m;
+    constexpr int kUnitBlock = 0x1400;
+    constexpr uint32_t kCondition = 0x000014;
+    m.state.writeHalf(kUnitBlock, devices::WorkStationIob::kUnitBlockEyecatcher);
+    // A is the command router, task 0009, and the last task to run: its
+    // event wait (Q 69: multiple, XR2 wanted, wait) parks the machine.
+    m.state.writeHalf(TwoTaskCsp::kTaskA + TaskBlock::kOffTaskId, 0x0009);
+    m.state.writeAddr24(GuestLowStorage::queueHeader(39), TwoTaskCsp::kTaskA);
+    m.state.msp.xr2 = 0x0CCC;
+    SvcRequest wait;
+    wait.r = 0x02;
+    wait.q = 0x69;
+    REQUIRE(m.csp.svc(wait));
+    REQUIRE(m.csp.idleEventWait());
+    REQUIRE(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskA);
+
+    bool postedGuestWork = false;
+    REQUIRE(m.csp.deliverWorkStationControllerFunction(kUnitBlock, 0xF0, true, true, "test System Request", false,
+                                                       &postedGuestWork));
+    CHECK(postedGuestWork);
+    CHECK(m.csp.prepareResumeFromIdle("test System Request resume"));
+    CHECK(m.csp.currentTaskBlock() == TwoTaskCsp::kTaskA);
+    CHECK(m.state.msp.iar == TwoTaskCsp::kIarA);
+    // Not 0AAA and 0CCC, the registers from before the wait.
+    CHECK(m.state.msp.xr1 == kCondition);
+    CHECK(m.state.msp.xr2 == 0);
 }
 
 TEST_CASE("an idle resume with nothing ready stays parked and loads nothing")

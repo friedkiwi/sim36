@@ -73,15 +73,17 @@ try:
     console.wait_for_main(timeout=60)
     emu.idle(60)
     settle(console)
+    mark = emu.mark()
     console.type_at(22, 3, "POWER OFF")
     console.press("Enter")
     deadline = time.time() + 90
-    mark = emu.mark()
     while "wait: no execution in progress" not in emu.text(mark):
         if time.time() > deadline:
             raise TimeoutError("POWER OFF did not stop the machine\n" + emu.text(mark)[-3000:])
         emu.command("wait idle 1")
         time.sleep(0.5)
+    if "system powered off by SSP" not in emu.text(mark):
+        raise AssertionError("POWER OFF stopped the machine without switching it off\n" + emu.text(mark)[-3000:])
     # Without its client the console is the monitor's again, which answers
     # the IPL sign-on.
     console.close()

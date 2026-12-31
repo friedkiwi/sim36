@@ -43,9 +43,37 @@ void OperatorPanel::setFunction(uint8_t fn)
     awaitingData_ = false;
 }
 
-void OperatorPanel::setKey(Key key) { key_ = key; }
+void OperatorPanel::setKey(Key key)
+{
+    // The panel drops the digits on the way to Normal.
+    // Only the run functions are left there.
+    if (key == Key::Normal && key_ != Key::Normal) {
+        entry_.clear();
+        if (function_ > 0x3) setFunction(1);
+    }
+    key_ = key;
+}
 
 void OperatorPanel::clearEntry() { entry_.clear(); }
+
+std::string OperatorPanel::shown(uint16_t option) const
+{
+    if (!entry_.empty()) return entry_;
+    if (!display_.empty() || !serviceEnabled()) return display_;
+    if (function_ >= 0x1 && function_ <= 0x3) return fmt::format("{:04X}", option);
+    return function_ == 0x7 || function_ == 0xD || function_ == 0xE ? "0000" : std::string();
+}
+
+void OperatorPanel::raiseDigit(int key, uint16_t option)
+{
+    if (!serviceEnabled()) return;
+    // The display can hold a function's answer, which is no number to change.
+    const bool run = function_ >= 0x1 && function_ <= 0x3;
+    const unsigned long value = !entry_.empty() ? std::stoul(entry_, nullptr, 16) & 0xFFFF : run ? option : 0UL;
+    const int shift = 4 * (4 - key);
+    const unsigned long digit = ((value >> shift) + 1) & 0xF;
+    entry_ = fmt::format("{:04X}", (value & ~(0xFUL << shift)) | (digit << shift));
+}
 
 std::string OperatorPanel::enterHex(const std::string& digits)
 {

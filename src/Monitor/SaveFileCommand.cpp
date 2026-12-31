@@ -193,7 +193,7 @@ public:
         : target_(target),
           temporary_(target.parent_path() /
                      fs::u8path("." + target.filename().u8string() + "." + host::HostFile::randomHex(16) + ".tmp")),
-          file_(std::fopen(temporary_.string().c_str(), "wbx"))
+          file_(host::HostFile::createNew(temporary_))
     {
         if (!file_) throw failure("cannot create", std::strerror(errno));
     }

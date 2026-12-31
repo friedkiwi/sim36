@@ -204,6 +204,80 @@ TEST_CASE("panel card: display/alter control storage and LSR agree with the mode
     CHECK(op.press(OperatorPanel::Press::Enter, access).find("LSR 05 = BEEF") != std::string::npos);
 }
 
+TEST_CASE("panel card: the leftmost Input key raises the leftmost digit")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine card(f, true);
+    PanelCard& p = *card.csp->panelCard();
+    p.setServiceSwitch(true);
+    p.settle(50);
+    REQUIRE(p.selectFunction(0xD));
+    REQUIRE(p.keyDigits(0));
+    p.press(PanelCard::Input3);
+    CHECK(p.display() == "1000");
+    p.press(PanelCard::Input0);
+    CHECK(p.display() == "1001");
+}
+
+TEST_CASE("panel card: power on at Service waits for the operator, at Normal the panel is blank")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine mm(f, true);
+    PanelCard& card = *mm.csp->panelCard();
+    card.powerOn(true);
+    CHECK(card.functionDigit() == '1');
+    CHECK(card.display() == "0000");
+    // What the GUI's own panel copies: which functions show digits, and round.
+    const std::string digits = "2:0000 3:0000 4:     5:     6:     7:0000 8:     9:     ";
+    std::string seen;
+    for (int i = 0; i < 8; ++i) {
+        card.press(PanelCard::SelectFunction);
+        seen += std::string(1, card.functionDigit()) + ":" + card.display() + " ";
+    }
+    CHECK(seen == digits);
+    card.selectFunction(0xE);
+    card.press(PanelCard::SelectFunction);
+    CHECK(card.functionDigit() == '1');
+    card.powerOn(false);
+    CHECK(card.functionDigit() == ' ');
+    CHECK(card.display() == "    ");
+    card.press(PanelCard::SelectFunction);
+    card.press(PanelCard::SelectFunction);
+    CHECK(card.functionDigit() == '1');
+    CHECK(card.display() == "    ");
+}
+
+TEST_CASE("panel card: the display does not follow the reference code of a running CSP")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    for (const uint32_t option : {0x0000u, 0x1000u}) {
+        Machine a(f, true, option);
+        PanelCard* card = a.csp->panelCard();
+        REQUIRE(card != nullptr);
+        REQUIRE(a.csp->state().stop == CspStop::None);
+        // Option 0000 ends at Normal, blank; 1000 at Service, where it stays.
+        CHECK(card->serviceSwitch() == (option != 0));
+        const std::string shown = option != 0 ? "1000" : "    ";
+        const char function = option != 0 ? '1' : ' ';
+        // The program runs for four seconds while the code changes.
+        for (uint16_t i = 0; i < 80; ++i) {
+            a.csp->core().registers().setLsr(0x0B, static_cast<uint16_t>(0xCF00 + i));
+            card->settle(50);
+            REQUIRE(card->display() == shown);
+            REQUIRE(card->functionDigit() == function);
+            REQUIRE_FALSE(card->outputDisplayLight());
+        }
+        CHECK(a.csp->state().stop == CspStop::None);
+        // The CSP stops with a code: now it shows.
+        CHECK_FALSE(card->serviceRequest(0xBFAE).resumed);
+        CHECK(card->display() == "CF4F");
+        CHECK(card->outputDisplayLight());
+    }
+}
+
 TEST_CASE("panel card: a checkpoint mid-run holds the card, and the run goes on the same")
 {
     const Files f = files();
