@@ -144,23 +144,3 @@ private:
     static constexpr uint16_t kNativeCallPrefix = 0xC1C1;
     static constexpr uint16_t kWorkStationDeviceStatusEvent = 0x002D;
     static constexpr int kConsoleActiveSessionField = 0x8F;
-
-    // The retained device elements: a Read Input Fields result held for
-    // re-delivery onto the mapped block's own resident frame, keyed by the
-    // read's owner task.
-    std::map<int, devices::DeviceSet::DeferredWorkStationInput> deferredWsInput_;
-    int transferredWorkStationTub_ = 0;
-    bool transferredAutoSignOn_ = false;
-    // Every unit that has been transferred, with its auto-sign-on choice: the
-    // scalar above is only "most recently bound".
-    std::map<int, bool> transferredWorkStations_;
-    int pendingTransferredWorkStationTub_ = 0;
-    bool pendingTransferAutoSignOn_ = false;
-    bool lastM36WorkStationTransferPostedGuestWork_ = false;
-    // The TU whose type-ahead is being held, so the hold is traced once.
-    int typeAheadHeldTub_ = 0;
-    int pendingConfigurePowerOnTub_ = 0;
-    // Retained for checkpoint compatibility; new runs leave them zero.
-    int wsDeviceStatusPending_ = 0;
-    int wsDeviceStatusDelivered_ = 0;
-    std::map<int, int> wsPresentByTask_;

@@ -213,7 +213,39 @@ public:
     static std::string modifierText(int modifier);
 };
 
-class VirtualDiskette {
+// What the diskette device knows of the guest's requests and its medium.  A
+// power-on assigns a new one.
+class DisketteDeviceState {
+protected:
+    // The medium was changed.  HostStamp: no request has gone to it since.
+    // ReadyLatch: the 'diskette ready' latch is off, until a recalibrate.
+    bool mediaChanged_ = false;
+    // The diskette driver's media-change stamp (r28+0x148 and r28+120): Off after DF,
+    // Armed after DE or DA, Saving while a record 3 write is in flight,
+    // Kept once it completed, Changed when another diskette was found (a
+    // later change is then not checked, until record 3 is written again).
+    static constexpr int kStampRecord = 3;
+    enum class StampState { Off, Armed, Saving, Kept, Changed };
+    StampState stampState_ = StampState::Off;
+    std::array<uint8_t, 4> stamp_{};
+    // Where a format sequence stands, the diskette driver's own state (r28+0x138):
+    // a format is the label cylinder's two tracks and then the first data
+    // track, which formats the whole diskette; the tracks after it are
+    // checked and counted until the last primary track ends the sequence.
+    // Failed is the state a refused whole-diskette format leaves: the
+    // driver's format error routine adds 256 to r28+0x138, so no later track
+    // request fits a step of the sequence until a new one starts.
+    enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted, Failed };
+    FormatState formatState_ = FormatState::Idle;
+    long long readsIssued_ = 0, recordsRead_ = 0, writesIssued_ = 0, recordsWritten_ = 0;
+    long long virtualCspOperations_ = 0;
+    long long formatsIssued_ = 0;
+    long long protectedWrites_ = 0;
+    std::vector<uint8_t> lastRead_;
+    bool hasLastRead_ = false;
+};
+
+class VirtualDiskette : public DisketteDeviceState {
 public:
     // The drive is the machine's (MediaSet); this is the native CSP's
     // request layer over it.  Without a drive to borrow, as in a test that
@@ -288,6 +320,8 @@ public:
     // caller to post when its whole request is done.  False when the request
     // was refused.
     bool executeForCompression(int iob, int command, uint8_t* data, int capacity, int& code);
+    // As a new machine has it; what is outside the device stays.
+    void powerOn() { static_cast<DisketteDeviceState&>(*this) = DisketteDeviceState(); }
 
 private:
     // Complete a request: posted through the IOB's event control mask, or,
@@ -326,32 +360,6 @@ private:
     std::unique_ptr<DisketteDrive> ownDrive_;
     DisketteDrive& drive_;
     ChangeDetection changeDetection_ = ChangeDetection::HostStamp;
-    // The medium was changed.  HostStamp: no request has gone to it since.
-    // ReadyLatch: the 'diskette ready' latch is off, until a recalibrate.
-    bool mediaChanged_ = false;
-    // The diskette driver's media-change stamp (r28+0x148 and r28+120): Off after DF,
-    // Armed after DE or DA, Saving while a record 3 write is in flight,
-    // Kept once it completed, Changed when another diskette was found (a
-    // later change is then not checked, until record 3 is written again).
-    static constexpr int kStampRecord = 3;
-    enum class StampState { Off, Armed, Saving, Kept, Changed };
-    StampState stampState_ = StampState::Off;
-    std::array<uint8_t, 4> stamp_{};
-    // Where a format sequence stands, the diskette driver's own state (r28+0x138):
-    // a format is the label cylinder's two tracks and then the first data
-    // track, which formats the whole diskette; the tracks after it are
-    // checked and counted until the last primary track ends the sequence.
-    // Failed is the state a refused whole-diskette format leaves: the
-    // driver's format error routine adds 256 to r28+0x138, so no later track
-    // request fits a step of the sequence until a new one starts.
-    enum class FormatState { Idle, LabelHead0, LabelHead1, Formatted, Failed };
-    FormatState formatState_ = FormatState::Idle;
-    long long readsIssued_ = 0, recordsRead_ = 0, writesIssued_ = 0, recordsWritten_ = 0;
-    long long virtualCspOperations_ = 0;
-    long long formatsIssued_ = 0;
-    long long protectedWrites_ = 0;
-    std::vector<uint8_t> lastRead_;
-    bool hasLastRead_ = false;
     // The SVC 45 leg in progress, if any.
     struct HostRequest {
         int command = 0;

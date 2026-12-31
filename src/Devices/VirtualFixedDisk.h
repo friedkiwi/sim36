@@ -16,7 +16,16 @@
 
 namespace sim36::devices {
 
-class VirtualFixedDisk {
+// What the disk device knows of the guest's requests.  A power-on assigns a
+// new one.
+class FixedDiskState {
+protected:
+    long long readsIssued_ = 0, sectorsRead_ = 0, writesIssued_ = 0, sectorsWritten_ = 0;
+    std::vector<uint8_t> lastRead_;
+    int lastReadSector_ = 0;
+};
+
+class VirtualFixedDisk : public FixedDiskState {
 public:
     // The disk command set.  00, A0 and A4 are accepted and complete
     // immediately without touching the volume; A1 reads, A2 writes (with
@@ -46,6 +55,8 @@ public:
     // posted; the status byte the request ends with (0x40 | code) comes back
     // in `status`.  False when the request was refused.
     bool executeForCompression(int iob, uint8_t* data, int capacity, int& status);
+    // As a new machine has it; what is outside the device stays.
+    void powerOn() { static_cast<FixedDiskState&>(*this) = FixedDiskState(); }
 
     long long readsIssued() const { return readsIssued_; }
     long long sectorsRead() const { return sectorsRead_; }
@@ -83,9 +94,6 @@ private:
     machine::MachineState& m_;
     storage::DiskBackend& volume_;
     monitor::Tracer& trace_;
-    long long readsIssued_ = 0, sectorsRead_ = 0, writesIssued_ = 0, sectorsWritten_ = 0;
-    std::vector<uint8_t> lastRead_;
-    int lastReadSector_ = 0;
 };
 
 }  // namespace sim36::devices

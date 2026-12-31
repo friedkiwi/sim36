@@ -60,6 +60,21 @@ void CommLines::configure(const std::vector<int>& lines)
     }
 }
 
+void CommLines::powerOn()
+{
+    rung_->store(false);
+    for (auto& [number, l] : lines_) {
+        auto fresh = std::make_unique<Line>();
+        fresh->number = number;
+        fresh->log.setSink(operatorSink_);
+        fresh->backend = std::move(l->backend);
+        l = std::move(fresh);
+        if (!l->backend) continue;
+        l->backend->terminate();
+        mlcaConnectPeer(*l);
+    }
+}
+
 void CommLines::setOperatorSink(OperatorLog::Sink sink)
 {
     operatorSink_ = std::move(sink);

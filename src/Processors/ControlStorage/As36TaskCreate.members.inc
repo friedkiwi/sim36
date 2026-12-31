@@ -40,17 +40,6 @@
     // rb+47, written zero by the request block builder.
     static constexpr int kRequestBlockTransientMark = 47;
 
-    // The task identifier counter: host state on the machine, host state
-    // here.  Identifiers allocated this way are always even.
-    int taskIdCounter_ = 0;
-    // The request block that was current when a task was created; written
-    // and never read back, kept because the store is real.
-    int requestBlockBeforeAttach_ = 0;
-    // The system measurement facility's state bit, native controller state
-    // kept outside guest low storage; task creation reads it to decide the
-    // shape of every subsequently created task.
-    bool systemMeasurementEnabled_ = false;
-
 public:
     // Transient 3E's 80-byte guest copy of a display's TFRM36 transfer
     // plist: +0 the auto-sign-on byte, +1 the ideographic flag, +8 the S/36
@@ -284,31 +273,10 @@ public:
     bool pseudoIplRequested() const { return pseudoIplRequested_; }
     const std::string& pseudoIplSource() const { return pseudoIplSource_; }
 
-    // The native system trace that transient 0E (set trace) drives and SVC 1A
-    // (the log SVC) logs into.  Each field is an emulator-layer member, all
-    // zero until a trace request sets them (only the trace routines write
-    // them).  The trace control area itself is the #SYSTRAC disk sector
-    // whose 1-based address is in low storage 0A0F.
-    struct NativeTrace {
-        uint8_t status = 0;
-        uint8_t options = 0;              // block +02 & F8, low 3 bits kept
-        uint8_t flags = 0;                // bits 01/02/04: block +02 bits 08/80/20
-        std::array<uint8_t, 96> svcFlags{};   // one byte per SVC, bit 01
-        int next = 0;                     // the next table entry (real address)
-        int end = 0;                      // the last byte of the table
-        int start = 0;                    // where the table wraps to
-        int tableSectors = 0;         // block +12, the table size in sectors
-        int diskSector = 0;               // block +37..39
-        int diskSpan = 0;
-        int diskWritten = 0;
-    };
     const NativeTrace& nativeTrace() const { return nativeTrace_; }
     // The checkpoint record of NativeTrace, as integers.
     std::vector<int> captureNativeTrace() const;
     bool restoreNativeTrace(const std::vector<int>& v, std::string& failure);
 
 private:
-    NativeTrace nativeTrace_;
     bool traceAreaSector(int& sector);
-    bool pseudoIplRequested_ = false;
-    std::string pseudoIplSource_;

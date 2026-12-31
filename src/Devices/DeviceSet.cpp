@@ -149,20 +149,18 @@ bool DeviceSet::cancelPendingOperation(int iob)
     return removed;
 }
 
-void DeviceSet::resetPendingIo()
+void DeviceSet::resetPendingIo() { static_cast<PendingDeviceState&>(*this) = PendingDeviceState(); }
+
+void DeviceSet::powerOn()
 {
-    pendingInputReads_.clear();
-    lastDeferredInput_.reset();
-    inputStagingPages_.clear();
-    inputResponseStatus_.clear();
-    pendingC1Completions_.clear();
-    pendingPutWithInvites_.clear();
-    pendingScreenSaves_.clear();
-    pendingScreenReads_.clear();
-    pendingControllerInvites_.clear();
-    pendingPrinterOutputs_.clear();
-    pendingAction0ActivationUnits_.clear();
-    action0ActivatedUnits_.clear();
+    resetPendingIo();
+    disk.powerOn();
+    diskette.powerOn();
+    tape.powerOn();
+    comm.powerOn();
+    workStations_.powerOn();
+    for (VirtualWorkstation* ws : stations()) ws->powerOn();
+    for (VirtualPrinter* p : printers()) p->powerOn();
 }
 
 void DeviceSet::activateIplWorkStations()

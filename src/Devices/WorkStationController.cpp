@@ -13,6 +13,14 @@ DeviceCodes::Entry lookupDevice(const std::string& code)
     return entry;
 }
 
+WorkStationSlotState stateFor(const std::string& code, bool printer)
+{
+    WorkStationSlotState s;
+    s.isPrinter = printer;
+    s.device = lookupDevice(code);
+    return s;
+}
+
 // What a display on a cable is reported as where a printer was declared: the
 // code every station here has unless its definition says otherwise.
 constexpr const char* kCableDisplay = "11";
@@ -21,25 +29,28 @@ constexpr const char* kCableDisplay = "11";
 
 WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& deviceCode_,
                                  std::unique_ptr<IWorkStationBackend> backend, bool signOnAtIpl_)
-    : port(port_), address(address_), isPrinter(false), signOnAtIpl(signOnAtIpl_), deviceCode(deviceCode_),
-      device(lookupDevice(deviceCode_)), backend_(std::move(backend))
+    : port(port_), address(address_), signOnAtIpl(signOnAtIpl_), deviceCode(deviceCode_),
+      backend_(std::move(backend)), built_(stateFor(deviceCode_, false))
 {
+    powerOn();
 }
 
 WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& deviceCode_,
                                  std::unique_ptr<IPrinterBackend> printer)
-    : port(port_), address(address_), isPrinter(true), signOnAtIpl(false), deviceCode(deviceCode_),
-      device(lookupDevice(deviceCode_)), printer_(std::move(printer))
+    : port(port_), address(address_), signOnAtIpl(false), deviceCode(deviceCode_),
+      printer_(std::move(printer)), built_(stateFor(deviceCode_, true))
 {
+    powerOn();
 }
 
 WorkStationSlot::WorkStationSlot(int port_, int address_, const std::string& deviceCode_, bool printerDeclared,
                                  std::unique_ptr<IWorkStationBackend> backend, std::unique_ptr<IPrinterBackend> printer,
                                  bool signOnAtIpl_, std::function<std::string()> printerCode)
-    : port(port_), address(address_), isPrinter(printerDeclared), signOnAtIpl(signOnAtIpl_), deviceCode(deviceCode_),
-      device(lookupDevice(deviceCode_)), backend_(std::move(backend)), printer_(std::move(printer)),
-      printerCode_(std::move(printerCode))
+    : port(port_), address(address_), signOnAtIpl(signOnAtIpl_), deviceCode(deviceCode_),
+      backend_(std::move(backend)), printer_(std::move(printer)), printerCode_(std::move(printerCode)),
+      built_(stateFor(deviceCode_, printerDeclared))
 {
+    powerOn();
 }
 
 void WorkStationSlot::settleKind()
@@ -125,6 +136,12 @@ void WorkStationController::attach(std::unique_ptr<WorkStationSlot> slot)
 {
     int unit = slot->unitAddress();
     byUnitAddress_[unit] = std::move(slot);
+}
+
+void WorkStationController::powerOn()
+{
+    lastConfigureIncludedZeroAddress_ = false;
+    for (auto& [unit, slot] : byUnitAddress_) slot->powerOn();
 }
 
 std::vector<WorkStationSlot*> WorkStationController::slots() const

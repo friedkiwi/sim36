@@ -122,7 +122,100 @@ private:
     std::vector<std::size_t> freeList_;
 };
 
-class DeviceSet {
+// What the device set holds of the guest's requests.  A power-on and a
+// checkpoint restore assign a new one over the old.
+class PendingDeviceState {
+public:
+    // A command-42 Read Input Fields result that has been parsed and
+    // staged, held so it can also be delivered onto the work-space storage
+    // block's OWN resident frame the moment the display manager maps that
+    // block (SVC 2F action 4). The earlier A7 PUT page is retained only as
+    // provenance that this is the display-manager handshake; it is a real
+    // frame and must never be combined with this logical displacement.
+    struct DeferredWorkStationInput {
+        std::vector<uint8_t> bytes;   // the parsed field bytes (response+3..)
+        int blockDisplacement = 0;    // byte offset into the work-space block
+    };
+
+protected:
+    struct PendingInputRead {
+        WorkStationSlot* slot = nullptr;
+        int unitBlock = 0;
+        uint8_t command = 0;
+        int bufferField = 0;
+        std::vector<int> destination;
+        int capacity = 0;
+        // The byte offset within the work-space BLOCK the display manager's
+        // return copy reads, or -1 when command 42 did not resolve through
+        // the display-manager input handshake.
+        int stagingBlockDisplacement = -1;
+    };
+    struct PendingScreenSave {
+        WorkStationSlot* slot = nullptr;
+        uint8_t savedReadMode = 0;
+        std::vector<int> destination;
+        int capacity = 0;
+    };
+    struct PendingScreenRead {
+        WorkStationSlot* slot = nullptr;
+        std::vector<int> destination;
+        int capacity = 0;
+    };
+    struct InputResponseStatus {
+        int unitBlock = 0;
+        std::vector<uint8_t> bytes;
+        // A C1 pass has imported this status into the unit block.  It is not
+        // imported again (that would replay the key), but it still admits
+        // the Read Input Fields that consumes its field record.
+        bool imported = false;
+    };
+    struct PendingC1Completion {
+        int unit = 0;
+        int unitBlock = 0;
+    };
+    struct PendingPutWithInvite {
+        WorkStationSlot* slot = nullptr;
+        int unitBlock = 0;
+    };
+
+    SlotMap<int, PendingInputRead> pendingInputReads_;
+    std::optional<DeferredWorkStationInput> lastDeferredInput_;
+    // The response to a put-with-invite is staged in the translated work
+    // page from which the display manager built that put; the page the
+    // guest selected is remembered, while the full displacement within the
+    // logical work-space block stays guest state at TUB+0x43..0x45.
+    SlotMap<int, int> inputStagingPages_;
+    // The response-side control field remains controller-owned until SSP
+    // re-enters the output path with class C1, which copies it to the unit
+    // block and consumes it.
+    SlotMap<int, InputResponseStatus> inputResponseStatus_;
+    // A response-side C1 SVC is a wait when the controller has no return
+    // control field yet.  It owns the SVC-43 element until a response.
+    SlotMap<int, PendingC1Completion> pendingC1Completions_;
+    // A7 is one atomic write/read operation that retains its action until
+    // the terminal response arrives; it is not a PUT completed at send time.
+    SlotMap<int, PendingPutWithInvite> pendingPutWithInvites_;
+    std::vector<int> pendingPrinterOutputs_;   // IOBs, in order of issue
+    SlotMap<int, PendingScreenSave> pendingScreenSaves_;
+    SlotMap<int, PendingScreenRead> pendingScreenReads_;
+    // Guest unit-FF requests remain pending while their all-stations invite
+    // has no completion.
+    std::set<int> pendingControllerInvites_;
+    // The activation one-shot each unit produces once, kept ordered because
+    // the native scan is index 0..63; and the active state kept separately
+    // so a repeated code-0 request cannot manufacture a second response.
+    std::set<int> pendingAction0ActivationUnits_;
+    std::set<int> action0ActivatedUnits_;
+    std::set<int> releaseWithoutCompletion_;
+    long long unmodelledRequests_ = 0;
+    long long dataStorageControllerRequests_ = 0;
+    long long compressionRequests_ = 0;
+    // The emulator layer's assist state, kept only while a request is
+    // unfinished.
+    std::unique_ptr<DisketteCompression> compression_;
+};
+
+class DeviceSet : public PendingDeviceState {
     // Set only when the set was built on a bare volume; declared first so
     // the media exist before the devices below borrow from them.
     std::unique_ptr<MediaSet> ownMedia_;
@@ -136,17 +229,6 @@ public:
     // Emulator policy: the per-device status codes are not in this corpus,
     // so a single non-zero "did not succeed" stands in.
     static constexpr int kDeviceNotAvailable = 3;
-
-    // A command-42 Read Input Fields result that has been parsed and
-    // staged, held so it can also be delivered onto the work-space storage
-    // block's OWN resident frame the moment the display manager maps that
-    // block (SVC 2F action 4). The earlier A7 PUT page is retained only as
-    // provenance that this is the display-manager handshake; it is a real
-    // frame and must never be combined with this logical displacement.
-    struct DeferredWorkStationInput {
-        std::vector<uint8_t> bytes;   // the parsed field bytes (response+3..)
-        int blockDisplacement = 0;    // byte offset into the work-space block
-    };
 
     // What a snapshot of the pending device state carries (milestone 7).
     struct PendingCheckpoint {
@@ -216,6 +298,9 @@ public:
     // Task termination uses this before releasing the operation's ACE.
     bool cancelPendingOperation(int iob);
     void resetPendingIo();
+    // Every device as a new machine has it.  Stay: the media in the drives,
+    // the terminals and printers behind the stations, and the comm links.
+    void powerOn();
     // The IPL walks the station list after publishing the bootstrap unit
     // block; with a physical controller the stations the host acquired are
     // present.  It creates no activation status and no response.
@@ -326,46 +411,6 @@ public:
 private:
     DeviceSet(machine::MachineState& m, std::unique_ptr<MediaSet> ownMedia, MediaSet* media, monitor::Tracer& trace);
 
-    struct PendingInputRead {
-        WorkStationSlot* slot = nullptr;
-        int unitBlock = 0;
-        uint8_t command = 0;
-        int bufferField = 0;
-        std::vector<int> destination;
-        int capacity = 0;
-        // The byte offset within the work-space BLOCK the display manager's
-        // return copy reads, or -1 when command 42 did not resolve through
-        // the display-manager input handshake.
-        int stagingBlockDisplacement = -1;
-    };
-    struct PendingScreenSave {
-        WorkStationSlot* slot = nullptr;
-        uint8_t savedReadMode = 0;
-        std::vector<int> destination;
-        int capacity = 0;
-    };
-    struct PendingScreenRead {
-        WorkStationSlot* slot = nullptr;
-        std::vector<int> destination;
-        int capacity = 0;
-    };
-    struct InputResponseStatus {
-        int unitBlock = 0;
-        std::vector<uint8_t> bytes;
-        // A C1 pass has imported this status into the unit block.  It is not
-        // imported again (that would replay the key), but it still admits
-        // the Read Input Fields that consumes its field record.
-        bool imported = false;
-    };
-    struct PendingC1Completion {
-        int unit = 0;
-        int unitBlock = 0;
-    };
-    struct PendingPutWithInvite {
-        WorkStationSlot* slot = nullptr;
-        int unitBlock = 0;
-    };
-
     bool declineUnmodelled(int iob, uint8_t r, const char* what);
     // SVC 44: the line model, or the generic decline for BSC/async blocks.
     bool communications(int iob, const processors::controlstorage::SvcRequest& req);
@@ -415,42 +460,7 @@ private:
     WorkStationController workStations_;
     SlotMap<std::string, VirtualWorkstation*> stations_;
     SlotMap<std::string, VirtualPrinter*> printers_;
-    SlotMap<int, PendingInputRead> pendingInputReads_;
-    std::optional<DeferredWorkStationInput> lastDeferredInput_;
-    // The response to a put-with-invite is staged in the translated work
-    // page from which the display manager built that put; the page the
-    // guest selected is remembered, while the full displacement within the
-    // logical work-space block stays guest state at TUB+0x43..0x45.
-    SlotMap<int, int> inputStagingPages_;
-    // The response-side control field remains controller-owned until SSP
-    // re-enters the output path with class C1, which copies it to the unit
-    // block and consumes it.
-    SlotMap<int, InputResponseStatus> inputResponseStatus_;
     WorkSpaceFree workSpaceFree_;
-    // A response-side C1 SVC is a wait when the controller has no return
-    // control field yet.  It owns the SVC-43 element until a response.
-    SlotMap<int, PendingC1Completion> pendingC1Completions_;
-    // A7 is one atomic write/read operation that retains its action until
-    // the terminal response arrives; it is not a PUT completed at send time.
-    SlotMap<int, PendingPutWithInvite> pendingPutWithInvites_;
-    std::vector<int> pendingPrinterOutputs_;   // IOBs, in order of issue
-    SlotMap<int, PendingScreenSave> pendingScreenSaves_;
-    SlotMap<int, PendingScreenRead> pendingScreenReads_;
-    // Guest unit-FF requests remain pending while their all-stations invite
-    // has no completion.
-    std::set<int> pendingControllerInvites_;
-    // The activation one-shot each unit produces once, kept ordered because
-    // the native scan is index 0..63; and the active state kept separately
-    // so a repeated code-0 request cannot manufacture a second response.
-    std::set<int> pendingAction0ActivationUnits_;
-    std::set<int> action0ActivatedUnits_;
-    std::set<int> releaseWithoutCompletion_;
-    long long unmodelledRequests_ = 0;
-    long long dataStorageControllerRequests_ = 0;
-    long long compressionRequests_ = 0;
-    // The emulator layer's assist state, kept only while a request is
-    // unfinished.
-    std::unique_ptr<DisketteCompression> compression_;
 };
 
 }  // namespace sim36::devices
