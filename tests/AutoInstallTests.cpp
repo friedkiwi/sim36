@@ -733,6 +733,43 @@ TEST_CASE("the microcode releases need the 5362 ROS and a disk a 5362 has")
                                                   "DSKT03", "DSKT01", "2"});
 }
 
+TEST_CASE("r4-csp runs Release 4's own customer setup and installs the programs of r4")
+{
+    const ReleaseDefinition* d = findRelease("r4-csp");
+    const ReleaseDefinition* native = findRelease("r4");
+    REQUIRE(d != nullptr);
+    REQUIRE(native != nullptr);
+    CHECK(d->mainStorageKb == 1024);
+    REQUIRE_FALSE(d->diskSizes.empty());
+    CHECK(d->diskSizes.front() == 60LL << 20);
+    for (const auto& v : std::map<std::string, std::string>{{"DSKT01", "094"}, {"DSKT02", "095"}, {"DSKT03", "096"}}) {
+        INFO(v.first);
+        REQUIRE(d->volume(v.first) != nullptr);
+        CHECK(d->volume(v.first)->member == "S36_R04/S36_" + v.second + ".IMD");
+    }
+    std::vector<std::string> operatorDid;
+    for (const Step& s : d->setup.steps)
+        if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+    CHECK(operatorDid == std::vector<std::string>{"18", "21", "2", "3", "1", "1", "1", "1", "DSKT02", "DSKT03",
+                                                  "DSKT02", "DSKT03", "DSKT01", "2"});
+    // Its Reload does not ask about the microcode; the native one does.
+    auto asks = [](const ReleaseDefinition& r) {
+        return std::any_of(r.steps.begin(), r.steps.end(), [](const Step& s) { return s.text == "functional microcode"; });
+    };
+    CHECK_FALSE(asks(*d));
+    CHECK(asks(*native));
+    CHECK(native->mainStorageKb == 0);
+    // The same programs, skips and damaged sectors.
+    REQUIRE(d->programs.size() == native->programs.size());
+    for (std::size_t i = 0; i < d->programs.size(); ++i) {
+        CHECK(d->programs[i].name == native->programs[i].name);
+        CHECK(d->programs[i].skipped == native->programs[i].skipped);
+    }
+    REQUIRE(d->volume("5727-SS1, 13") != nullptr);
+    CHECK(d->volume("5727-SS1, 13")->allowBadReason == native->volume("5727-SS1, 13")->allowBadReason);
+    CHECK(d->knownDamage.size() == native->knownDamage.size());
+}
+
 TEST_CASE("volume keys and requests")
 {
     CHECK(sameVolumeKey("2", "02"));

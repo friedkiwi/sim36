@@ -1227,23 +1227,22 @@ void addEightInch51Programs(ReleaseDefinition& d)
     addRange(d, "5727-RG1", z, "S36_R05", 236, 236);
     addSet(d, "5727-WS1", z, {"S36_R05/S36_239.IMD", "S36_R05/S36_238.IMD", "S36_R05/S36_237.IMD"});
     addRange(d, "5727-SS1/FEAT-6001", z, "S36_R05", 240, 241);
-    for (const char* label : {"5727-CB1", "5727-WP1", "5727-WP2/FEAT-6038", "5727-QU1", "5727-SS1/FEAT-6079",
+    for (const char* label : {"5727-CB1", "5727-QU1", "5727-SS1/FEAT-6079",
                               "5727-SS1/FEAT-6004", "5727-SS1/FEAT-6101", "5727-SS1/FEAT-6102"})
         for (const VolumeSource& v : m0.volumes)
             if (v.key.rfind(std::string(label) + ",", 0) == 0) d.volumes.push_back(v);
-    for (const char* name : {"COBOL", "DisplayWrite/36", "DW/36", "Query/36", "Additional SSP support", "Tape support",
+    for (const char* name : {"COBOL", "Query/36", "Additional SSP support", "Tape support",
                              "Display station pass-through", "MSRJE"})
         for (LicensedProgram& p : d.programs)
             if (p.skipped.empty() && p.name.rfind(name, 0) == 0)
                 p.substitution = "the 8-inch R5 M0 diskettes: no 8-inch R5 M1 copy is on bitsavers";
-    // DW/36 goes in without its online information.
-    const auto dw36 = std::find_if(d.programs.begin(), d.programs.end(),
-                                   [](const LicensedProgram& p) { return p.name.rfind("DisplayWrite/36", 0) == 0; });
-    dw36->name = "DisplayWrite/36 (5727-WP1)";
-    dw36->items = {"DisplayWrite/36 (DW/36)"};
-    dw36->installedMessages = {"DW/36 has been installed"};
-    d.programs.push_back(skipped("DW/36 online information",
-                                 "installing it with DW/36 stops at SYS-1305 on SSP 5.1: procedure WPOPMRI not found"));
+    // CNFIGSSP adds DW/36's online information by itself, and that fails.
+    for (LicensedProgram& p : d.programs) {
+        if (p.name.rfind("DisplayWrite/36", 0) == 0)
+            p = skipped(p.name, "SSP 5.1 stops at SYS-1305 (procedure WPOPMRI not found) with the R5 M0 diskettes");
+        else if (p.name.rfind("DW/36", 0) == 0)
+            p = skipped(p.name, "needs DisplayWrite/36");
+    }
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
@@ -1274,15 +1273,28 @@ ReleaseDefinition release51EightInch()
     addEightInch51Programs(d);
     installPrograms(d, "OPER", "IPL from disk");
     checkWithStatusUsers(d);
-    addProgramChecks(d, false, true, false, true);
+    addProgramChecks(d, false, false, false, true);
     return d;
 }
+
+// What the menus of a release's customer setup differ in: text on the menu
+// and the option chosen.
+struct SetupMenu {
+    std::string menu;
+    std::string option;
+};
+struct SetupMenus {
+    std::string keyboard = "23";   // United States
+    std::vector<SetupMenu> beforeLocation;
+    std::vector<SetupMenu> afterLocation;
+    std::string features = "Configuration Verification - Features Installed";
+};
 
 // The 5362's customer setup, answered as a US customer: United States for
 // the documentation, the keyboard and the location, the configuration
 // confirmed, no feature to install, then the end of the checkout.  The
 // setup asks for diskettes 2 and 3 twice, and for diskette 1 at the end.
-CspSetup customerSetup()
+CspSetup customerSetup(const SetupMenus& menus = {})
 {
     CspSetup c;
     c.volume = "DSKT01";
@@ -1298,10 +1310,12 @@ CspSetup customerSetup()
         c.steps.push_back(press("Enter"));
     };
     choose("DOCUMENTATION GROUP SELECTION MENU", "18", 1800, "testing the 5362 and loading its customer setup");
-    choose("Keyboard Character Set Selection", "23", 300, "answering Configure-Customize");
+    choose("Keyboard Character Set Selection", menus.keyboard, 300, "answering Configure-Customize");
+    for (const SetupMenu& m : menus.beforeLocation) choose(m.menu, m.option, 300, "");
     choose("Computer Location", "3", 300, "");
+    for (const SetupMenu& m : menus.afterLocation) choose(m.menu, m.option, 300, "");
     choose("Is the following configuration list correct", "1", 300, "");
-    choose("Configuration Verification - Features Installed", "1", 300, "");
+    choose(menus.features, "1", 300, "");
     choose("No Feature will be installed", "1", 300, "");
     diskette("Insert diskette 2.", "DSKT02", "writing the CSP microcode to the fixed disk");
     diskette("Insert diskette 3.", "DSKT03", "");
@@ -1325,6 +1339,30 @@ CspRoute release5Route()
         {"DSKT03", "S36_R05.zip", "S36_R05/S36_132_DKT03_3.IMD", ""},
     };
     r.setup = customerSetup();
+    r.skips = {{"External disk support", "a 5362 asks for feature 6267, whose diskette is not on bitsavers"}};
+    r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
+    return r;
+}
+
+// Release 4: its own setup diskettes (S36_094-096), whose storage test takes
+// no more than 1024K.  They write the microcode SSP needs, so the Reload does
+// not ask about it at the sign-on.
+CspRoute release4Route()
+{
+    CspRoute r;
+    r.volumes = {
+        {"DSKT01", "S36_R04.zip", "S36_R04/S36_094.IMD", ""},
+        {"DSKT02", "S36_R04.zip", "S36_R04/S36_095.IMD", ""},
+        {"DSKT03", "S36_R04.zip", "S36_R04/S36_096.IMD", ""},
+    };
+    SetupMenus menus;
+    menus.keyboard = "21";
+    menus.beforeLocation = {{"Multinational Character Set Selection", "2"}};
+    menus.afterLocation = {{"Extended Input Fields", "1"}};
+    menus.features = "Main Storage size";
+    r.setup = customerSetup(menus);
+    r.microcodeQuestion = false;
+    r.mainStorageKb = 1024;
     r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
     return r;
 }
@@ -1341,6 +1379,9 @@ CspRoute unconfirmedRoute()
 
 std::vector<ReleaseDefinition> build()
 {
+    CspRoute r4 = release4Route();
+    r4.status = ReleaseStatus::Blocked;
+    r4.blockedBy = kNotConfirmed;
     CspRoute r5 = release5Route();
     r5.status = ReleaseStatus::Blocked;
     r5.blockedBy = kNotConfirmed;
@@ -1352,7 +1393,7 @@ std::vector<ReleaseDefinition> build()
             release51(),
             withCsp(release2(), unconfirmedRoute()),
             withCsp(release3(), unconfirmedRoute()),
-            withCsp(release4(), unconfirmedRoute()),
+            withCsp(release4(), r4),
             withCsp(release5(), r5),
             withCsp(release51EightInch(), release5Route())};
 }
@@ -1398,6 +1439,12 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
     if (!route.microcodeAnswer.empty())
         for (Step& s : d.steps)
             if (s.kind == StepKind::Answer && s.text == "functional microcode") s.value = route.microcodeAnswer;
+    if (!route.microcodeQuestion)
+        d.steps.erase(std::remove_if(d.steps.begin(), d.steps.end(),
+                                     [](const Step& s) {
+                                         return s.kind == StepKind::Answer && s.text == "functional microcode";
+                                     }),
+                      d.steps.end());
     // The setup wrote microcode, so SSP reports no microcode level error.
     const auto level = std::find_if(d.steps.begin(), d.steps.end(),
                                     [](const Step& s) { return s.kind == StepKind::WaitScreen && s.text == "SYS-3922"; });

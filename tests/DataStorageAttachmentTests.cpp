@@ -1412,6 +1412,56 @@ TEST_CASE("dlc 6: diagnostic index pulses step the wear counter and time the spe
     CHECK(b.get(0x4) == 0x00);
 }
 
+TEST_CASE("dlc 6: a diskette change shows as slow until C4 is written")
+{
+    Bench b;
+    // A diskette put in while the drive is off is no change to report.
+    b.drive.insert(TestDiskette().open(true));
+    b.put(0xA, 0x10);
+    CHECK(b.get(0x4) == 0x08);
+    SUBCASE("out and in with nothing between")
+    {
+        b.drive.eject();
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("one diskette for another")
+    {
+        b.drive.insert(TestDiskette().open(true));
+    }
+    SUBCASE("an empty drive reads slow even after a write")
+    {
+        b.drive.eject();
+        CHECK(b.get(0x4) == 0x04);
+        b.put(0x4, 0x00);
+        CHECK(b.get(0x4) == 0x04);
+        b.drive.insert(TestDiskette().open(true));
+    }
+    CHECK(b.get(0x4) == 0x04);
+    CHECK(b.get(0x4) == 0x04);   // a read keeps it
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
+TEST_CASE("dlc 6: a checkpoint keeps a diskette change the CSP has not seen")
+{
+    Bench a;
+    a.drive.insert(TestDiskette().open(true));
+    a.put(0xA, 0x10);
+    a.drive.eject();
+    a.drive.insert(TestDiskette().open(true));
+    CspArchive out;
+    a.card->checkpoint(out);
+
+    Bench b;
+    b.drive.insert(TestDiskette().open(true));
+    CspArchive in(out.bytes());
+    b.card->checkpoint(in);
+    CHECK(in.atEnd());
+    CHECK(b.get(0x4) == 0x04);
+    b.put(0x4, 0x00);
+    CHECK(b.get(0x4) == 0x08);
+}
+
 // ---- the configured machine ----------------------------------------------------
 
 namespace {
