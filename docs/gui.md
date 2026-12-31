@@ -341,7 +341,9 @@ Built: `Gui/NewMachineWizard`, and `Gui/TaskWindow` for progress.
 
 File > New Machine: install SSP, use an existing disk, or start empty. The
 install wizard asks for the release, then the disk, then shows what will be
-downloaded, erased or reset. That page is the only confirmation.
+downloaded, erased or reset. That page is the only confirmation. The list has
+one item for each release `autoinstall` has working; those on a model's own CSP
+are named after it, as in "SSP Release 5.1 (Model 5362 CSP)".
 
 `autoinstall` typed in the monitor installs on the machine as it is; from there
 on the two are the same.

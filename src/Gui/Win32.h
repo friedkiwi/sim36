@@ -36,6 +36,7 @@ std::string narrow(const std::wstring& wide);
 // A string resource, with %1 replaced when one is given.
 std::wstring text(UINT id);
 std::wstring text(UINT id, const std::wstring& one);
+std::wstring text(UINT id, const std::wstring& one, const std::wstring& two);
 
 std::wstring windowText(HWND window);
 // A SysLink's address, in the browser.

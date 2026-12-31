@@ -47,6 +47,16 @@ std::wstring text(UINT id, const std::wstring& one)
     return s;
 }
 
+std::wstring text(UINT id, const std::wstring& one, const std::wstring& two)
+{
+    std::wstring s = text(id);
+    const std::size_t at = s.find(L"%2");
+    if (at != std::wstring::npos) s.replace(at, 2, two);
+    const std::size_t first = s.find(L"%1");
+    if (first != std::wstring::npos) s.replace(first, 2, one);
+    return s;
+}
+
 void openLink(HWND owner, const NMHDR& link)
 {
     ShellExecuteW(owner, L"open", reinterpret_cast<const NMLINK&>(link).item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);

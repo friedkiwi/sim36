@@ -8,6 +8,7 @@
 #include <set>
 
 #include "Gui/Model/ChoiceLabels.h"
+#include "Gui/Model/ReleaseLabel.h"
 #include "Gui/Model/ConfigDraft.h"
 #include "Gui/Model/MachineFile.h"
 #include "Gui/Model/TaskFeed.h"
@@ -420,6 +421,27 @@ TEST_CASE("a draft with every page changed is applied as it is shown")
           monitor::ConfigurationRenderer::renderCommands(d.config()));
     CHECK(d.follow(session.definition()));
     CHECK_FALSE(d.edited());
+}
+
+TEST_CASE("a release on a model's own CSP is named after the model")
+{
+    install::ReleaseDefinition d;
+    d.id = "r2";
+    d.model = "5362";
+    CHECK(gui::releaseLabel(d).number == "2");
+    CHECK(gui::releaseLabel(d).cspModel.empty());
+    d.id = "r1-csp";
+    d.model = "5360";
+    d.cspType = "microcode";
+    CHECK(gui::releaseLabel(d).number == "1");
+    CHECK(gui::releaseLabel(d).cspModel == "5360");
+
+    // No two of the list look the same.
+    std::set<std::string> names;
+    for (const install::ReleaseDefinition& r : install::releases()) {
+        const gui::ReleaseLabel label = gui::releaseLabel(r);
+        CHECK_MESSAGE(names.insert(label.number + "/" + label.cspModel).second, r.id);
+    }
 }
 
 TEST_CASE("progress nobody looked at is replaced, the beginning and the end are kept")
