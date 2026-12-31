@@ -11,12 +11,18 @@ namespace sim36::monitor {
 struct AutoInstallPlan {
     struct File {
         std::string name;
-        bool cached = false;   // in the media cache, by name and size
+        // In the media cache, by name and size; for firmware also a usable
+        // file at its configured path or in a firmware folder.
+        bool cached = false;
     };
     std::vector<File> files;
     std::string disk;              // the full path; empty when none is attached or named
     bool diskExists = false;       // false: the installation creates it
     bool diskErased = false;       // it holds data, which the installation erases
+    long long diskBytes = 0;       // the size a disk the installation creates gets
+    // "csp type microcode -> advanced36": the release changes the CSP the
+    // machine is configured with; empty when it does not.
+    std::string cspChange;
     bool machineReset = false;     // a machine is constructed and will be reset
     bool machineRunning = false;
     // Why the installation cannot start; empty when it can.

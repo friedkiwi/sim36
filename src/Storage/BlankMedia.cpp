@@ -148,7 +148,7 @@ std::string BlankMedia::describeDisk(long long bytes)
 
 const std::vector<std::string>& BlankMedia::diskSizes()
 {
-    static const std::vector<std::string> sizes = {"20M", "30M", "60M", "200M"};
+    static const std::vector<std::string> sizes = {"20M", "30M", "60M", "120M", "200M"};
     return sizes;
 }
 

@@ -62,7 +62,7 @@ const std::vector<Command>& table()
         {"detach", L::Any, "session", "detach disk0|diskette0|tape0", "detach media", {"eject"}},
         {"create", L::Any, "session",
          "create disk0 <path> <size> | create diskette0 <path> <type> [sector-bytes] | create tape0 <path> <volid> [owner]",
-         "make blank media and attach it (disk 20M 30M 60M 200M; diskette 8 5.25 2D 1)", {}},
+         "make blank media and attach it (disk 20M 30M 60M 120M 200M; diskette 8 5.25 2D 1)", {}},
         {"extract", L::Any, "session",
          "extract snapshot <file> <section> <out> [--yes] | extract diskette0 <name|id> <file> [text] | "
          "extract lib cs <id> <file> | extract firmware <model> <file>",

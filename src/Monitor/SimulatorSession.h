@@ -32,6 +32,8 @@ struct RosLoad;
 }
 
 namespace sim36::install {
+class InstallTarget;
+class MediaCache;
 struct ReleaseDefinition;
 }
 
@@ -259,13 +261,21 @@ private:
     // autoinstall list|<release> [--yes] [--force] [--offline]
     // (AutoInstallCommand.cpp)
     void autoinstall(const Args& a);
-    void checkInstalled(const std::string& id, bool verbose);
+    void checkInstalled(const std::string& id, bool verbose, bool offline);
     void checkInstallable(const install::ReleaseDefinition& d, const std::string& namedDisk, bool force) const;
     AutoInstallResult installRelease(const install::ReleaseDefinition& d, const AutoInstallRequest& request);
     AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
-                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
+                                       AutoInstallTarget& target, const std::map<std::string, std::string>& volumes,
+                                       const std::map<std::string, std::string>& firmwarePaths);
+    // The constructed machine as the step engine drives it.
+    std::unique_ptr<install::InstallTarget> autoInstallTarget();
     std::string autoInstallDisk(const std::string& named) const;
     std::string autoInstallCspChange(const install::ReleaseDefinition& d) const;
+    void checkConfiguredFirmware(const std::string& item) const;
+    std::string usableFirmware(const std::string& item) const;
+    std::map<std::string, std::string> releaseFirmware(const install::ReleaseDefinition& d,
+                                                       install::MediaCache& media) const;
+    void setReleaseMachine(const install::ReleaseDefinition& d, const std::map<std::string, std::string>& firmwarePaths);
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     // show|fetch|extract|load firmware, set firmware <model> <path>|default

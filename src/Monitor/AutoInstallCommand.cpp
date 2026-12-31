@@ -20,7 +20,10 @@
 
 #include <fmt/format.h>
 
+#include "Configuration/ConfigCheck.h"
 #include "Configuration/ModelTable.h"
+#include "Firmware/FirmwareDownload.h"
+#include "Firmware/FirmwareLocator.h"
 #include "Host/ConsoleDisplay.h"
 #include "Host/HostFile.h"
 #include "Host/OperatorIo.h"
@@ -34,6 +37,7 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/Microcode/MicrocodeControlProcessor.h"
+#include "Processors/Microcode/TwinaxDisplayStation.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/Ebcdic.h"
 
@@ -84,6 +88,71 @@ std::string quotedScreen(const std::string& text)
 std::string megabytes(long long bytes)
 {
     return fmt::format("{}M", (bytes + 1024 * 1024 - 1) / (1024 * 1024));
+}
+
+bool microcodeCsp(const install::ReleaseDefinition& d)
+{
+    return configuration::CspTypeTable::kindOf(d.cspType) == configuration::CspKind::Microcode;
+}
+
+// The size `create` gives a new disk for the release.
+long long newDiskBytes(const install::ReleaseDefinition& d)
+{
+    return d.diskSizes.empty() ? d.minimumDiskBytes : d.diskSizes.front();
+}
+
+// Throws unless the release takes a disk of this size (an exact one, where
+// the definition lists them).
+void checkDiskSize(const install::ReleaseDefinition& d, const std::string& disk, long long bytes)
+{
+    if (d.diskSizes.empty()) {
+        if (bytes >= d.minimumDiskBytes) return;
+        throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}); create a larger one: "
+                                       "create disk0 {} {} --yes",
+                                       disk, bytes, d.title, d.minimumDiskBytes, megabytes(d.minimumDiskBytes), disk,
+                                       megabytes(d.minimumDiskBytes)),
+                           "the disk is too small for this release; create a new one");
+    }
+    if (std::find(d.diskSizes.begin(), d.diskSizes.end(), bytes) != d.diskSizes.end()) return;
+    std::string sizes;
+    for (std::size_t i = 0; i < d.diskSizes.size(); ++i)
+        sizes += (i == 0 ? "" : i + 1 == d.diskSizes.size() ? " or " : ", ") + megabytes(d.diskSizes[i]);
+    const std::string have =
+        bytes % storage::BlankMedia::kMegabyte == 0 ? megabytes(bytes) : fmt::format("{} bytes", bytes);
+    throw MonitorError(fmt::format("disk0 is {}; {} needs {}; create disk0 <file> {}", have, d.id, sizes,
+                                   megabytes(newDiskBytes(d))),
+                       fmt::format("the disk is {}; this release needs {}; create a new one", have, sizes));
+}
+
+// Turns the user's machine into the one the release installs on.  Returns
+// the main storage size, in K, the model does not have; 0 when it was kept.
+int chooseReleaseMachine(configuration::EmulatorConfig& c, const install::ReleaseDefinition& d)
+{
+    if (configuration::CspTypeTable::kindOf(d.cspType) != c.cspKind()) c.selectCspType(d.cspType);
+    c.chooseModel(d.model);
+    if (microcodeCsp(d)) {
+        if (!c.standardCspAttachments()) c.cspAttachments = "default";
+        // The installation picks each IPL on the control panel; these are
+        // for the IPL that follows it.
+        c.iplSourceName = "disk";
+        c.iplOption = 0;
+    }
+    return c.dropStorageTheModelLacks();
+}
+
+const firmware::RosImage& firmwareItem(const std::string& item)
+{
+    const firmware::RosImage* r = firmware::findFirmwareItem(item);
+    if (r == nullptr) throw MonitorError("unknown firmware item '" + item + "'");
+    return *r;
+}
+
+// Everything the installation downloads: the media, then the firmware.
+std::vector<install::MediaFile> requiredFiles(const install::ReleaseDefinition& d)
+{
+    std::vector<install::MediaFile> files = d.files;
+    for (const std::string& item : d.firmware) files.push_back(firmwareItem(item).download);
+    return files;
 }
 
 // "step 7 of 15" of a failure's "step 7 of 15: wait for ...".
@@ -188,6 +257,12 @@ public:
         onGuest([this, &invited] {
             const host::WorkstationBackend* b = console();
             invited = b != nullptr && b->awaitingInput();
+            // The microcode CSP's console is a display station: a repaint,
+            // such as a key's echo, looks like an invitation to the backend.
+            if (const auto* station = s_.machine_->twinaxConsole()) {
+                constexpr uint8_t kInputInhibited = 0x02;
+                invited = invited && station->pendingKeys() == 0 && (station->indicators() & kInputInhibited) == 0;
+            }
         });
         return invited;
     }
@@ -204,6 +279,14 @@ public:
 
     void iplFromDisk() override
     {
+        if (microcode()) {
+            // The machine stays: it holds what the CSP setup kept outside
+            // the disk image.
+            ejectDiskette();
+            s_.executeTokens({"set", "diskette0", "writable"});
+            panelLoad(1, "0000");
+            return;
+        }
         if (s_.monitor_ && s_.monitor_->executionActive()) s_.executeTokens({"stop"});
         s_.executeTokens({"reset", "--yes"});
         s_.executeTokens({"set", "machine", "ipl-source", "disk"});
@@ -216,9 +299,15 @@ public:
         s_.executeTokens({"ipl"});
     }
 
-    void panelLoad(int, const std::string&) override
+    void panelLoad(int function, const std::string& data) override
     {
-        throw MonitorError("autoinstall: the panel Load is not implemented");
+        if (!microcode()) throw MonitorError("autoinstall: the panel Load needs the microcode CSP");
+        if (s_.monitor_->executionActive()) s_.executeTokens({"stop"});
+        // The function clears the keyed data, and 2 and 3 need the key.
+        s_.executeTokens({"set", "panel", "key", "service"});
+        s_.executeTokens({"set", "panel", "function", std::to_string(function)});
+        s_.executeTokens({"set", "panel", "data", data});
+        s_.executeTokens({"press", "panel", "load"});
     }
 
     // Cancelled: stop and release the machine and empty the drive.
@@ -248,10 +337,10 @@ public:
         onGuest([this, &checks, &c] {
             checks = s_.machine_->state.copyCheckHistory();
             c.stopReason = s_.machine_->msp().stopReason();
-            if (auto* mc = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(
-                    &s_.machine_->controlProcessor())) {
+            if (auto* mc = microcode()) {
                 c.src = fmt::format("{:04X}", mc->core().registers().src());
-                c.cspStop = mc->state().stop;
+                // The panel card can ask for the power-off by itself.
+                c.cspStop = mc->powerOffRequested() ? processors::microcode::CspStop::PowerOff : mc->state().stop;
             }
         });
         c.checks = static_cast<int>(checks.size());
@@ -323,6 +412,13 @@ private:
         s_.monitor_->runOnGuestThread(work);
     }
 
+    // nullptr on a native CSP and without a machine.
+    processors::microcode::MicrocodeControlProcessor* microcode()
+    {
+        if (!s_.machine_) return nullptr;
+        return dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(&s_.machine_->controlProcessor());
+    }
+
     host::WorkstationBackend* console()
     {
         for (auto& st : s_.machine_->stations())
@@ -343,13 +439,6 @@ install::MediaCache autoInstallMedia(AutoInstallTarget& target, const install::R
     const auto say = [&target](const std::string& line) { target.progress(line); };
     return install::MediaCache(cache, offline ? nullptr : install::networkFetcher(say, cancellation()), say,
                                &cancellation());
-}
-
-// The microcode CSP's installation and exact disk sizes are not implemented.
-void refuseUnimplemented(const install::ReleaseDefinition& d)
-{
-    if (configuration::CspTypeTable::kindOf(d.cspType) == configuration::CspKind::Microcode || !d.diskSizes.empty())
-        throw MonitorError(fmt::format("autoinstall {}: the microcode CSP route is not implemented", d.id));
 }
 
 // Media work with autoinstall's name on what goes wrong.
@@ -408,9 +497,10 @@ void SimulatorSession::autoinstall(const Args& a)
         // What the cache must hold, for an operator who fills it by hand.
         const install::ReleaseDefinition* d = install::findRelease(words[1]);
         if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
-        for (const install::MediaFile& f : d->files)
+        for (const install::MediaFile& f : requiredFiles(*d))
             host::print("{} {} {} {}\n", f.name, f.sha256, f.bytes, f.url);
         host::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
+        host::print("disk size: {}\n", megabytes(newDiskBytes(*d)));
         return;
     }
     if (words.size() == 2 && eq(words[0], "programs")) {
@@ -427,7 +517,7 @@ void SimulatorSession::autoinstall(const Args& a)
         return;
     }
     if (words.size() == 2 && eq(words[0], "check")) {
-        checkInstalled(words[1], verbose);
+        checkInstalled(words[1], verbose, offline);
         return;
     }
     if (words.size() != 1) throw MonitorError(usage);
@@ -455,7 +545,13 @@ void SimulatorSession::autoinstall(const Args& a)
     AutoInstallTarget target(*this);
     if (downloadOnly) {
         install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), offline);
-        mediaStep(d, [&] { media.prepare(d); });
+        mediaStep(d, [&] {
+            media.prepare(d);
+            for (const std::string& item : d.firmware) {
+                const firmware::RosImage& r = firmwareItem(item);
+                if (usableFirmware(item).empty()) media.file(r.download, firmware::firmwareLabel(r));
+            }
+        });
         target.progress(fmt::format("{}: the media are in the cache", d.title));
         return;
     }
@@ -477,6 +573,8 @@ void SimulatorSession::autoinstall(const Args& a)
         consequences.push_back(std::string("the machine is ") +
                                (monitor_ && monitor_->executionActive() ? "running" : "constructed") +
                                " and will be reset");
+    const std::string cspChange = autoInstallCspChange(d);
+    if (!consequences.empty() && !cspChange.empty()) consequences.push_back(cspChange);
     if (!consequences.empty() && !yes) {
         std::string what;
         for (std::size_t i = 0; i < consequences.size(); ++i) what += (i ? "; " : "") + consequences[i];
@@ -488,6 +586,11 @@ void SimulatorSession::autoinstall(const Args& a)
         }
     }
     installRelease(d, request);
+}
+
+std::unique_ptr<install::InstallTarget> SimulatorSession::autoInstallTarget()
+{
+    return std::make_unique<AutoInstallTarget>(*this);
 }
 
 // The full path of the disk to install on; empty when there is none.
@@ -506,7 +609,6 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
         throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d.title,
                                        d.blockedBy, d.id),
                            fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
-    refuseUnimplemented(d);
     if (!configuration::ModelTable::isKnown(d.model) ||
         !configuration::CspTypeTable::supportsModel(d.cspType, d.model))
         throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d.title, d.model));
@@ -516,7 +618,7 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
     if (disk.empty())
         throw MonitorError(fmt::format("autoinstall: no fixed disk is attached; create one: create disk0 {}.img {}",
                                        d.id == "r5.1" ? std::string("ssp51") : "ssp-" + d.id,
-                                       megabytes(d.minimumDiskBytes)),
+                                       megabytes(newDiskBytes(d))),
                            "no fixed disk is attached");
     if (namedDisk.empty() && (definition_.volumeOverlay || definition_.volumeReadOnly))
         throw MonitorError(fmt::format("disk0 ({}) is attached {} and would not keep the install; attach disk0 {} rw",
@@ -525,19 +627,22 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
     if (namedDisk.empty() || fs::exists(fs::u8path(disk), ec)) {
         const long long diskBytes = static_cast<long long>(fs::file_size(fs::u8path(disk), ec));
         if (ec) throw MonitorError("cannot read disk0 (" + disk + "): " + ec.message());
-        if (diskBytes < d.minimumDiskBytes)
-            throw MonitorError(fmt::format("disk0 ({}) holds {} bytes; {} needs at least {} ({}); create a larger one: "
-                                           "create disk0 {} {} --yes",
-                                           disk, diskBytes, d.title, d.minimumDiskBytes, megabytes(d.minimumDiskBytes),
-                                           disk, megabytes(d.minimumDiskBytes)),
-                               "the disk is too small for this release; create a new one");
+        checkDiskSize(d, disk, diskBytes);
     }
+
+    // ---- the machine, as the installation will set it
+    configuration::EmulatorConfig machine = definition_;
+    chooseReleaseMachine(machine, d);
+    machine.applyDefaultStationsIfNoneDeclared();
+    for (const configuration::ConfigProblem& p : configuration::checkDefinition(machine))
+        if (!p.onlyStopsIpl) throw MonitorError(p.message);
+    // On a TWX1 cable the console is a real terminal, which SIM/36 cannot type at.
+    if (microcodeCsp(d) && machine.twx1Bus(0))
+        throw MonitorError(fmt::format("{} needs the console on bus 0; use 'set terminal twx1 0 off'", d.id));
+    for (const std::string& item : d.firmware) checkConfiguredFirmware(item);
     for (const install::StationRequirement& need : d.stations) {
-        configuration::EmulatorConfig probe;
-        probe.stations = definition_.stations;
-        probe.applyDefaultStationsIfNoneDeclared();
         bool found = false;
-        for (const configuration::StationConfig& s : probe.stations)
+        for (const configuration::StationConfig& s : machine.stations)
             if (s.id() == need.id && eq(s.role, need.role.c_str())) found = true;
         if (!found)
             throw MonitorError(fmt::format("{} needs a {} station at {} ({}); add it: set station {} role {}", d.title,
@@ -554,12 +659,82 @@ std::string SimulatorSession::autoInstallCspChange(const install::ReleaseDefinit
     return fmt::format("csp type {} -> {}", definition_.cspType, d.cspType);
 }
 
+// A configured firmware path is the only one looked at, so a bad one is an error.
+void SimulatorSession::checkConfiguredFirmware(const std::string& item) const
+{
+    const firmware::RosImage& r = firmwareItem(item);
+    const std::string configured = firmwarePath(r.item);
+    if (configured.empty()) return;
+    const firmware::RosLookup found = firmware::FirmwareLocator("").locate(r, configured);
+    if (!found.found()) throw MonitorError(found.problem);
+}
+
+// The full path of a file for the item that is there and usable: the
+// configured one, the one in the current folder, or the bitsavers copy in the
+// user's firmware folder.  Empty when there is none.
+std::string SimulatorSession::usableFirmware(const std::string& item) const
+{
+    const firmware::RosImage& r = firmwareItem(item);
+    const auto full = [](const std::string& path) {
+        return fs::absolute(fs::u8path(path)).lexically_normal().u8string();
+    };
+    const std::string configured = firmwarePath(r.item);
+    const firmware::RosLookup found = firmware::FirmwareLocator(".").locate(r, configured);
+    if (found.found()) return full(found.path);
+    if (!configured.empty()) return {};
+    try {
+        const firmware::RosLookup saved = firmware::FirmwareLocator(firmware::userFirmwareFolder()).locate(r, "");
+        if (saved.hashMatches()) return full(saved.path);
+    } catch (const std::runtime_error&) {
+        // The host names no home folder, so nothing is saved there.
+    }
+    return {};
+}
+
+// Item -> full path for everything the release needs, fetched through `media`
+// into the user's firmware folder when there is no usable file.
+std::map<std::string, std::string> SimulatorSession::releaseFirmware(const install::ReleaseDefinition& d,
+                                                                     install::MediaCache& media) const
+{
+    std::map<std::string, std::string> paths;
+    for (const std::string& item : d.firmware) {
+        checkConfiguredFirmware(item);
+        std::string path = usableFirmware(item);
+        if (path.empty())
+            path = firmware::downloadFirmware(firmwareItem(item), firmware::userFirmwareFolder(), media,
+                                              [](const std::string& line) { host::print("autoinstall: {}\n", line); });
+        paths[item] = path;
+    }
+    return paths;
+}
+
+// Sets the machine the release needs: the CSP, the model, their defaults and
+// the firmware paths.
+void SimulatorSession::setReleaseMachine(const install::ReleaseDefinition& d,
+                                         const std::map<std::string, std::string>& firmwarePaths)
+{
+    requireConfigurable();
+    const std::string cspChange = autoInstallCspChange(d);
+    if (!cspChange.empty()) host::print("autoinstall: {}\n", cspChange);
+    if (const int dropped = chooseReleaseMachine(definition_, d))
+        host::print("main storage {}K is not a {} size; using its largest, {}K\n", dropped, definition_.model,
+                    definition_.maxMainStorageKb());
+    for (const auto& [item, path] : firmwarePaths) executeTokens({"set", "firmware", item, path});
+    publishView();
+}
+
 AutoInstallPlan SimulatorSession::planAutoInstall(const std::string& release, const std::string& disk) const
 {
     const install::ReleaseDefinition& d = releaseFor(release);
     AutoInstallPlan plan;
     const std::string cache = autoinstallCacheFolder();
     for (const install::MediaFile& f : d.files) plan.files.push_back({f.name, install::MediaCache::holds(cache, f)});
+    for (const std::string& item : d.firmware) {
+        const install::MediaFile& f = firmwareItem(item).download;
+        plan.files.push_back({f.name, install::MediaCache::holds(cache, f) || !usableFirmware(item).empty()});
+    }
+    plan.diskBytes = newDiskBytes(d);
+    plan.cspChange = autoInstallCspChange(d);
     plan.machineReset = machineConstructed();
     plan.machineRunning = monitor_ && monitor_->executionActive();
     plan.disk = autoInstallDisk(disk);
@@ -601,7 +776,11 @@ AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinit
     AutoInstallTarget target(*this);
     install::MediaCache media = autoInstallMedia(target, d, autoinstallCacheFolder(), request.offline);
     std::map<std::string, std::string> files;
-    mediaStep(d, [&] { files = media.download(d); });
+    std::map<std::string, std::string> firmwarePaths;
+    mediaStep(d, [&] {
+        files = media.download(d);
+        firmwarePaths = releaseFirmware(d, media);
+    });
     AutoInstallResult result;
     host::runTask(host::TaskKind::Install, d.title, [&] {
         std::map<std::string, std::string> volumes;
@@ -609,14 +788,15 @@ AutoInstallResult SimulatorSession::installRelease(const install::ReleaseDefinit
             target.prepare("converting the diskettes");
             volumes = media.convert(d, files);
         });
-        result = installFromMedia(d, request, target, volumes);
+        result = installFromMedia(d, request, target, volumes, firmwarePaths);
     });
     return result;
 }
 
 AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefinition& d,
                                                      const AutoInstallRequest& request, AutoInstallTarget& target,
-                                                     const std::map<std::string, std::string>& volumes)
+                                                     const std::map<std::string, std::string>& volumes,
+                                                     const std::map<std::string, std::string>& firmwarePaths)
 {
     // ---- the machine and its disk
     AutoInstallResult result;
@@ -630,12 +810,7 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
             executeTokens({"reset", "--yes"});
         }
         // The machine first: what it refuses leaves the disk as it was.
-        const std::string cspChange = autoInstallCspChange(d);
-        if (!cspChange.empty()) {
-            executeTokens({"set", "machine", "csp-type", d.cspType});
-            target.progress(cspChange);
-        }
-        executeTokens({"set", "machine", "model", d.model});
+        setReleaseMachine(d, firmwarePaths);
         std::error_code ec;
         if (!request.disk.empty()) {
             if (fs::exists(fs::u8path(disk), ec)) {
@@ -643,7 +818,7 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
             } else {
                 // With the slot empty `create` has nothing to ask.
                 if (!definition_.volumePath.empty()) executeTokens({"detach", "disk0"});
-                executeTokens({"create", "disk0", disk, megabytes(d.minimumDiskBytes)});
+                executeTokens({"create", "disk0", disk, megabytes(newDiskBytes(d))});
             }
         }
         if (request.eraseDisk && holdsData(disk)) {
@@ -668,11 +843,17 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
         throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started{}", d.id,
                                           erased ? "; the disk is erased" : ""));
     }
-    executeTokens({"set", "machine", "ipl-source", "diskette"});
+    const std::string& first = d.setup.empty() ? d.iplVolume : d.setup.volume;
     executeTokens({"set", "machine", "ipl-type", "attend"});
-    executeTokens({"attach", "diskette0", volumes.at(d.volume(d.iplVolume)->key), "ro"});
-    target.progress(fmt::format("IPL from volume {} (model {})", d.iplVolume, d.model));
-    executeTokens({"ipl"});
+    if (d.setup.empty()) executeTokens({"set", "machine", "ipl-source", "diskette"});
+    executeTokens({"attach", "diskette0", volumes.at(d.volume(first)->key), "ro"});
+    target.progress(fmt::format("IPL from volume {} (model {})", first, d.model));
+    if (d.setup.empty()) {
+        executeTokens({"ipl"});
+    } else {
+        executeTokens({"ipl", "pause"});
+        target.panelLoad(3, d.setup.option);
+    }
 
     const auto started = std::chrono::steady_clock::now();
     install::InstallEngine engine(d, target, volumes);
@@ -715,6 +896,7 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
     for (const std::string& name : result.skipped) target.progress("skipped: " + name);
     target.progress(fmt::format("done: {} licensed programs installed and the system powered off; 'ipl' starts it",
                                 result.installed.size()));
+    if (microcodeCsp(d)) target.progress("'save config <file>' keeps this setup");
     return result;
 }
 
@@ -725,24 +907,28 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
 // IPL sign-on as the installation's last one did, and the engine runs the
 // success check, the program checks and the shutdown: the same steps, the
 // same expected messages, the same failure report.
-void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
+void SimulatorSession::checkInstalled(const std::string& id, bool verbose, bool offline)
 {
     const install::ReleaseDefinition* d = install::findRelease(id);
     if (d == nullptr) throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them");
-    refuseUnimplemented(*d);
     if (definition_.volumePath.empty())
         throw MonitorError("autoinstall check: no fixed disk is attached; use 'attach disk0 <image>'");
+    AutoInstallTarget target(*this);
+    std::map<std::string, std::string> firmwarePaths;
+    if (microcodeCsp(*d)) {
+        std::error_code ec;
+        const auto diskBytes = static_cast<long long>(fs::file_size(fs::u8path(definition_.volumePath), ec));
+        if (ec) throw MonitorError("cannot read disk0 (" + definition_.volumePath + "): " + ec.message());
+        checkDiskSize(*d, definition_.volumePath, diskBytes);
+        install::MediaCache media = autoInstallMedia(target, *d, autoinstallCacheFolder(), offline);
+        mediaStep(*d, [&] { firmwarePaths = releaseFirmware(*d, media); });
+    }
     if (machineConstructed()) {
         if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
         executeTokens({"reset", "--yes"});
     }
-    AutoInstallTarget target(*this);
-    const std::string cspChange = autoInstallCspChange(*d);
-    if (!cspChange.empty()) {
-        executeTokens({"set", "machine", "csp-type", d->cspType});
-        executeTokens({"set", "machine", "model", d->model});
-        target.progress(cspChange);
-    }
+    // A native system keeps the model the operator or the disk chose.
+    if (microcodeCsp(*d) || !autoInstallCspChange(*d).empty()) setReleaseMachine(*d, firmwarePaths);
     executeTokens({"set", "machine", "ipl-source", "disk"});
     executeTokens({"set", "machine", "ipl-type", "attend"});
     target.progress(fmt::format("checking the licensed programs of {} on {}", d->title, definition_.volumePath));
