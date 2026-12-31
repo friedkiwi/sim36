@@ -13,6 +13,7 @@
 #include "Firmware/FirmwareDownload.h"
 #include "Host/HostFile.h"
 #include "Monitor/CommandFileReview.h"
+#include "Monitor/CommandRegistry.h"
 #include "Monitor/ConfigurationRenderer.h"
 
 #ifndef SIM36_VERSION
@@ -976,7 +977,7 @@ void MainWindow::newMachine()
     if (choice->kind == NewMachineWizard::Kind::Import) {
         // As `savf import` typed in the monitor, after its question: onTasks
         // shows either and onFinished opens the new machine.
-        run([request = choice->import](monitor::SimulatorSession& session) { session.importSaveFile(request); });
+        run([request = choice->import](monitor::SimulatorSession& session) { session.importSaveFile(request); }, nullptr);
         return;
     }
     open(L"");
