@@ -404,8 +404,15 @@ void WorkstationBackend::onSessionGone(const std::shared_ptr<TerminalSession>& s
     // A mirror client leaving the intrinsic console does not power the
     // console off: the console is present from power-on and the IPL cannot
     // complete without it.  Nothing the guest waits on depends on the
-    // mirror either: Save Screen is answered from the console's own state.
-    if (isConsoleAttachment()) return;
+    // mirror for long: a Save Screen that asked it is answered now.
+    if (isConsoleAttachment()) {
+        {
+            std::lock_guard<std::mutex> lock(gate_);
+            saveDeadline_ = {};
+        }
+        signalMachine();
+        return;
+    }
     StationBackend::onSessionGone(session);
 }
 
@@ -417,6 +424,8 @@ void WorkstationBackend::clearForPowerOff()
         inbound_.clear();
         saveResponses_.clear();
         clientInput_.clear();
+        savedTyped_.clear();
+        saveWaits_ = false;
         readScreensOutstanding_ = 0;
         readScreenResponses_.clear();
         unsolicitedRequest_ = WorkstationRecordFlags::None;
@@ -544,7 +553,11 @@ void WorkstationBackend::takeClientInputLocked() const
         std::lock_guard<std::mutex> lock(gate_);
         input.swap(clientInput_);
     }
-    for (const std::vector<uint8_t>& record : input) console_->takeTextInput(record);
+    for (const std::vector<uint8_t>& record : input) {
+        console_->takeTextInput(record);
+        clientRow_ = record[0];
+        clientCol_ = record[1];
+    }
 }
 
 void WorkstationBackend::sessionAdopted()
@@ -567,6 +580,12 @@ bool WorkstationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
     // record can reach the client before the image or be missing from it.
     std::lock_guard<std::mutex> lock(consoleGate_);
     if (!StationBackend::adoptSession(session)) return false;
+    {
+        std::lock_guard<std::mutex> gate(gate_);
+        asked_ = 0;
+        clientAsked_ = clientAnswers_ = false;
+        clientCells_.clear();
+    }
     console_->setWriteLog(false);
     presentConsoleLocked(*session, "the attaching client");
     return true;
@@ -641,7 +660,7 @@ bool WorkstationBackend::unsolicitedRequestPending() const
 int WorkstationBackend::pendingSaveScreens() const
 {
     std::lock_guard<std::mutex> lock(gate_);
-    return static_cast<int>(saveResponses_.size());
+    return static_cast<int>(saveResponses_.size()) + (saveDueLocked() ? 1 : 0);
 }
 
 int WorkstationBackend::pendingReadScreens() const
@@ -690,6 +709,8 @@ void WorkstationBackend::resetForMachine()
         inbound_.clear();
         saveResponses_.clear();
         clientInput_.clear();
+        savedTyped_.clear();
+        saveWaits_ = false;
         readScreensOutstanding_ = 0;
         readScreenResponses_.clear();
         unsolicitedRequest_ = WorkstationRecordFlags::None;
@@ -724,6 +745,7 @@ const char* WorkstationBackend::classificationName(InboundClass c)
         case InboundClass::Control: return "control";
         case InboundClass::SaveResponse: return "save-response";
         case InboundClass::ReadScreenResponse: return "read-screen-response";
+        case InboundClass::TypedScreen: return "typed-screen";
         case InboundClass::NegativeResponse: return "negative-response";
         case InboundClass::TestRequest: return "test-request";
         case InboundClass::HelpInError: return "help-in-error";
@@ -782,6 +804,11 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
         if (readScreensOutstanding_ > 0 && r.flags == WorkstationRecordFlags::None && !r.data.empty() &&
             (r.opcode == WorkstationOpcode::NoOperation || r.opcode == WorkstationOpcode::ReadScreen))
             kind = InboundClass::ReadScreenResponse;
+        // By its size, too: this read can be outstanding when a key comes.
+        if (fromClient && asked_ > 0 && r.flags == WorkstationRecordFlags::None &&
+            (r.opcode == WorkstationOpcode::ReadScreen ||
+             (r.opcode == WorkstationOpcode::NoOperation && (size == 24 * 80 || size == 27 * 132))))
+            kind = InboundClass::TypedScreen;
         recordsReceived_++;
         bytesReceived_ += static_cast<long long>(r.data.size());
         // A client still showing the previous session's screen answers a
@@ -809,6 +836,15 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             answered_ = true;
             if (fromClient && isConsoleAttachment()) clientInput_.push_back(r.data);
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else if (kind == InboundClass::TypedScreen) {
+            asked_--;
+            clientAnswers_ = clientAnswers_ || size == 24 * 80 || size == 27 * 132;
+            if (saveWaits_ && asked_ == 0) {
+                if (size == 24 * 80) clientCells_ = r.data;
+                else saveDeadline_ = {};
+            }
+            appendDiagnosticLocked("in", "accepted-typed-screen", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::ReadScreenResponse) {
             readScreensOutstanding_--;
@@ -877,10 +913,12 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     // first lets it observe and discard an attention whose control is not yet
     // visible.  Save-Screen responses do not raise input attention but still
     // wake their pending native operation.
-    if (kind == InboundClass::SaveResponse || kind == InboundClass::ReadScreenResponse)
+    if (kind == InboundClass::SaveResponse || kind == InboundClass::ReadScreenResponse ||
+        kind == InboundClass::TypedScreen)
         signalMachine();
     else
         raiseAttention();
+    if (fromClient && kind == InboundClass::Input && isConsoleAttachment()) askClient();
 }
 
 bool WorkstationBackend::tryTakeUnsolicitedRequest(WorkstationRecordFlags& flags)
@@ -965,28 +1003,118 @@ bool WorkstationBackend::sendSaveScreen()
     // The console is the display, so the console answers: a terminal's Save
     // Screen response is ESC 12 (Restore Screen) followed by a stream that
     // repaints what it shows (lib5250 wtd.c), and the console decoder holds
-    // exactly that state.  A mirror client is never asked, so the save
-    // neither waits for one to be attached nor hangs when one leaves.
-    std::vector<uint8_t> body = {0x04, 0x12};
+    // that state but for what is typed and not sent.  An answer of the
+    // terminal's own could not be put on another one, nor on the screen of a
+    // restored checkpoint, so it is asked for the characters only.
+    send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
+    bool answered = true;
     {
         std::lock_guard<std::mutex> lock(consoleGate_);
-        std::vector<uint8_t> image = consoleImageLocked(false);
-        body.insert(body.end(), image.begin(), image.end());
+        const auto s = session();
+        const bool here = s != nullptr && s->answersInSend();
+        bool ask = s != nullptr && s->connected() && s->ready() && !console_->textMode() && !console_->wideScreen();
+        {
+            std::lock_guard<std::mutex> gate(gate_);
+            saveWaits_ = true;
+            clientCells_.clear();
+            // An answer still to come would be taken for this one's.
+            ask = ask && !staleScreen_ && asked_ == 0 && (here || (clientAsked_ && clientAnswers_));
+            saveDeadline_ = std::chrono::steady_clock::now() + (ask && !here ? kSaveWait : std::chrono::milliseconds(0));
+        }
+        if (ask) ask = askForScreen(*s);
+        if (ask && !here) {
+            answered = false;
+        } else {
+            finishSaveLocked();
+            std::lock_guard<std::mutex> gate(gate_);
+            if (here) asked_ = 0;
+        }
     }
-    send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
+    if (answered) signalMachine();
+    return true;
+}
+
+void WorkstationBackend::TypedScreen::into(ConsoleDisplay& display) const
+{
+    if (!cells.empty()) display.takeTyped(cells, row > 0 ? row : display.cursorRow(), col > 0 ? col : display.cursorCol());
+}
+
+bool WorkstationBackend::askForScreen(TerminalSession& session)
+{
+    const uint8_t request[] = {0x04, 0x62};
+    {
+        // Before the send: the answer can be there first.
+        std::lock_guard<std::mutex> lock(gate_);
+        asked_++;
+        appendDiagnosticLocked("out", "console-client", WorkstationOpcode::ReadScreen, WorkstationRecordFlags::None,
+                               request, 0, 2);
+    }
+    if (session.send(WorkstationOpcode::ReadScreen, WorkstationRecordFlags::None, request, 0, 2)) return true;
+    std::lock_guard<std::mutex> lock(gate_);
+    asked_--;
+    return false;
+}
+
+// The first key locked its keyboard, so nothing typed can cross the answer.
+void WorkstationBackend::askClient()
+{
+    // Called for a record of the client's: a send to a terminal in this program
+    // takes its locks in the other order.
+    const auto s = session();
+    if (s == nullptr || s->local() || !s->ready()) return;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        if (clientAsked_) return;
+        clientAsked_ = true;
+    }
+    (void)askForScreen(*s);
+}
+
+bool WorkstationBackend::saveDueLocked() const
+{
+    return saveWaits_ && (!clientCells_.empty() || std::chrono::steady_clock::now() >= saveDeadline_);
+}
+
+int WorkstationBackend::millisecondsUntilSaveAnswer() const
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    if (!saveWaits_) return -1;
+    if (saveDueLocked()) return 0;
+    return static_cast<int>(
+        std::chrono::ceil<std::chrono::milliseconds>(saveDeadline_ - std::chrono::steady_clock::now()).count());
+}
+
+void WorkstationBackend::finishSaveLocked()
+{
+    TypedScreen typed;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        if (!saveWaits_) return;
+        saveWaits_ = false;
+        typed.cells.swap(clientCells_);
+    }
+    takeClientInputLocked();
+    typed.row = clientRow_;
+    typed.col = clientCol_;
+    const bool asked = !typed.cells.empty();
+    typed.into(*console_);
+    std::vector<uint8_t> body = {0x04, 0x12};
+    const std::vector<uint8_t> image = consoleImageLocked(false);
+    body.insert(body.end(), image.begin(), image.end());
     {
         std::lock_guard<std::mutex> lock(gate_);
         while (static_cast<int>(saveResponses_.size()) >= kSaveResponseLimit) {
             saveResponses_.pop_front();
+            if (!savedTyped_.empty()) savedTyped_.pop_front();
             recordsDropped_++;
         }
         appendDiagnosticLocked("in", "console-save-image", WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None,
                                body.data(), 0, static_cast<int>(body.size()));
         saveResponses_.push_back(WorkstationRecord(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, body));
+        savedTyped_.push_back(std::move(typed));
     }
-    trace_->ws("{}: console Save Screen answered from the console display ({} bytes)", label(), body.size());
-    signalMachine();
-    return true;
+    trace_->ws("{}: console Save Screen answered from the console display ({} bytes{})", label(), body.size(),
+               asked ? ", with the terminal's characters" : "");
 }
 
 bool WorkstationBackend::sendReadScreen()
@@ -1068,8 +1196,11 @@ bool WorkstationBackend::send(WorkstationOpcode opcode, WorkstationRecordFlags f
         // screen for monitor commands and panic dumps, but do not print every
         // operation twice while the console is on the multiplexer.
         console_->setWriteLog(!connected);
+        // The screen saved is the one before this output.
+        finishSaveLocked();
         takeClientInputLocked();
         console_->apply(data, offset, length);
+        if (length > 0 && opcode != WorkstationOpcode::SaveScreen) clientRow_ = clientCol_ = 0;
         // Save Screen writes nothing and is answered locally
         // (sendSaveScreen); it is never put to the mirror client.
         const bool saveRequest = opcode == WorkstationOpcode::SaveScreen;
@@ -1239,8 +1370,17 @@ bool WorkstationBackend::tryReceive(WorkstationRecord& record)
     return true;
 }
 
-bool WorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body)
+bool WorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body, TypedScreen* typed)
 {
+    bool due;
+    {
+        std::lock_guard<std::mutex> lock(gate_);
+        due = saveDueLocked();
+    }
+    if (due) {
+        std::lock_guard<std::mutex> lock(consoleGate_);
+        finishSaveLocked();
+    }
     std::lock_guard<std::mutex> lock(gate_);
     if (saveResponses_.empty()) {
         body.clear();
@@ -1248,6 +1388,10 @@ bool WorkstationBackend::tryTakeSaveScreen(std::vector<uint8_t>& body)
     }
     body = std::move(saveResponses_.front().data);
     saveResponses_.pop_front();
+    if (!savedTyped_.empty()) {
+        if (typed != nullptr) *typed = std::move(savedTyped_.front());
+        savedTyped_.pop_front();
+    }
     return true;
 }
 

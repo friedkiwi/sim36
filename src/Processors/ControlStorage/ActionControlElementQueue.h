@@ -99,6 +99,12 @@ public:
     // the multiple-wait attribute the wait sees is the one the IOB had at
     // issue.  `deviceRequest` records that; SVC 4C keeps the raw field.
     bool rememberEcm(int ace, int ecmField, bool deviceRequest = false);
+    // A device request's mask names its element (+2) and is not complete (+6)
+    // from before the device has it.  SSP finds the element there to give a
+    // pending request to another task, as when DisplayWrite/36's Help ends.
+    // A wait for the request must not see the last one's completion.
+    // Not for a translated IOB: the machine does this in its own copy.
+    void linkEcm(int ace);
     bool ecmAddress(int ace, int& realEcm) const;
     bool ecmMultipleWaitEligible(int ace) const;
     // True when the element's mask is a device request's issue-time copy,

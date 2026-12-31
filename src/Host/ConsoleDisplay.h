@@ -259,6 +259,9 @@ public:
     // The changed lines a display sent from its text screen: they stay on it,
     // and a Save Screen that follows has them.
     void takeTextInput(const std::vector<uint8_t>& record);
+    // What the operator typed, from the terminal's answer to Read Screen: an
+    // input field that is different there is modified.  Not for a text screen.
+    void takeTyped(const std::vector<uint8_t>& cells, int row, int col);
     // AID codes an operator can send from the monitor.
     static bool tryParseAid(const std::string& name, uint8_t& aid);
 

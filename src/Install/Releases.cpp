@@ -58,19 +58,19 @@ Step iplFromDisk() { return Step{StepKind::IplFromDisk, "", "", 0, "IPL from the
 // The attended reload's opening panels: the generation sign-on (Enter keeps
 // SYSSSP and the defaults; "Load functional microcode?" is answered N
 // because the virtual control storage processor loads no physical
-// microcode).  From Release 2 on, SSP then holds the MESSAGES panel for one
-// Enter per diagnostic about the empty system area (SYS-3908, then
-// SYS-3922); Release 1 shows SYS-3908 and goes straight on to the reload.
+// microcode).  SSP then holds the MESSAGES panel for one Enter per
+// diagnostic about the empty system area: SYS-3908 and, from Release 2 on,
+// SYS-3922.
 std::vector<Step> generationStart(bool levelMessage, const std::string& microcode = "N")
 {
     std::vector<Step> s = {
         wait("SSP GENERATION AND RELOAD - SIGN ON", 300, "waiting for the generation sign-on"),
         answer("functional microcode", microcode),
         press("Enter"),
+        wait("SSP GENERATION AND RELOAD - MESSAGES", 300),
+        press("Enter"),
     };
     if (levelMessage) {
-        s.push_back(wait("SSP GENERATION AND RELOAD - MESSAGES", 300));
-        s.push_back(press("Enter"));
         s.push_back(wait("SYS-3922", 300));
         s.push_back(press("Enter"));
     }

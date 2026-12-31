@@ -1040,6 +1040,22 @@ void ConsoleDisplay::takeTextInput(const std::vector<uint8_t>& record)
     clearPending();
 }
 
+void ConsoleDisplay::takeTyped(const std::vector<uint8_t>& cells, int row, int col)
+{
+    if (textMode_ || cells.size() != screen_.size()) return;
+    const auto shown = [](uint8_t b) { return b == 0x00 ? static_cast<uint8_t>(0x40) : b; };
+    for (ConsoleField& f : fields_) {
+        if (!f.isInput() || f.bypass()) continue;
+        for (int n = 0; n < f.length; n++) {
+            const std::size_t at = static_cast<std::size_t>(offset(f.row, f.col) + n) % screen_.size();
+            if (shown(cells[at]) == shown(screen_[at])) continue;
+            screen_[at] = cells[at];
+            f.mdt = true;
+        }
+    }
+    setCursor(row, col);
+}
+
 bool ConsoleDisplay::tryParseAid(const std::string& name, uint8_t& aid)
 {
     aid = 0;

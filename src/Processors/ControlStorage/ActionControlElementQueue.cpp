@@ -120,6 +120,10 @@ void ActionControlElementQueue::release(int ace)
     }
     long long allocation = it->second;
     allocated_.erase(it);
+    // Not posted: the mask must not name an element that is gone.
+    if (const auto ecm = realEcmByAce_.find(ace);
+        ecm != realEcmByAce_.end() && ecm->second != 0 && m_.readAddr24(ecm->second + Ecm::kOffAceAddress) == ace)
+        m_.writeAddr24(ecm->second + Ecm::kOffAceAddress, 0);
     realEcmByAce_.erase(ace);
     ecmMultipleWaitByAce_.erase(ace);
     ecmIssueCopyByAce_.erase(ace);
@@ -194,6 +198,15 @@ bool ActionControlElementQueue::rememberEcm(int ace, int ecmField, bool deviceRe
     ecmMultipleWaitByAce_[ace] = ecm != 0 && (m_.readByte(ecm + Ecm::kOffMultiWait) & 0x80) != 0;
     ecmIssueCopyByAce_[ace] = deviceRequest && (ecmField & 0x800000) != 0;
     return true;
+}
+
+void ActionControlElementQueue::linkEcm(int ace)
+{
+    int ecm = 0;
+    if (ecmIsIssueCopy(ace) || !ecmAddress(ace, ecm) || ecm == 0) return;
+    m_.writeAddr24(ecm + Ecm::kOffAceAddress, ace);
+    m_.writeByte(ecm + Ecm::kOffCompletion, 0);
+    trace_.ace("  ace {:04X} linked at ecm {:06X}+2", ace, ecm);
 }
 
 bool ActionControlElementQueue::ecmAddress(int ace, int& realEcm) const

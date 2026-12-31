@@ -465,6 +465,20 @@ TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
     }
 }
 
+TEST_CASE("autoinstall presses Enter for each message before the reload")
+{
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1"}) {
+        INFO(id);
+        const std::vector<Step>& s = findRelease(id)->steps;
+        const auto messages = std::find_if(s.begin(), s.end(), [](const Step& x) {
+            return x.kind == StepKind::WaitScreen && x.text == "SSP GENERATION AND RELOAD - MESSAGES";
+        });
+        REQUIRE(messages != s.end());
+        CHECK((messages + 1)->kind == StepKind::Send);
+        CHECK((messages + 1)->text == "Enter");
+    }
+}
+
 TEST_CASE("autoinstall --check on R5 and 5.1 compiles COBOL and opens DisplayWrite/36")
 {
     auto typed = [](const ReleaseDefinition& d) {

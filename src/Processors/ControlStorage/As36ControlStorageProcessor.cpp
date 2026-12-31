@@ -1037,6 +1037,7 @@ bool As36ControlStorageProcessor::service(SvcRequest& req)
                     aces_.release(ace);
                     return deviceSvcThenWait(req, 0);
                 }
+                aces_.linkEcm(ace);
                 // The delayed device-SVC family shares Q bit 3 with SVC 4C:
                 // completion belongs to the TB supplied in XR2, applied after
                 // build has captured XR2.
