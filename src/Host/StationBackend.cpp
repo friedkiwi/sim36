@@ -812,7 +812,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
              (r.opcode == WorkstationOpcode::NoOperation && (size == 24 * 80 || size == 27 * 132))))
             kind = InboundClass::TypedScreen;
         // No key: the answer to a Read Immediate.
-        if (fromClient && kind == InboundClass::Input && size >= 3 && r.data[2] == 0 && isConsoleAttachment())
+        if (askedNow_ && kind == InboundClass::Input && r.data[2] == 0)
             kind = InboundClass::Immediate;
         recordsReceived_++;
         bytesReceived_ += static_cast<long long>(r.data.size());
@@ -843,7 +843,8 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::Immediate) {
-            if (saveWaits_) clientNow_ = r.data;
+            askedNow_ = false;
+            clientNow_ = r.data;
             appendDiagnosticLocked("in", "accepted-immediate", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::TypedScreen) {
@@ -1032,14 +1033,18 @@ bool WorkstationBackend::sendSaveScreen()
             ask = ask && !staleScreen_ && asked_ == 0 && (here || (clientAsked_ && clientAnswers_));
             saveDeadline_ = std::chrono::steady_clock::now() + (ask && !here ? kSaveWait : std::chrono::milliseconds(0));
         }
-        // First: its answer is there when that of the Read Screen is.  A
-        // client's text screen is not asked: whether it answers is not known.
-        ask = ask && (here || !console_->textMode());
-        if (ask) {
+        // Not of a TN5250 client: lib5250 locks its keyboard with the answer.
+        if (ask && here) {
             const uint8_t immediate[] = {0x04, 0x72};
+            const auto asking = [&](bool on) {
+                std::lock_guard<std::mutex> gate(gate_);
+                askedNow_ = on;
+            };
+            asking(true);
             (void)s->send(WorkstationOpcode::ReadImmediate, WorkstationRecordFlags::None, immediate, 0, 2);
-            ask = !console_->textMode() && askForScreen(*s);
+            asking(false);
         }
+        ask = ask && !console_->textMode() && askForScreen(*s);
         if (ask && !here) {
             answered = false;
         } else {

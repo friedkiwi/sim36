@@ -445,7 +445,7 @@ private:
     // Read Screens the console's terminal has not answered, whether it ever
     // did, and the Save Screen that waits for an answer.  gate_ held.
     int asked_ = 0;
-    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false;
+    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false, askedNow_ = false;
     std::vector<uint8_t> clientCells_, clientNow_;
     std::chrono::steady_clock::time_point saveDeadline_;
     // Where the last input left the cursor, until the next output.
