@@ -4,8 +4,9 @@
 # SIM36_AUTOINSTALL_MEDIA  a folder holding the bitsavers files the release
 #                          needs, under their own names (S36-5.25.zip,
 #                          S36_R01.zip, ...; subfolders are searched).  Unset:
-#                          the gate is skipped.  The files are licensed IBM
-#                          media and never part of the repository.
+#                          the gate is skipped, as it is when a file is
+#                          missing.  The files are licensed IBM media and
+#                          never part of the repository.
 # SIM36_AUTOINSTALL_RELEASE  the release to install (default r5.1)
 # S36_PORT_BASE            the multiplexer port (default 2300)
 #
@@ -19,6 +20,9 @@
 # IDDU and BASIC start), and end powered off ("autoinstall: done:").  A
 # `blocked` one is run with --force and must get through the generation to
 # the IPL from the fixed disk; the gate then reports where it stopped.
+#
+# A `-csp` release also needs the 5362 ROS, 8264791.bin.  Its configuration is
+# saved, and test/autoinstall-saved-ipl.sh IPLs it in a new process.
 set -u
 SIM36=${SIM36:-build/linux-make/sim36}
 MEDIA=${SIM36_AUTOINSTALL_MEDIA:-}
@@ -35,16 +39,18 @@ fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/cache/downloads"
-find "$MEDIA" -maxdepth 4 -type f \( -name '*.zip' -o -name '*.IMD' \) | while read -r f; do
+find "$MEDIA" -maxdepth 4 -type f \( -name '*.zip' -o -name '*.IMD' -o -name '*.bin' \) | while read -r f; do
     name=$(basename "$f")
     [ -e "$TMP/cache/downloads/$name" ] || ln -s "$f" "$TMP/cache/downloads/$name" 2>/dev/null ||
         cp "$f" "$TMP/cache/downloads/$name"
 done
 cache=$TMP/cache
 disk=$TMP/disk.img
+saved=$TMP/saved.sim
 if command -v cygpath >/dev/null 2>&1; then
     cache=$(cygpath -m "$cache")
     disk=$(cygpath -m "$disk")
+    saved=$(cygpath -m "$saved")
 fi
 
 # The line type SETCOMM set holds across IPLs and Query/36: two more
@@ -97,20 +103,44 @@ case $status in
     *) echo "FAIL: release $RELEASE is not defined"; exit 1 ;;
 esac
 echo "release $RELEASE: $status"
+case $RELEASE in *-csp) csp=yes ;; *) csp= ;; esac
+
+# The files the release needs, and the size of its disk.
+printf 'autoinstall media %s\nquit\n' "$RELEASE" | "$SIM36" -c "$TMP/list.sim" | sed 's/^sim36> //' > "$TMP/media.txt"
+# shellcheck disable=SC2013  # file names without blanks
+for name in $(awk '$2 ~ /^[0-9a-f]+$/ && length($2) == 64 { print $1 }' "$TMP/media.txt"); do
+    if [ ! -e "$TMP/cache/downloads/$name" ]; then
+        echo "SKIP: $name is not in SIM36_AUTOINSTALL_MEDIA"
+        exit 77
+    fi
+done
+size=$(sed -n 's/^disk size: \([0-9]*M\).*/\1/p' "$TMP/media.txt")
+if [ -z "$size" ]; then
+    echo "FAIL: 'autoinstall media $RELEASE' shows no disk size"
+    exit 1
+fi
+# The ROS is then fetched from the cache too, and the user's copy left alone.
+XDG_DATA_HOME=$TMP/data
+export XDG_DATA_HOME
 
 # The multiplexer is moved in the startup file, before it first listens.
 echo "set terminal multiplex listen 127.0.0.1:$PORT" > "$TMP/start.sim"
 cat > "$TMP/run.sim" <<SIM
 set autoinstall cache $cache
-create disk0 $disk 200M
+create disk0 $disk $size
 autoinstall $RELEASE --offline --yes --check $force
-quit
 SIM
+[ -z "$csp" ] || echo "save config $saved" >> "$TMP/run.sim"
+echo quit >> "$TMP/run.sim"
 "$SIM36" -c "$TMP/start.sim" -s "$TMP/run.sim" > "$TMP/out.txt" 2>&1
 grep -v -e '^console: ' -e '^printer ' "$TMP/out.txt" | sed -n '/autoinstall /,$p'
 
 if grep -q "^autoinstall: done: " "$TMP/out.txt"; then
     echo "PASS: autoinstall $RELEASE installed SSP and its licensed programs offline, checked them and powered off"
+    if [ -n "$csp" ]; then
+        SIM36=$SIM36 sh "$(dirname "$0")/autoinstall-saved-ipl.sh" "$saved"
+        exit
+    fi
     # The disk alone must IPL as the model the installation used: a new
     # session attaches it and IPLs with no 'set machine model'.
     model=$(sed -n 's/^autoinstall: IPL from volume .* (model \(.*\))$/\1/p' "$TMP/out.txt" | head -1)
