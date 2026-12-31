@@ -16,6 +16,9 @@
 
 #include "Configuration/EmulatorConfig.h"
 #include "Devices/DeviceSet.h"
+#include "Devices/VirtualWorkstation.h"
+#include "Devices/WorkStationIob.h"
+#include "Host/StationBackend.h"
 #include "Machine/MachineState.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/ActionControlElement.h"
@@ -34,6 +37,10 @@ namespace sim36::processors::controlstorage {
 // The test's view of the private steps a transfer would have taken.
 struct WorkSpaceTestAccess {
     static void ownTranslationFile(As36ControlStorageProcessor& c, int rb) { c.createTranslationFile(rb, "test"); }
+    static bool complete(As36ControlStorageProcessor& c, int iob)
+    {
+        return c.postRetainedWorkStationCompletion(iob, nullptr, "test");
+    }
     static void rebuild(As36ControlStorageProcessor& c, int tb) { c.buildTranslationRegisters(tb); }
 };
 
@@ -589,4 +596,43 @@ TEST_CASE("a swap area falls back to the stand-in extent while the heap has no f
     CHECK(m.freeChain() == std::vector<std::pair<int, int>>{{50, 40}});
     const int second = m.createWorkSpace(1);
     CHECK(m.state.readAddr24(second + StorageBlock::kOffDiskAddress) == 80 + 1);
+}
+
+// ---- a device request's event control mask -------------------------------------
+
+TEST_CASE("SVC 43: a pending request's element is in its mask, and another task can be given it")
+{
+    WorkSpaceCsp c;
+    host::WorkstationBackend terminal("127.0.0.1", 0, "test", &c.trace, [] {});
+    terminal.attachConsole();
+    devices::VirtualWorkstation station(configuration::StationConfig{}, terminal, c.trace);
+    c.devices.addStation(station);
+    // The keyboard wait of a display that has its request block in the unit block.
+    constexpr int kTub = 0x32000;
+    c.state.writeHalf(kTub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    c.state.writeByte(kTub + devices::WorkStationIob::kOffClass, 0xC1);
+    c.state.writeByte(kTub + devices::WorkStationIob::kOffClass + 1, 0x27);
+    c.state.writeByte(kTub + Ecm::kOffCompletion, 0x50);
+    c.state.msp.pactXr1 = kTub >> 16;
+    c.state.msp.xr1 = static_cast<uint16_t>(kTub);
+    SvcRequest r;
+    r.r = 0x43;
+    const bool served = c.csp.svc(r);
+    INFO(c.csp.lastRefusal());
+    REQUIRE(served);
+    REQUIRE(c.devices.isPending(kTub));
+    CHECK(c.state.readByte(kTub + Ecm::kOffCompletion) == 0);
+    const int ace = c.state.readAddr24(kTub + Ecm::kOffAceAddress);
+    REQUIRE(ace != 0);
+    CHECK(c.state.readHalf(ace) == 0xC1C3);
+    CHECK(c.state.readAddr24(ace + ActionControlElement::kOffXr1) == kTub);
+    CHECK(c.state.readAddr24(ace + ActionControlElement::kOffTaskBlock) == WorkSpaceCsp::kTaskA);
+
+    // The program gives the wait to task B: the key completes it there.
+    c.state.writeAddr24(ace + ActionControlElement::kOffTaskBlock, WorkSpaceCsp::kTaskB);
+    WorkSpaceTestAccess::complete(c.csp, kTub);
+    CHECK(c.state.readAddr24(WorkSpaceCsp::kTaskA + TaskBlock::kOffCompleteQueue) == 0);
+    CHECK(c.state.readAddr24(WorkSpaceCsp::kTaskB + TaskBlock::kOffCompleteQueue) == ace);
+    CHECK(c.state.readAddr24(kTub + Ecm::kOffAceAddress) == 0);
+    CHECK((c.state.readByte(kTub + Ecm::kOffCompletion) & 0x40) != 0);
 }

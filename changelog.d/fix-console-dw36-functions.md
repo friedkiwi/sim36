@@ -10,3 +10,4 @@
   A change to an existing line was lost.
 - Console: what is typed in a field stays when a program saves the screen and
   shows it again, as for Help in DisplayWrite/36.
+- DisplayWrite/36: no KBD-0099 when Help is closed.

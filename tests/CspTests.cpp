@@ -957,6 +957,44 @@ TEST_CASE("ATR pool rebases saved real frames when resident storage moves")
     CHECK(second->atr[8] == 0x216);
 }
 
+TEST_CASE("ACE: a device request's mask names its element until it is posted or released")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x10000, trace);
+    ActionControlElementQueue aces(m, heap, trace);
+    constexpr int kEcm = 0x30000;
+    const auto linked = [&](int field) {
+        m.writeAddr24(kEcm + Ecm::kOffAceAddress, 0x123456);
+        m.writeByte(kEcm + Ecm::kOffCompletion, 0x50);
+        const int ace = aces.allocate();
+        REQUIRE(ace != 0);
+        REQUIRE(aces.rememberEcm(ace, field, true));
+        aces.linkEcm(ace);
+        return ace;
+    };
+    int ace = linked(kEcm);
+    CHECK(m.readAddr24(kEcm + Ecm::kOffAceAddress) == ace);
+    CHECK(m.readByte(kEcm + Ecm::kOffCompletion) == 0);
+    REQUIRE(aces.post(ace, 0));
+    CHECK(m.readAddr24(kEcm + Ecm::kOffAceAddress) == 0);
+    CHECK(m.readByte(kEcm + Ecm::kOffCompletion) == 0x40);
+    aces.release(ace);
+
+    ace = linked(kEcm);
+    aces.release(ace);
+    CHECK(m.readAddr24(kEcm + Ecm::kOffAceAddress) == 0);
+
+    // A request without a mask, and a mask that names another element by now.
+    ace = linked(0);
+    CHECK(m.readAddr24(kEcm + Ecm::kOffAceAddress) == 0x123456);
+    aces.release(ace);
+    ace = linked(kEcm);
+    m.writeAddr24(kEcm + Ecm::kOffAceAddress, 0x123456);
+    aces.release(ace);
+    CHECK(m.readAddr24(kEcm + Ecm::kOffAceAddress) == 0x123456);
+}
+
 TEST_CASE("guest heap: 16-byte granularity, power-of-two classes, contains")
 {
     machine::MachineState m(1024 * 1024);
