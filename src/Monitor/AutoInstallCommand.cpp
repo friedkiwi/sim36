@@ -260,6 +260,17 @@ public:
         return invited;
     }
 
+    bool messageWaiting() override
+    {
+        constexpr uint8_t kMessageWaiting = 0x80;
+        bool on = false;
+        onGuest([this, &on] {
+            const auto* station = s_.machine_->twinaxConsole();
+            on = station != nullptr && (station->indicators() & kMessageWaiting) != 0;
+        });
+        return on;
+    }
+
     void insertDiskette(const std::string& path) override
     {
         s_.executeTokens({"attach", "diskette0", path, s_.definition_.disketteReadOnly ? "ro" : "rw"});

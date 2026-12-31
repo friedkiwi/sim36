@@ -143,6 +143,8 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::PowerOff: return "power the machine off";
     case StepKind::PanelLoad: return fmt::format("press panel Load, function {}, data {}", s.text, s.value);
     case StepKind::WaitSrc: return fmt::format("wait up to {}s for SRC {}", s.timeoutSeconds, s.text);
+    case StepKind::ReadMessages:
+        return fmt::format("read W1's messages for up to {}s until it shows '{}'", s.timeoutSeconds, s.text);
     }
     return "?";
 }
@@ -315,6 +317,9 @@ void InstallEngine::runStep(const Step& s)
     }
     case StepKind::WaitSrc:
         waitForSrc(s);
+        return;
+    case StepKind::ReadMessages:
+        readMessages(s);
         return;
     case StepKind::InsertVolume:
         insert(s.text);
@@ -682,6 +687,25 @@ void InstallEngine::waitForSrc(const Step& s)
                             "the SRC never came up; W1 may be waiting for an answer"};
         }
         pause(kPollMilliseconds);
+    }
+}
+
+void InstallEngine::readMessages(const Step& s)
+{
+    const double deadline = t_.now() + s.timeoutSeconds;
+    for (;;) {
+        const ScreenSnapshot snap = settledScreen();
+        service(snap, t_.condition(), false);
+        if (!stale(snap.visibleText()) && contains(snap.visibleText(), s.text)) {
+            if (verbose_) t_.progress("W1 shows '" + s.text + "'");
+            return;
+        }
+        if (t_.now() > deadline)
+            throw Abort{fmt::format("timed out after {}s", s.timeoutSeconds),
+                        t_.messageWaiting() ? "W1 has a message waiting, but never showed the text"
+                                            : "W1 never got the message; a job may still be running"};
+        if (t_.messageWaiting() && t_.inputInvited()) send("Enter");
+        else pause(kPollMilliseconds);
     }
 }
 

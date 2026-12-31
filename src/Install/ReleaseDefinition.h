@@ -73,13 +73,18 @@ enum class StepKind {
     // whether the machine runs or is stopped.  A machine stopped with
     // another code fails at once, as does the timeout.
     WaitSrc,
+    // Microcode CSP only: wait until W1 shows `text`, and press Enter
+    // whenever the display's message-waiting light is on: console mode shows
+    // the messages in its log at an Enter, and does nothing at one that
+    // comes before the message.
+    ReadMessages,
 };
 
 struct Step {
     StepKind kind = StepKind::WaitScreen;
     std::string text;
     std::string value;
-    int timeoutSeconds = 0;   // WaitScreen / WaitStopped / WaitSrc
+    int timeoutSeconds = 0;   // WaitScreen / WaitStopped / WaitSrc / ReadMessages
     std::string what;         // the progress line; empty for none
 };
 

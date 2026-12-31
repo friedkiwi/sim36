@@ -72,6 +72,8 @@ public:
     // On the microcode CSP: the console's keyboard is not inhibited and no
     // key is still queued.  A repaint, such as a key's echo, is no invitation.
     virtual bool inputInvited() = 0;
+    // Microcode CSP only: W1's message-waiting light is on.
+    virtual bool messageWaiting() { return false; }
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
@@ -181,6 +183,7 @@ private:
     void runStep(const Step& s);
     void waitFor(const Step& s);
     void waitForSrc(const Step& s);
+    void readMessages(const Step& s);
     // Throws Abort on a new machine check, and on a stopped machine unless
     // `mayStop`; PoweredOff when the shutdown has powered it off.
     void checkMachine(const MachineCondition& c, bool mayStop) const;

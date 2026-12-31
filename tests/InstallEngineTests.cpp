@@ -72,6 +72,8 @@ public:
         return false;
     }
     bool inputInvited() override { return clock >= busyUntil; }
+    bool light = false;                            // message waiting
+    bool messageWaiting() override { return light; }
     void sendKey(const std::string& key) override
     {
         log.push_back("key " + key);
@@ -882,6 +884,46 @@ TEST_CASE("step engine: WaitSrc wants its code up for the settle time, running o
         const InstallFailure f = runSrcWait(c);
         REQUIRE(f.failed);
         CHECK(f.reason == "timed out after 60s; SRC 1111");
+    }
+}
+
+TEST_CASE("step engine: ReadMessages presses Enter once the message-waiting light is on, and again for the next one")
+{
+    ReleaseDefinition d = engineRelease();
+    d.steps = {{StepKind::ReadMessages, "5677", "", 60, ""}};
+    d.signOn.clear();
+    d.successCheck.clear();
+    d.shutdown.clear();
+    const auto run = [&d](FakeConsole& c) {
+        c.panels["log"].rows = {"STOP SYSTEM"};
+        c.panels["other"].rows = {"ANOTHER MESSAGE"};
+        c.panels["done"].rows = {"MESSAGE 5677"};
+        c.panels["log"].enter = [](FakeConsole& f) { f.light ? f.show("other") : f.show("log"); };
+        c.panels["other"].enter = [](FakeConsole& f) { f.light = false; f.show("done"); };
+        c.show("log");
+        InstallEngine e(d, c, {});
+        return e.run();
+    };
+    {
+        TimedConsole c;
+        c.at[20] = [](TimedConsole& t) { t.light = true; };
+        CHECK_FALSE(run(c).failed);
+        CHECK(c.log == std::vector<std::string>{"key Enter", "key Enter"});
+        CHECK(c.clock >= 20);
+    }
+    {
+        FakeConsole c;
+        c.light = true;
+        CHECK_FALSE(run(c).failed);
+        CHECK(c.log == std::vector<std::string>{"key Enter", "key Enter"});
+        CHECK(c.clock < 20);
+    }
+    {
+        FakeConsole c;
+        const InstallFailure f = run(c);
+        REQUIRE(f.failed);
+        CHECK(f.reason == "timed out after 60s");
+        CHECK(c.log.empty());
     }
 }
 
