@@ -636,3 +636,31 @@ TEST_CASE("SVC 43: a pending request's element is in its mask, and another task 
     CHECK(c.state.readAddr24(kTub + Ecm::kOffAceAddress) == 0);
     CHECK((c.state.readByte(kTub + Ecm::kOffCompletion) & 0x40) != 0);
 }
+
+// SSP R1's reload reads the console again with the block its last read left
+// complete, and waits with Q bit 7.
+TEST_CASE("SVC 43: a read waits although its block still has the last request's completion")
+{
+    WorkSpaceCsp c;
+    host::WorkstationBackend terminal("127.0.0.1", 0, "test", &c.trace, [] {});
+    terminal.attachConsole();
+    devices::VirtualWorkstation station(configuration::StationConfig{}, terminal, c.trace);
+    c.devices.addStation(station);
+    constexpr int kTub = 0x32000, kData = 0x32200;
+    c.state.writeHalf(kTub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    c.state.writeByte(kTub + devices::WorkStationIob::kOffClass, devices::WorkStationIob::kClassWorkStation);
+    c.state.writeByte(kTub + devices::WorkStationIob::kOffCommand, 0x42);   // Read Input Fields
+    c.state.writeAddr24(kTub + devices::WorkStationIob::kOffDataBuffer, kData);
+    c.state.writeHalf(kTub + devices::WorkStationIob::kOffLength, 15);
+    c.state.writeByte(kTub + Ecm::kOffCompletion, 0x40);
+    c.state.msp.pactXr1 = kTub >> 16;
+    c.state.msp.xr1 = static_cast<uint16_t>(kTub);
+    SvcRequest r;
+    r.r = 0x43;
+    r.q = 0x01;
+    c.csp.svc(r);
+    CHECK(c.devices.isPending(kTub));
+    CHECK((c.state.readByte(kTub + Ecm::kOffCompletion) & 0x40) == 0);
+    CHECK((c.state.readByte(WorkSpaceCsp::kTaskA + 5) & 0x80) != 0);   // in an event wait
+    CHECK(c.state.readAddr24(WorkSpaceCsp::kTaskA + TaskBlock::kOffCompleteQueue) == 0);
+}

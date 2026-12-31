@@ -102,6 +102,7 @@ public:
     // A device request's mask names its element (+2) and is not complete (+6)
     // from before the device has it.  SSP finds the element there to give a
     // pending request to another task, as when DisplayWrite/36's Help ends.
+    // A wait for the request must not see the last one's completion.
     // Not for a translated IOB: the machine does this in its own copy.
     void linkEcm(int ace);
     bool ecmAddress(int ace, int& realEcm) const;
