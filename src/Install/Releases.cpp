@@ -648,6 +648,18 @@ void powerDown(ReleaseDefinition& d)
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
+// The same on the microcode CSP.  The controller holds Sys Req until Enter,
+// which brings console mode up; STOP SYSTEM is typed there, and the Enter
+// after SYS-5676 shows SYS-5677.
+void powerDownMicrocode(ReleaseDefinition& d)
+{
+    addMessages(d, {"SYS-5676", "SYS-5677", "SYS-5668"});
+    d.shutdown = {press("SysReq"), press("Enter"), wait("CONSOLE", 300, "console mode"),
+                  command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"), wait("5676", 300), press("Enter"),
+                  wait("5677", 300, "SYS-5677 in console mode"),
+                  Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
+}
+
 // ---- Release 1 (8-inch, 5727-SS1 R1 M0, 1983)
 ReleaseDefinition release1()
 {
@@ -1255,7 +1267,6 @@ ReleaseDefinition release51EightInch()
     finishInstallation(d, "OPER", "MSIPL from disk required");
     addEightInch51Programs(d);
     checkWithStatusUsers(d);
-    powerDown(d);
     return d;
 }
 
@@ -1380,6 +1391,7 @@ ReleaseDefinition withCsp(ReleaseDefinition d, const CspRoute& route)
         if (p != d.programs.end()) *p = skipped(skip.first, skip.second);
         else d.programs.push_back(skipped(skip.first, skip.second));
     }
+    powerDownMicrocode(d);
     // The microcode CSP runs SSP several times slower than the native one.
     for (std::vector<Step>* steps : {&d.steps, &d.signOn, &d.successCheck, &d.programChecks, &d.shutdown})
         for (Step& s : *steps) s.timeoutSeconds *= 3;

@@ -171,6 +171,8 @@ before it powers off. SSP sends SYS-5677 to the console's message log and
 lights the console's message-waiting indicator; console mode shows the
 message once the console is read again, so `autoinstall` presses Enter on
 the empty console command line first.
+On the microcode CSP Sys Req takes effect at the next Enter, so there console
+mode comes up first and STOP SYSTEM is typed in it.
 
 For the communications features on the 8-inch releases, and what works on
 them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).
@@ -538,8 +540,8 @@ data, not code, and holds:
 A `-csp` variant is not written out again. `withCsp()` makes it from a
 release's definition and a `CspRoute`: the setup diskettes, the setup's steps,
 the disk sizes, and what the route answers or leaves out differently. The
-variant's id, title, model and firmware follow from that, and its waits are
-three times as long. A variant that isn't confirmed yet is `Blocked` with the
+variant's id, title, model, firmware and shutdown follow from that, and its
+waits are three times as long. A variant that isn't confirmed yet is `Blocked` with the
 reason, and may leave its setup empty.
 
 The unit tests check every definition. For example, each volume must have a

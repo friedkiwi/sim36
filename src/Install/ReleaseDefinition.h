@@ -225,8 +225,8 @@ struct CspRoute {
     std::string blockedBy;
 };
 
-// `base` as "<id>-csp" on the microcode 5362, with three times the step
-// timeouts.  A volume or file of the route the base has too is shared; one
+// `base` as "<id>-csp" on the microcode 5362, with that CSP's shutdown and
+// three times the step timeouts.  A volume or file of the route the base has too is shared; one
 // with the same key and another source is a problem checkDefinition reports.
 ReleaseDefinition withCsp(ReleaseDefinition base, const CspRoute& route);
 
