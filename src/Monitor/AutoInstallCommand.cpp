@@ -147,14 +147,6 @@ const firmware::RosImage& firmwareItem(const std::string& item)
     return *r;
 }
 
-// Everything the installation downloads: the media, then the firmware.
-std::vector<install::MediaFile> requiredFiles(const install::ReleaseDefinition& d)
-{
-    std::vector<install::MediaFile> files = d.files;
-    for (const std::string& item : d.firmware) files.push_back(firmwareItem(item).download);
-    return files;
-}
-
 // "step 7 of 15" of a failure's "step 7 of 15: wait for ...".
 std::string stepNumber(const std::string& step) { return step.substr(0, step.find(": ")); }
 
@@ -497,7 +489,7 @@ void SimulatorSession::autoinstall(const Args& a)
         // What the cache must hold, for an operator who fills it by hand.
         const install::ReleaseDefinition* d = install::findRelease(words[1]);
         if (d == nullptr) throw MonitorError("unknown release '" + words[1] + "'; 'autoinstall list' shows them");
-        for (const install::MediaFile& f : requiredFiles(*d))
+        for (const install::MediaFile& f : install::requiredFiles(*d))
             host::print("{} {} {} {}\n", f.name, f.sha256, f.bytes, f.url);
         host::print("cache folder: {}\n", (fs::u8path(autoinstallCacheFolder()) / "downloads").u8string());
         host::print("disk size: {}\n", megabytes(newDiskBytes(*d)));
