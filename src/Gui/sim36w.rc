@@ -128,7 +128,7 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 203, 51, 50, 14
 END
 
-IDD_ABOUT DIALOGEX 0, 0, 200, 80
+IDD_ABOUT DIALOGEX 0, 0, 200, 93
 STYLE DS_MODALFRAME | DS_SHELLFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "About SIM/36"
 FONT 9, "Segoe UI", 400, 0, 0x1
@@ -137,7 +137,8 @@ BEGIN
     LTEXT "", IDC_ABOUT_VERSION, 44, 10, 149, 10
     LTEXT "A portable System/36 emulator", IDC_STATIC, 44, 23, 149, 10
     LTEXT "MIT License", IDC_STATIC, 44, 36, 149, 10
-    DEFPUSHBUTTON "OK", IDOK, 143, 59, 50, 14
+    CONTROL "<a href=""https://github.com/friedkiwi/sim36"">github.com/friedkiwi/sim36</a>", IDC_ABOUT_LINK, "SysLink", WS_TABSTOP, 44, 49, 149, 10
+    DEFPUSHBUTTON "OK", IDOK, 143, 72, 50, 14
 END
 
 // The labels are those of the 5362 panel.
@@ -609,7 +610,6 @@ BEGIN
     IDS_STATE_STOPPED "Stopped"
     IDS_STATE_RUNNING "Running"
     IDS_STATE_BUSY "Working..."
-    IDS_NO_MULTIPLEXER "Multiplexer off"
     IDS_MULTIPLEXER "Multiplexer %1"
     IDS_EXIT_RUNNING "The machine is running. Stop it?"
     IDS_NEW_SESSION "The session has ended. Start a new one?"

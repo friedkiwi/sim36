@@ -1,6 +1,5 @@
 #include "Gui/ConfigPage.h"
 
-#include <shellapi.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -578,7 +577,7 @@ void ConfigPage::showDrives()
 void ConfigPage::listChanged(const NMHDR& n)
 {
     if (n.idFrom == IDC_CFG_LINE_JOIN && (n.code == NM_CLICK || n.code == NM_RETURN)) {
-        ShellExecuteW(shell_.window(), L"open", reinterpret_cast<const NMLINK&>(n).item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
+        openLink(shell_.window(), n);
         return;
     }
     if (showing_ || n.code != LVN_ITEMCHANGED) return;

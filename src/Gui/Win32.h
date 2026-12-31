@@ -38,6 +38,8 @@ std::wstring text(UINT id);
 std::wstring text(UINT id, const std::wstring& one);
 
 std::wstring windowText(HWND window);
+// A SysLink's address, in the browser.
+void openLink(HWND owner, const NMHDR& link);
 
 // The window's DPI: per monitor where Windows has it (8.1, 10), else the
 // system's.

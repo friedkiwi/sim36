@@ -56,11 +56,17 @@ constexpr Button kButtons[] = {
     {IDM_MACHINE_PANIC, IDI_PANIC, false},
 };
 
-INT_PTR CALLBACK aboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM)
+INT_PTR CALLBACK aboutProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
 {
     if (message == WM_INITDIALOG) {
         SetDlgItemTextW(dialog, IDC_ABOUT_VERSION, text(IDS_VERSION, widen(SIM36_VERSION)).c_str());
-        return TRUE;
+        SetFocus(GetDlgItem(dialog, IDOK));   // not the link
+        return FALSE;
+    }
+    if (message == WM_NOTIFY) {
+        const auto& n = *reinterpret_cast<const NMHDR*>(lp);
+        if (n.idFrom == IDC_ABOUT_LINK && (n.code == NM_CLICK || n.code == NM_RETURN)) openLink(dialog, n);
+        return FALSE;
     }
     if (message == WM_COMMAND && (LOWORD(wp) == IDOK || LOWORD(wp) == IDCANCEL)) {
         EndDialog(dialog, LOWORD(wp));
@@ -1041,7 +1047,7 @@ void MainWindow::refresh()
     for (const std::string& line : shown_.mediaLines) media += (media.empty() ? "" : "    ") + line;
     const std::wstring parts[] = {text(state), widen(media),
                                   shown_.multiplexerEndpoint.empty()
-                                      ? text(IDS_NO_MULTIPLEXER)
+                                      ? std::wstring()
                                       : text(IDS_MULTIPLEXER, widen(shown_.multiplexerEndpoint))};
     for (WPARAM i = 0; i < 3; ++i) {
         // Unchanged text is not set again: the bar would flicker.

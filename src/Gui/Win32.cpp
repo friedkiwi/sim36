@@ -1,5 +1,6 @@
 #include "Gui/Win32.h"
 
+#include <shellapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
 
@@ -44,6 +45,11 @@ std::wstring text(UINT id, const std::wstring& one)
     const std::size_t at = s.find(L"%1");
     if (at != std::wstring::npos) s.replace(at, 2, one);
     return s;
+}
+
+void openLink(HWND owner, const NMHDR& link)
+{
+    ShellExecuteW(owner, L"open", reinterpret_cast<const NMLINK&>(link).item.szUrl, nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 std::wstring windowText(HWND window)
