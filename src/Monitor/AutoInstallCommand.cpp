@@ -508,7 +508,7 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
                            fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
     refuseUnimplemented(d);
     if (!configuration::ModelTable::isKnown(d.model) ||
-        !configuration::CspTypeTable::supportsModel(definition_.cspType, d.model))
+        !configuration::CspTypeTable::supportsModel(d.cspType, d.model))
         throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d.title, d.model));
 
     // ---- the fixed disk
@@ -544,6 +544,14 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
                                            need.role, need.id, need.why, need.id, need.role),
                                fmt::format("{} needs a {} station at {}", d.title, need.role, need.id));
     }
+}
+
+// "csp type microcode -> advanced36" when the release needs the other kind of
+// CSP than the one configured; empty when it does not.
+std::string SimulatorSession::autoInstallCspChange(const install::ReleaseDefinition& d) const
+{
+    if (configuration::CspTypeTable::kindOf(d.cspType) == definition_.cspKind()) return {};
+    return fmt::format("csp type {} -> {}", definition_.cspType, d.cspType);
 }
 
 AutoInstallPlan SimulatorSession::planAutoInstall(const std::string& release, const std::string& disk) const
@@ -621,6 +629,13 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
             if (monitor_ && monitor_->executionActive()) executeTokens({"stop"});
             executeTokens({"reset", "--yes"});
         }
+        // The machine first: what it refuses leaves the disk as it was.
+        const std::string cspChange = autoInstallCspChange(d);
+        if (!cspChange.empty()) {
+            executeTokens({"set", "machine", "csp-type", d.cspType});
+            target.progress(cspChange);
+        }
+        executeTokens({"set", "machine", "model", d.model});
         std::error_code ec;
         if (!request.disk.empty()) {
             if (fs::exists(fs::u8path(disk), ec)) {
@@ -653,7 +668,6 @@ AutoInstallResult SimulatorSession::installFromMedia(const install::ReleaseDefin
         throw host::Cancelled(fmt::format("autoinstall {}: cancelled before the installation started{}", d.id,
                                           erased ? "; the disk is erased" : ""));
     }
-    executeTokens({"set", "machine", "model", d.model});
     executeTokens({"set", "machine", "ipl-source", "diskette"});
     executeTokens({"set", "machine", "ipl-type", "attend"});
     executeTokens({"attach", "diskette0", volumes.at(d.volume(d.iplVolume)->key), "ro"});
@@ -723,6 +737,12 @@ void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
         executeTokens({"reset", "--yes"});
     }
     AutoInstallTarget target(*this);
+    const std::string cspChange = autoInstallCspChange(*d);
+    if (!cspChange.empty()) {
+        executeTokens({"set", "machine", "csp-type", d->cspType});
+        executeTokens({"set", "machine", "model", d->model});
+        target.progress(cspChange);
+    }
     executeTokens({"set", "machine", "ipl-source", "disk"});
     executeTokens({"set", "machine", "ipl-type", "attend"});
     target.progress(fmt::format("checking the licensed programs of {} on {}", d->title, definition_.volumePath));

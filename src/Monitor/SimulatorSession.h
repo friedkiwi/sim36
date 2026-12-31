@@ -69,6 +69,7 @@ public:
 };
 
 class AutoInstallTarget;
+struct AutoInstallTestAccess;
 
 // What a program shows about the session, readable from any thread.
 struct SessionStatus {
@@ -264,6 +265,7 @@ private:
     AutoInstallResult installFromMedia(const install::ReleaseDefinition& d, const AutoInstallRequest& request,
                                        AutoInstallTarget& target, const std::map<std::string, std::string>& volumes);
     std::string autoInstallDisk(const std::string& named) const;
+    std::string autoInstallCspChange(const install::ReleaseDefinition& d) const;
     void setAutoinstall(const Args& a);
     std::string autoinstallCacheFolder() const;
     // show|fetch|extract|load firmware, set firmware <model> <path>|default
@@ -272,6 +274,8 @@ private:
     void setFirmware(const Args& a);
     std::string firmwarePath(const std::string& model) const;
     friend class AutoInstallTarget;
+    // The doctests install definitions of their own.
+    friend struct AutoInstallTestAccess;
     static void reportVolume(const std::string& path);
     static std::string mediaName(const std::string& path);
     static std::string fileSize(const std::string& path);

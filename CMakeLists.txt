@@ -349,6 +349,7 @@ target_compile_definitions(sim36 PRIVATE SIM36_VERSION="${PROJECT_VERSION}")
 add_executable(sim36_tests
     tests/Advanced36OnlyTests.cpp
     tests/AssistTests.cpp
+    tests/AutoInstallCspTests.cpp
     tests/AutoInstallTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
