@@ -6,7 +6,7 @@ microcode CSP from power-on, in stages, each a run of the emulator that
 starts from the checkpoint the stage before saved:
 
 1. setup     IPL option 1000 from the customer setup diskette onto a blank
-             30 MB fixed disk, to the Configure-Customize program's first
+             fixed disk (30 MB), to the Configure-Customize program's first
              menu (selftest-5362.py's second run).
 2. customize the whole Configure-Customize program answered as a US
              customer would, with DSKT02 and DSKT03 when asked, to the end of
@@ -63,6 +63,10 @@ runs, where the console's cursor is, how many rows the screen fills, its
 input fields, how many keys reached the controller, whether a screen
 changed, and the diskette and disk traffic counts.  No IBM screen text is
 part of the repository.
+
+With --60m the fixed disk is 60 MB, a drive at another address whose
+adapter tests the microcode runs only there.  Also by hand, and with a
+checkpoint folder of its own.
 
 With SIM36_SSP_INSTALL_CHECKPOINTS set to a folder, each stage's checkpoint
 is kept there and a later run starts from the last one it finds (delete
@@ -350,6 +354,7 @@ def main():
               'docs/hardware-csp.md, "Installing SSP on the microcode CSP")' % ', '.join('%02d' % v for v in needed))
         return SKIP
     line = '--line' in sys.argv[1:]
+    disk = '60M' if '--60m' in sys.argv[1:] else '30M'
     keep = os.environ.get('SIM36_SSP_INSTALL_CHECKPOINTS', '')
     if keep:
         os.makedirs(keep, exist_ok=True)
@@ -367,8 +372,9 @@ def main():
         # 1. setup, to the menu checkpoint.
         if not os.path.isfile(point('menu')):
             text = st.run(sim, work, 'setup', ros, disks['DSKT01'], '1000',
-                          st.LINE_SETUP_INSTRUCTIONS if line else st.SETUP_INSTRUCTIONS,
-                          'save snapshot "%s"\n' % point('menu'), cards='slca-e' if line else 'default')
+                          st.LINE_SETUP_INSTRUCTIONS if line else
+                          st.TAPE_SETUP_INSTRUCTIONS if disk == '60M' else st.SETUP_INSTRUCTIONS,
+                          'save snapshot "%s"\n' % point('menu'), size=disk, cards='slca-e' if line else 'default')
             if 'snapshot: saved' not in text:
                 print('FAIL: setup: no checkpoint at the Configure-Customize menu')
                 return 1
