@@ -118,7 +118,7 @@ jobs:
         # The fixtures first (FIXTURES_SETUP), then every autoinstall gate on
         # the first release it lists and every e2e gate.  Pull requests run the
         # e2e-pr tier, pushes to main the e2e-main one too (ci.yml).
-        run: ctest --preset linux -L 'autoinstall|e2e' -E '^autoinstall_offline$' --timeout 300
+        run: ctest --preset linux -L 'autoinstall|e2e' -E '^autoinstall_(csp_)?offline$' --timeout 300
       - name: Remove the media and the volumes
         if: always()
         run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/autoinstall-volumes" "$RUNNER_TEMP/snusnu"
