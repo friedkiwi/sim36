@@ -173,6 +173,7 @@ void MonitorCli::liveBody(processors::IControlProcessor* csp)
         runLiveItem(*item);
     }
     liveIdle_.store(false);
+    notePower();
     if (csp != nullptr && csp->powerOffRequested())
         host::print("execution: system powered off by SSP after {} instructions\n",
                    m_.msp().instructionsExecuted());
@@ -953,6 +954,7 @@ void MonitorCli::resetHostEventState()
     wsPresented_.clear();
     unconfiguredNoticed_.clear();
     pendingScanUnits_.clear();
+    notePower();
 }
 
 void MonitorCli::noteUnconfiguredStation(As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s)

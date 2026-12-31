@@ -178,28 +178,82 @@ LRESULT PanelPage::handle(UINT message, WPARAM wp, LPARAM lp)
 
 void PanelPage::clicked(int id)
 {
-    const auto menu = [this](int command) { SendMessageW(shell_.window(), WM_COMMAND, static_cast<WPARAM>(command), 0); };
-    const int function = state_ ? state_->function : 0;
+    if (id == IDC_PANEL_SLOT) {
+        SendMessageW(shell_.window(), WM_COMMAND, status_.diskette.empty() ? IDM_DISKETTE_INSERT : IDM_DISKETTE_EJECT, 0);
+        return;
+    }
+    // An operator's press is on what the panel shows now.
+    const int function = panel_.function();
+    const bool card = state_ && state_->card;
     switch (id) {
-    case IDC_PANEL_POWER: menu(status_.constructed ? IDM_MACHINE_RESET : IDM_MACHINE_IPL); break;
-    case IDC_PANEL_SLOT: menu(status_.diskette.empty() ? IDM_DISKETTE_INSERT : IDM_DISKETTE_EJECT); break;
-    case IDC_PANEL_SWITCH:
-        shell_.command(state_ && state_->key == "normal" ? "set panel key service" : "set panel key normal");
+    case IDC_PANEL_POWER: act(panel_.power()); break;
+    case IDC_PANEL_SWITCH: {
+        const FrontPanel::Action action = panel_.turnKey();
+        act(action, panel_.service() ? "set panel key normal" : "set panel key service");
         break;
-    case IDC_PANEL_SELECT: shell_.command("press panel select"); break;
+    }
+    case IDC_PANEL_SELECT: act(panel_.select(), "press panel select"); break;
     case IDC_PANEL_START:
-        // Functions 1 to 3 IPL.  Without the panel's own program, C to E take
-        // the keyed digits with Enter.
-        if (function >= 1 && function <= 3) shell_.command("press panel load");
-        else if (state_ && !state_->card && function >= 0xC) shell_.command("press panel enter");
-        else shell_.command("press panel start");
+        // Without the panel's own program, C to E take the digits with Enter.
+        act(panel_.start(), !card && function >= 0xC ? "press panel enter" : "press panel start");
         break;
     case IDC_PANEL_DISPLAY: shell_.command("press panel display"); break;
     default:
-        if (id >= IDC_PANEL_INPUT_FIRST && id < IDC_PANEL_INPUT_FIRST + 4)
-            shell_.command("press panel input " + std::to_string(id - IDC_PANEL_INPUT_FIRST + 1));
+        if (id >= IDC_PANEL_INPUT_FIRST && id < IDC_PANEL_INPUT_FIRST + 4) {
+            const int key = id - IDC_PANEL_INPUT_FIRST + 1;
+            act(panel_.input(key), "press panel input " + std::to_string(key));
+        }
         break;
     }
+    update();
+}
+
+void PanelPage::act(FrontPanel::Action action, const std::string& command)
+{
+    using Action = FrontPanel::Action;
+    switch (action) {
+    case Action::None: break;
+    case Action::PowerOn:
+    case Action::Ipl: {
+        const bool service = action == Action::PowerOn;
+        shell_.startMachine([service](monitor::SimulatorSession& session) { session.panelPowerOn(service); });
+        break;
+    }
+    case Action::PowerOff: shell_.command("reset"); break;
+    case Action::Load: load(); break;
+    case Action::Reset:
+        if (!status_.constructed) break;
+        panel_.resetting();
+        shell_.run([](monitor::SimulatorSession& session) { session.execute("reset"); },
+                   [this](const Shell::Result& result) {
+                       refresh(shell_.controller().status());
+                       panel_.resetEnded();
+                       if (!result.error.empty()) showError(shell_.window(), failureText(result));
+                   });
+        break;
+    case Action::Start: shell_.command("start"); break;
+    case Action::Unavailable:
+        monitor_->output(narrow(text(IDS_PANEL_UNAVAILABLE, std::wstring(1, L"0123456789ABCDEF"[panel_.function() & 0xF]))) +
+                         "\n");
+        break;
+    case Action::Core: shell_.command(command); break;
+    }
+}
+
+// Function 1 to 3.  A running machine is stopped first, as on the real panel;
+// here that is asked.
+void PanelPage::load()
+{
+    if (status_.running) {
+        if (!askYesNo(shell_.window(), text(IDS_EXIT_RUNNING))) return;
+        shell_.command("stop");
+    }
+    if (panel_.core()) {
+        shell_.command("press panel load");
+        return;
+    }
+    const int function = panel_.function();
+    shell_.startMachine([function](monitor::SimulatorSession& session) { session.panelLoad(function); });
 }
 
 void PanelPage::label(HDC dc, UINT id, int x, int y, int width) const
@@ -253,22 +307,22 @@ void PanelPage::drawPanel(HDC dc) const
     label(dc, IDS_PANEL_INPUT_KEYS, 406, 249, 120);
     label(dc, IDS_PANEL_DISPLAY, 686, 249, 66);
 
-    const std::array<bool, 4> on = state_ ? state_->lights : std::array<bool, 4>{};
-    const bool card = state_ && state_->card;
+    const std::array<bool, 4> on = panel_.lights();
+    const bool test = panel_.lampTest();
     const struct {
         UINT name;
         int x, nameY, lightY;
         bool red, lit;
     } lights[] = {
-        {0, 326, 0, 66, false, status_.constructed},
-        {IDS_PANEL_TEMP, 404, 28, 60, true, false},
-        {IDS_PANEL_VOLTAGE, 474, 28, 60, true, false},
-        {IDS_PANEL_CURRENT, 544, 28, 60, true, false},
-        {IDS_PANEL_CONSOLE, 404, 86, 116, true, card ? on[0] : on[2]},
-        {IDS_PANEL_PROGRAM, 474, 86, 116, true, card ? on[1] : on[0]},
-        {IDS_PANEL_PROCESSOR, 544, 86, 116, true, card && on[2]},
-        {IDS_PANEL_IN_USE, 684, 20, 60, false, false},
-        {IDS_PANEL_OUTPUT, 684, 150, 192, false, card && on[3]},
+        {0, 326, 0, 66, false, panel_.powered()},
+        {IDS_PANEL_TEMP, 404, 28, 60, true, test},
+        {IDS_PANEL_VOLTAGE, 474, 28, 60, true, test},
+        {IDS_PANEL_CURRENT, 544, 28, 60, true, test},
+        {IDS_PANEL_CONSOLE, 404, 86, 116, true, on[0]},
+        {IDS_PANEL_PROGRAM, 474, 86, 116, true, on[1]},
+        {IDS_PANEL_PROCESSOR, 544, 86, 116, true, on[2]},
+        {IDS_PANEL_IN_USE, 684, 20, 60, false, test},
+        {IDS_PANEL_OUTPUT, 684, 150, 192, false, on[3]},
     };
     for (const auto& l : lights) {
         if (l.name != 0) label(dc, l.name, l.x, l.nameY, 80);
@@ -276,15 +330,9 @@ void PanelPage::drawPanel(HDC dc) const
         rounded(dc, place(l.x, l.lightY, 30, 13), at(3), colour, kEdge);
     }
 
-    // Without a panel, the reference code.
-    const int function = state_ ? state_->function : 0;
+    const int function = test ? 8 : panel_.function();
     drawSegments(dc, place(262, 168, 44, 68), std::wstring(1, L" 123456789ABCDEF"[function & 0xF]));
-    std::wstring shown = state_ ? widen(state_->display) : std::wstring();
-    if (!state_ && status_.src >= 0) {
-        wchar_t code[8];
-        wsprintfW(code, L"%04X", status_.src & 0xFFFF);
-        shown = code;
-    }
+    std::wstring shown = widen(panel_.display());
     const RECT glass = place(402, 168, 274, 68);
     fill(dc, glass, kGlass);
     if (shown.size() <= 4) {
@@ -348,7 +396,7 @@ void PanelPage::drawButton(const DRAWITEMSTRUCT& item) const
         SetDCPenColor(dc, RGB(90, 84, 70));
         Ellipse(dc, 1, 1, width - 1, height - 1);
         // The key points up at Normal, down at Service.
-        const bool service = state_ && state_->key != "normal";
+        const bool service = panel_.service();
         const int middle = height / 2, tip = service ? height - unit(8) : unit(8);
         const RECT bow{width / 2 - unit(5), std::min(middle, tip), width / 2 + unit(5), std::max(middle, tip)};
         fill(dc, bow, off ? RGB(120, 124, 128) : RGB(60, 62, 66));
@@ -370,8 +418,9 @@ void PanelPage::drawButton(const DRAWITEMSTRUCT& item) const
 void PanelPage::refresh(const monitor::SessionStatus& status)
 {
     const bool changed = status_.open != status.open || status_.constructed != status.constructed || status_.running != status.running ||
-                         status_.src != status.src || status_.diskette != status.diskette;
+                         status_.src != status.src || status_.poweredOff != status.poweredOff || status_.diskette != status.diskette;
     status_ = status;
+    panel_.follow(status_, state_);
     if (changed) update();
     if (!status.constructed || !status.microcodeCsp) {
         show(std::nullopt);
@@ -394,6 +443,7 @@ void PanelPage::sessionEnded()
 {
     status_ = {};
     show(std::nullopt);
+    panel_.follow(status_, state_);
     update();
 }
 
@@ -408,18 +458,17 @@ void PanelPage::show(const std::optional<monitor::PanelState>& state)
 {
     if (same(state, state_)) return;
     state_ = state;
+    panel_.follow(status_, state_);
     update();
 }
 
 void PanelPage::update()
 {
-    const bool ipl = state_ && state_->function >= 1 && state_->function <= 3;
     for (HWND button : buttons_) {
         const int id = GetDlgCtrlID(button);
-        bool on = state_.has_value();
-        if (id == IDC_PANEL_POWER || id == IDC_PANEL_SLOT) on = status_.open;
-        else if (id == IDC_PANEL_START) on = on && !(ipl && status_.running);
-        else if (id == IDC_PANEL_DISPLAY) on = on && state_->card;
+        bool on = panel_.powered();
+        if (id == IDC_PANEL_POWER || id == IDC_PANEL_SLOT || id == IDC_PANEL_SWITCH) on = status_.open;
+        else if (id == IDC_PANEL_DISPLAY) on = panel_.core() && state_ && state_->card;
         EnableWindow(button, on && !locked_);
         InvalidateRect(button, nullptr, FALSE);
     }

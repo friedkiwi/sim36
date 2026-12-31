@@ -486,8 +486,18 @@ void MainWindow::typed(const std::string& line)
 
 void MainWindow::ipl(const std::string& line)
 {
+    beforeStart([this, line] { command(line); });
+}
+
+void MainWindow::startMachine(monitor::SessionController::Work work)
+{
+    beforeStart([this, work = std::move(work)] { run(work, nullptr); });
+}
+
+void MainWindow::beforeStart(std::function<void()> go)
+{
     if (shown_.constructed) {
-        command(line);
+        go();
         return;
     }
     if (!pagesMayGoWithout(IDS_CONFIG_IPL_WITHOUT)) return;
@@ -501,13 +511,13 @@ void MainWindow::ipl(const std::string& line)
             const firmware::FirmwareStatus s = session.firmwareStatus(ros->item);
             if (s.state == firmware::FirmwareState::Missing && s.downloadable) *missing = ros;
         },
-        [this, missing, line](const Result& result) {
+        [this, missing, go](const Result& result) {
             if (!result.ok()) {
                 report(result);
                 return;
             }
             if (*missing == nullptr) {
-                command(line);
+                go();
                 return;
             }
             const std::string item = (*missing)->item;
@@ -516,13 +526,13 @@ void MainWindow::ipl(const std::string& line)
             run([path, item](monitor::SimulatorSession& session) {
                     *path = session.downloadFirmware(item, firmware::userFirmwareFolder());
                 },
-                [this, path, item, line](const Result& result) {
+                [this, path, item, go](const Result& result) {
                     if (!result.ok()) {
                         report(result);
                         return;
                     }
                     command("set firmware " + item + " " + monitor::ConfigurationRenderer::quoteArgument(*path));
-                    command(line);
+                    go();
                 });
         });
 }

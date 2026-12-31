@@ -57,6 +57,13 @@ public:
     bool executionActive() const { return liveRunning_.load(); }
     // The system reference code on the panel, -1 when dark.  Any thread.
     int displayedSrc() const { return m_.state.displayedSrc(); }
+    // Any thread: SSP or the panel switched the machine off.
+    bool poweredOff() const { return poweredOff_.load(); }
+    // While no guest runs, or on its thread.
+    void notePower() { poweredOff_.store(m_.controlProcessor().powerOffRequested()); }
+    // The microcode CSP's panel switched on at Service: a reset, and no IPL.
+    void panelPowerOn();
+    void panelToNormal();
     // True when a caller on some other thread must marshal its command onto
     // the guest thread instead of running it itself.
     bool shouldMarshal() const;
@@ -287,6 +294,7 @@ private:
     std::atomic<int> livePending_{0};
     std::atomic<bool> liveStopRequested_{false};
     std::atomic<bool> stepping_{false};      // `step` runs the machine on the monitor thread
+    std::atomic<bool> poweredOff_{false};
     std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
     // The MSP's instruction count, published by the guest thread just before
     // it parks, for `wait idle` on the monitor thread.

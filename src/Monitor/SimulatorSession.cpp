@@ -464,7 +464,11 @@ void SimulatorSession::executeTokensCore(const Args& a)
 
     // Media inspection reads the attached images without a machine.
     if (!machineConstructed() && media::inspectAttached(definition_, resolveRuntimePaths(a))) return;
-    if (!machineConstructed() && verb == "ipl") constructMachine();
+    if (verb == "ipl") {
+        const std::string source = std::exchange(iplSource_, std::nullopt).value_or(definition_.iplSourceName);
+        if (!machineConstructed()) constructMachine();
+        if (!guestOwnsMachine()) machine_->config.iplSourceName = source;
+    }
     if (!machineConstructed()) {
         if (verb == "show") {
             if (a.size() > 1 && CommandRegistry::isMachineShowTarget(a[1]))
@@ -616,6 +620,28 @@ void SimulatorSession::releaseMachine()
     monitor_.reset();
     machine_.reset();
     publishView();
+}
+
+void SimulatorSession::panelPowerOn(bool service)
+{
+    if (!service) {
+        // The key is where the operator put it, whatever an earlier IPL left.
+        if (monitor_) monitor_->panelToNormal();
+        iplSource_ = "disk";
+        executeTokens({"ipl"});
+        return;
+    }
+    if (!machineConstructed()) constructMachine();
+    monitor_->panelPowerOn();
+    publishView();
+}
+
+void SimulatorSession::panelLoad(int function)
+{
+    using configuration::IplSourceTable;
+    const std::string& set = definition_.iplSourceName;
+    iplSource_ = function != 2 ? "disk" : IplSourceTable::requestsReload(set) ? set : "diskette";
+    executeTokens({"ipl"});
 }
 
 void SimulatorSession::resetMachine(const Args& a)
@@ -1468,6 +1494,7 @@ void SimulatorSession::publishView()
     // a medium runs, and publishes, on that thread.
     const bool media = !guestOwnsMachine();
     if (media) now.mediaLines = currentMediaLines();
+    if (media && monitor_) monitor_->notePower();
     std::lock_guard<std::mutex> lock(viewGate_);
     if (!media) now.mediaLines = std::move(view_.status.mediaLines);
     view_ = std::move(next);
@@ -1484,6 +1511,7 @@ SessionStatus SimulatorSession::status()
     std::lock_guard<std::mutex> lock(viewGate_);
     SessionStatus now = view_.status;
     now.running = statusMonitor_ != nullptr && statusMonitor_->executionActive();
+    now.poweredOff = !now.running && statusMonitor_ != nullptr && statusMonitor_->poweredOff();
     now.src = statusMonitor_ != nullptr ? statusMonitor_->displayedSrc() : -1;
     return now;
 }

@@ -220,6 +220,35 @@ TEST_CASE("panel card: the leftmost Input key raises the leftmost digit")
     CHECK(p.display() == "1001");
 }
 
+TEST_CASE("panel card: power on at Service waits for the operator, at Normal the panel is blank")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    Machine mm(f, true);
+    PanelCard& card = *mm.csp->panelCard();
+    card.powerOn(true);
+    CHECK(card.functionDigit() == '1');
+    CHECK(card.display() == "0000");
+    // What the GUI's own panel copies: which functions show digits, and round.
+    const std::string digits = "2:0000 3:0000 4:     5:     6:     7:0000 8:     9:     ";
+    std::string seen;
+    for (int i = 0; i < 8; ++i) {
+        card.press(PanelCard::SelectFunction);
+        seen += std::string(1, card.functionDigit()) + ":" + card.display() + " ";
+    }
+    CHECK(seen == digits);
+    card.selectFunction(0xE);
+    card.press(PanelCard::SelectFunction);
+    CHECK(card.functionDigit() == '1');
+    card.powerOn(false);
+    CHECK(card.functionDigit() == ' ');
+    CHECK(card.display() == "    ");
+    card.press(PanelCard::SelectFunction);
+    card.press(PanelCard::SelectFunction);
+    CHECK(card.functionDigit() == '1');
+    CHECK(card.display() == "    ");
+}
+
 TEST_CASE("panel card: a checkpoint mid-run holds the card, and the run goes on the same")
 {
     const Files f = files();

@@ -139,20 +139,33 @@ puts it in the drive. It asks before it replaces a file.
 
 ### Operator Panel
 
-Laid out like the panel of a 5362, with its diskette slot beside it.
+Laid out like the panel of a 5362, with its diskette slot beside it, and
+worked like it (SY31-9016 and SC21-9026):
+
+1. With the mode switch at Service, where it starts, Power switches the
+   machine on without an IPL. Function shows 1 and the display 0000.
+2. Select Function steps through 1 to E.
+3. The Input keys raise the digits of the IPL option.
+4. Start Function does the function: 1 IPLs from the disk, 2 reloads.
+
+At Normal, Power IPLs from the disk at once, only function 1 can be selected,
+and the digits are blank. IPL in the toolbar and the `ipl` commands are
+shorthands and do not need the panel.
 
 | Control | Does |
 | --- | --- |
-| Power | IPL without a machine, `reset` with one |
-| Mode switch | `set panel key normal` or `service` |
-| Select Function, Input Keys, Display | `press panel select`, `input <1-4>`, `display` |
-| Start Function | `press panel load` in functions 1 to 3, else `start`; `enter` in C to E without the panel's own program |
+| Power, with the power on | `reset`: the power goes off |
+| Start Function, 1 to 3, on a running machine | asks, stops it and IPLs |
 | Diskette slot | insert or eject |
 
-The switch and keys need the microcode CSP; without it they are off and the
-display shows the system reference code. Power On is lit while there is a
-machine. Temp, Voltage, Current and Diskette in Use stay dark: SIM/36 does not
-model them.
+On the microcode CSP the keys are the `set panel` and `press panel` commands,
+answered by the panel's own program when there is one. The advanced36 CSP has
+no panel, so the tab plays it (`FrontPanel`): functions 1, 2, 5, 6, 8 and 9
+work, the others need the microcode CSP, and the IPL option has no effect.
+
+Power On is lit while the power is on; `POWER OFF` at the console puts it out.
+Temp, Voltage, Current and Diskette in Use light only in the lamp test: SIM/36
+does not model them.
 
 ### Network Terminals
 

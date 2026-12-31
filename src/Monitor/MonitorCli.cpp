@@ -1473,11 +1473,34 @@ std::optional<PanelState> MonitorCli::panelState()
         const processors::microcode::PanelServiceProcessor& lights = mc->panel();
         state.function = panel.function();
         state.key = panel.key() == Key::Normal ? "normal" : panel.key() == Key::Service ? "service" : "manual";
-        state.display = panel.entry().empty() ? panel.display() : panel.entry();
+        state.display = panel.shown();
         state.lights = {lights.programCheckLight(), lights.systemInUseLight(), lights.consoleCheckLight(),
                         lights.powerOffRequested()};
     }
     return state;
+}
+
+void MonitorCli::panelPowerOn()
+{
+    using Key = processors::microcode::OperatorPanel::Key;
+    if (refuseWhileRunning("power on")) return;
+    MicrocodeControlProcessor* mc = microcodeCsp();
+    if (mc == nullptr) throw MonitorError("the control panel belongs to the microcode CSP");
+    mc->operatorPanel().setKey(Key::Service);
+    mc->operatorPanel().setFunction(1);
+    m_.reset();
+    resetHostEventState();
+    if (!m_.vtocsRead()) m_.readVtocs();
+    host::print("panel: power on; select a function and press Start Function\n");
+}
+
+void MonitorCli::panelToNormal()
+{
+    if (refuseWhileRunning("power on")) return;
+    if (MicrocodeControlProcessor* mc = microcodeCsp()) {
+        mc->operatorPanel().setKey(processors::microcode::OperatorPanel::Key::Normal);
+        mc->operatorPanel().setFunction(1);
+    }
 }
 
 void MonitorCli::panelCommand(const std::vector<std::string>& a)
@@ -1554,7 +1577,10 @@ void MonitorCli::panelCommand(const std::vector<std::string>& a)
     } else if (sub == "press") {
         const std::string k = a.size() > 2 ? toLower(a[2]) : std::string();
         if (k == "input") {
-            panel.raiseDigit(panelInputKey(a));
+            const int key = panelInputKey(a);
+            if (panel.key() == processors::microcode::OperatorPanel::Key::Normal)
+                throw MonitorError("press panel input: the switch is at Normal; use 'set panel key service' first");
+            panel.raiseDigit(key);
             host::print("panel: entry {}\n", panel.entry());
             return;
         }

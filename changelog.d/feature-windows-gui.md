@@ -4,7 +4,12 @@
   machine configuration, SSP installation, and the monitor's command line. It
   uses the same command files as `sim36`.
 
+- The Operator Panel tab works like a 5362's panel: at Service, Power waits for
+  Select Function and Start Function; at Normal it IPLs from the disk.
+
 ### Fixes
+- Without the panel's own program, `press panel select` and `press panel input`
+  follow the switch as the real panel does: at Normal only function 1, no digits.
 - After `load snapshot` on a microcode CSP the session status has the system
   reference code before the machine runs.
 - `save snapshot` names a command that exists when a display is connected.

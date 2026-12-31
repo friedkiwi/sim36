@@ -87,6 +87,7 @@ struct SessionStatus {
     bool open = false;                 // false: there is no session
     bool constructed = false;
     bool running = false;
+    bool poweredOff = false;           // SSP or the panel switched the machine off
     int src = -1;                      // the system reference code; -1 when dark
     std::string model;
     std::string cspType;
@@ -215,6 +216,12 @@ public:
     // step, or host::Cancelled.
     AutoInstallPlan planAutoInstall(const std::string& release, const std::string& disk = {}) const;
     AutoInstallResult autoInstall(const AutoInstallRequest& request);
+
+    // Power at the front panel.  At Service the machine is on and waits for the
+    // panel, which needs the microcode CSP; at Normal it IPLs from the disk.
+    void panelPowerOn(bool service);
+    // Function 1 (disk) or 2 (reload) of a panel that is not the core's.
+    void panelLoad(int function);
 
     // Any thread.
     SessionStatus status();
@@ -365,6 +372,8 @@ private:
     const MonitorCli* statusMonitor_ = nullptr;   // null while there is no machine
     bool quitRequested_ = false;
     std::vector<SavedConfig> saved_;
+    // For the next `ipl` alone, instead of the definition's.
+    std::optional<std::string> iplSource_;
     // SessionStatus::settings; empty when `save config` refuses a value.
     std::string currentSettings() const;
     std::vector<std::filesystem::path> sourceDirectories_;

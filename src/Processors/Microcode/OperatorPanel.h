@@ -87,7 +87,8 @@ public:
     void clearEntry();
     // The panel's own keys: Select Function goes to the next function, an
     // Input key (1, the leftmost, to 4) raises its digit of a 4-digit entry.
-    void selectNext() { setFunction(static_cast<uint8_t>(function_ >= 0xE ? 1 : function_ + 1)); }
+    // At Normal only function 1 can be selected, and no digit keyed.
+    void selectNext() { setFunction(static_cast<uint8_t>(!serviceEnabled() || function_ >= 0xE ? 1 : function_ + 1)); }
     void raiseDigit(int key);
 
     std::string press(Press key, PanelAccess& bus);
@@ -97,6 +98,9 @@ public:
     Key key() const { return key_; }
     const std::string& entry() const { return entry_; }
     const std::string& display() const { return display_; }
+    // The digits, the function's answer, or the 0000 the panel starts a
+    // function that takes digits with at Service.
+    std::string shown() const;
 
 private:
     bool serviceEnabled() const { return key_ == Key::Service || key_ == Key::Manual; }

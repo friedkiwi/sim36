@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "Gui/Model/FrontPanel.h"
 #include "Gui/MonitorPage.h"
 #include "Gui/Page.h"
 
@@ -40,6 +41,8 @@ private:
     void drawButton(const DRAWITEMSTRUCT& item) const;
     void label(HDC dc, UINT id, int x, int y, int width) const;
     void clicked(int id);
+    void act(FrontPanel::Action action, const std::string& command = {});
+    void load();
     void show(const std::optional<monitor::PanelState>& state);
     void update();
 
@@ -50,6 +53,7 @@ private:
     int scale_ = 1000;   // pixels for 1000 units
     int left_ = 0, height_ = 0;
     std::optional<monitor::PanelState> state_;
+    FrontPanel panel_;
     monitor::SessionStatus status_;
     bool locked_ = false;
     bool polling_ = false;

@@ -47,8 +47,17 @@ void OperatorPanel::setKey(Key key) { key_ = key; }
 
 void OperatorPanel::clearEntry() { entry_.clear(); }
 
+std::string OperatorPanel::shown() const
+{
+    if (!entry_.empty()) return entry_;
+    if (!display_.empty() || !serviceEnabled()) return display_;
+    const bool digits = (function_ >= 0x1 && function_ <= 0x3) || function_ == 0x7 || function_ == 0xD || function_ == 0xE;
+    return digits ? "0000" : std::string();
+}
+
 void OperatorPanel::raiseDigit(int key)
 {
+    if (!serviceEnabled()) return;
     const unsigned long value = entry_.empty() ? 0 : std::stoul(entry_, nullptr, 16) & 0xFFFF;
     const int shift = 4 * (4 - key);
     const unsigned long digit = ((value >> shift) + 1) & 0xF;

@@ -34,6 +34,7 @@ public:
     void command(const std::string& line) override;
     void typed(const std::string& line) override;
     void run(monitor::SessionController::Work work, Done done) override;
+    void startMachine(monitor::SessionController::Work work) override;
     void poll(monitor::SessionController::Work work, Done done) override;
     void withTerminals(const std::function<void(host::LocalTerminals&)>& use) override { if (controller_) controller_->withTerminals(use); }
     void definitionChanged() override {}
@@ -73,6 +74,8 @@ private:
     // `ipl` or `ipl pause`, after offering a download of the IPL ROS that the
     // machine needs and does not have.
     void ipl(const std::string& line);
+    // Then `go`, unless something is missing and the user declines it.
+    void beforeStart(std::function<void()> go);
     void onStarted(const std::string& file, const std::string& error, const std::string& settings);
     void onEnded();
     void open(const std::wstring& file);

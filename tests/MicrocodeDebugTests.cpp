@@ -1497,6 +1497,12 @@ TEST_CASE("panel: digits keyed before Load are the IPL option the ROS reads; non
 TEST_CASE("panel: the panel's own keys select the next function and raise a digit")
 {
     MicrocodeMachine mm(storeProgram());
+    // At Normal only function 1, and no digits.
+    CHECK(contains(mm.run({"press", "panel", "select"}), "function 1"));
+    CHECK_THROWS(mm.run({"press", "panel", "input", "1"}));
+    CHECK(mm.csp().operatorPanel().shown().empty());
+    mm.run({"set", "panel", "key", "service"});
+    CHECK(mm.csp().operatorPanel().shown() == "0000");
     mm.run({"set", "panel", "function", "d"});
     CHECK(contains(mm.run({"press", "panel", "select"}), "function E"));
     CHECK(contains(mm.run({"press", "panel", "select"}), "function 1"));

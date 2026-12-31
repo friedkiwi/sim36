@@ -351,6 +351,7 @@ add_library(sim36gui_model STATIC
     src/Gui/DisplayTerminal.cpp
     src/Gui/Model/ChoiceLabels.cpp
     src/Gui/Model/ConfigDraft.cpp
+    src/Gui/Model/FrontPanel.cpp
     src/Gui/Model/MachineFile.cpp
     src/Gui/Model/NewMedium.cpp
     src/Gui/Model/TaskFeed.cpp
@@ -423,6 +424,7 @@ add_executable(sim36_tests
     tests/SettingMessageTests.cpp
     tests/ConfigDraftTests.cpp
     tests/GuiConfigTests.cpp
+    tests/FrontPanelTests.cpp
     tests/SessionControllerTests.cpp
     tests/ConsoleDisplayTests.cpp
     tests/ConsoleTextSupportTests.cpp
