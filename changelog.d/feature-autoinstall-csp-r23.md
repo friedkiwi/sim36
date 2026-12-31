@@ -5,4 +5,4 @@
 - On the microcode CSP the deleted labels of a flat 8-inch diskette image read back with their deleted-data mark, as on the native CSP. SSP Release 2 refused its own program diskettes with SYS-2038 before.
 
 ### Features
-- `autoinstall r2-csp` installs SSP Release 2 on the 5362 with IBM's own microcode, with the licensed programs of `r2`.
+- `autoinstall r2-csp` and `r3-csp` install SSP Release 2 and 3 on the 5362 with IBM's own microcode, with the licensed programs of `r2` and `r3`.
