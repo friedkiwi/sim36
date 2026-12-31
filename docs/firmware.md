@@ -102,10 +102,17 @@ The file is checked when it is found:
   written. They never overwrite a file that is already in the folder under
   that name.
 
+`autoinstall` of a release whose id ends in `-csp` needs the 5362 ROS too. It
+uses the file found by step 1 or 2. When there is none it downloads the ROS
+with the rest of the media, because asking for the installation is the
+request, and configures its path with `set firmware 5362`. A configured path
+that holds no usable file is an error, as above.
+
 ## Offline, and never asked from a script
 
 The base emulator does not need bitsavers or the internet. Only two things
-touch the network: `fetch firmware`, and a yes to the download question.
+touch the network for it: `fetch firmware`, and a yes to the download
+question. (`autoinstall` downloads too, unless you add `--offline`.)
 
 From a command file (`-s`, `do`), from a startup file or from piped input,
 SIM/36 never asks the question. A missing ROS is an error that names the

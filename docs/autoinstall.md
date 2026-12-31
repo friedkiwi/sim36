@@ -32,7 +32,12 @@ id   | title                                                    | status  | prog
 r1   | System/36 SSP Release 1 (5727-SS1 R1 M0, 8-inch)         | works   | 4 installed, 3 skipped
 ...
 r5.1 | System/36 SSP Release 5.1 (5727-SS6 R5 M1, 5.25-inch) | works   | 16 installed, 8 skipped
+...
+r5.1-csp | System/36 SSP Release 5.1 (5727-SS1 R5 M1, 8-inch), microcode 5362 | works   | ...
 ```
+
+An id that ends in `-csp` installs on a 5362 that runs IBM's own CSP
+microcode; see [Installing on the microcode CSP](#installing-on-the-microcode-csp).
 
 The third column says whether the release installs on this build of SIM/36.
 The fourth counts the licensed programs it installs after SSP and the ones it
@@ -52,7 +57,7 @@ add `--force`: the installation stops where it fails and reports the step.
 | `r5` | SSP R5 M0 (1986), 8-inch | `System/S36_R05.zip`, `5360_stage_3/ssp_r5/ADDSSP.IMD`, `5360_stage_3/ssp_r5/TAPESUP.IMD` | `5360` | 7.2 min |
 | `r5.1` | SSP R5 M1 (1987), with every 5.1 licensed program that runs on it | `5363/S36-5.25.zip`, `5_inch/IBM_System_36_5.1_Software1.zip`, `5_inch/IBM_System_36_5.1_Software2.zip`, `System/S36_R05.zip` | `5364` | 9 min |
 
-Every release installs SSP and reaches its success check on this version. The
+Each of these installs SSP and reaches its success check on this version. The
 times are wall time on one Linux host with the media already in the cache,
 from the start to the success check after the licensed programs; `--check`
 and the shutdown add under a minute. `autoinstall list` on your build is the authority.
@@ -63,6 +68,53 @@ waits for the operator, as SSP does on those models; `autoinstall` waits
 for that panel and then IPLs from the disk. `r5.1` installs the 5.25-inch
 SSP 5.1 (5727-SS6), which runs only as a 5363 or 5364 (its MSPID refuses
 any other identity), so it runs as a 5364.
+
+## Installing on the microcode CSP
+
+SIM/36 has two control storage processors (`set machine csp-type`): the
+default, `advanced36`, and `microcode`, a 5362 that runs IBM's own microcode
+([hardware-csp.md](hardware-csp.md)). A release id that ends in `-csp` is the
+same installation on the second one:
+
+```text
+sim36> create disk0 ssp51-5362.img 60M
+sim36> autoinstall r5.1-csp
+```
+
+| id | Release | Setup diskettes | State |
+|---|---|---|---|
+| `r5.1-csp` | SSP R5 M1, the **8-inch** set (5727-SS1) for the 5360 and 5362, from `System/S36_R05.zip` | DSKT01-03 of Release 5.10, in the same file | base SSP; no licensed program yet |
+| `r5-csp`, `r4-csp`, `r3-csp`, `r2-csp` | as `r5`, `r4`, `r3` and `r2` | | blocked: no confirmed installation yet |
+
+`r5.1` and `r5.1-csp` are different sets of diskettes. `r5.1` is the 5.25-inch
+SSP 5.1 (5727-SS6), which runs only on a 5363 or 5364. `r1` has no `-csp`
+variant.
+
+What differs from the other releases:
+
+- **The id chooses the CSP**, as it chooses the machine model. `autoinstall`
+  switches `csp-type` to what the release needs, in either direction, and
+  says so.
+- **The disk is 60M or 120M.** The microcode takes the kind of drive from the
+  size, so no other size will do. `autoinstall media <release>` shows the
+  size to create.
+- **The 5362's IPL ROS** (`8264791.bin`) is part of the media. A copy SIM/36
+  already finds is used; otherwise it is downloaded with the diskettes. See
+  [firmware.md](firmware.md).
+- **The customer setup runs first.** The machine IPLs the setup diskette with
+  option 1000, tests itself, and Configure-Customize writes the microcode to
+  the disk. `autoinstall` answers it as a customer in the United States. Then
+  it presses Load for a Reload (panel function 2) from SSP volume 01, and the
+  rest is the installation you know from the other releases.
+- **It takes longer**, because every microcode instruction is emulated.
+
+Leave `tape0` unattached: with a tape drive the setup shows another checkout
+menu, and `autoinstall` stops there.
+
+A disk doesn't record which CSP it was installed on. Afterwards, `ipl` in
+the same session starts it. For later sessions, keep the settings with `save
+config <file>`: with only `attach disk0` and `ipl`, the disk would start on
+the default CSP.
 
 ## The licensed programs
 
@@ -214,7 +266,8 @@ does after Query/36 and DisplayWrite/36 have run.
 
 - **A fixed disk on disk0.** `autoinstall` installs on the disk you attach.
   Without one it stops and tells you how to make one:
-  `create disk0 <file> 200M`. Every release here wants at least 200 MB.
+  `create disk0 <file> 200M`. A release wants at least 200 MB; a `-csp`
+  one wants exactly 60M or 120M.
 - **Permission to erase it.** If the disk already holds data, or a machine is
   constructed, `autoinstall` asks before it erases the disk or resets the
   machine. In a command file or piped input it cannot ask, so it refuses
@@ -239,7 +292,8 @@ does after Query/36 and DisplayWrite/36 have run.
    R1 volume 2 is such a case: the only surviving copy has 21 unreadable
    sectors in its message text.
 3. It sets the machine model, `ipl-source diskette` and `ipl-type attend`,
-   puts volume 1 in the drive, and IPLs.
+   puts volume 1 in the drive, and IPLs. A `-csp` release runs the customer
+   setup first and then reloads from volume 1.
 4. It drives the console W1 through the release's steps. Whenever SSP asks
    for a diskette (`Insert diskette: 05 of 11`, `Volume ID - DSKT12`), it
    inserts the volume and presses Enter. At the end of the generation SSP
@@ -471,8 +525,8 @@ Each release is one `ReleaseDefinition` in `src/Install/Releases.cpp`. It is
 data, not code, and holds:
 
 - the id, title, release and modification;
-- the machine model, the minimum disk size, the required stations and,
-  where needed, the IPL date;
+- the machine model, the CSP type, the minimum disk size, the required
+  stations and, where needed, the IPL date;
 - the files, each with its URL, SHA-256 and size;
 - which ZIP member is which volume;
 - the expected `SYS-nnnn` messages and the steps;
@@ -480,6 +534,13 @@ data, not code, and holds:
   installed" messages to see, or the reason a program is skipped;
 - known damage on a diskette and the one symptom it may cause;
 - the success check, the licensed-program checks and the shutdown.
+
+A `-csp` variant is not written out again. `withCsp()` makes it from a
+release's definition and a `CspRoute`: the setup diskettes, the setup's steps,
+the disk sizes, and what the route answers or leaves out differently. The
+variant's id, title, model and firmware follow from that, and its waits are
+three times as long. A variant that isn't confirmed yet is `Blocked` with the
+reason, and may leave its setup empty.
 
 The unit tests check every definition. For example, each volume must have a
 source, each file a well-formed pin, and each model must exist. CI
