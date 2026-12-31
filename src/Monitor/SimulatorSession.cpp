@@ -2027,9 +2027,13 @@ void SimulatorSession::panic(const Args& a)
     const bool running = monitor_ && monitor_->executionActive();
     if (monitor_) monitor_->stopExecutionForTeardown();
 
+    // Without a dump the session goes on as it was.
+    const auto resume = [&] {
+        if (running) monitor_->executeTokens({"start"});
+    };
     const std::optional<host::FaultReport> report = host::OperatorIo::current().askFault();
     if (!report) {
-        if (running) monitor_->executeTokens({"start"});
+        resume();
         return;
     }
 
@@ -2038,9 +2042,15 @@ void SimulatorSession::panic(const Args& a)
     std::vector<const host::Twx1Listener*> cables;
     for (const auto& cable : twx1_)
         if (cable) cables.push_back(cable.get());
-    std::string path = PanicDump::create(panicAnswer(report->happened), panicAnswer(report->reproduction), definition_, machine_.get(),
-                                         pendingTrace_, backends, cables, report->file);
-    host::print("panic dump created: {}\n", path);
+    try {
+        const std::string path =
+            PanicDump::create(panicAnswer(report->happened), panicAnswer(report->reproduction), definition_,
+                              machine_.get(), pendingTrace_, backends, cables, report->file);
+        host::print("panic dump created: {}\n", path);
+    } catch (const std::exception&) {
+        resume();
+        throw;
+    }
     quitRequested_ = true;
 }
 
