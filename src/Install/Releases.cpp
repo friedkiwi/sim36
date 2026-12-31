@@ -625,18 +625,19 @@ void addApingMember(ReleaseDefinition& d)
 // progress" at once (SC21-8297 6.2) and SYS-5677 "STOP SYSTEM command has
 // completed" when the system has stopped.  The operator presses Sys Req, SSP
 // shows console mode, and STOP SYSTEM is typed on its command line; SYS-5677
-// goes to the console's message log and shows once the console is read again.
-// The command stays on the command line, so the Enter for that repeats it, and
-// SSP answers SYS-5668 "Requested STOP function already performed" beside the
-// SYS-5677.  R1's damaged SSPMRI lacks these texts and shows
+// goes to the console's message log, lights the message-waiting light, and
+// shows once the console is read again.  Jobs that still have to end put it
+// off, so Enter is pressed when the light is on: an earlier one only repeats
+// the command left on the command line (SYS-5668 "Requested STOP function
+// already performed").  R1's damaged SSPMRI lacks these texts and shows
 // SYS-5542 "MIC number 5676 (5677) not found" instead, which names the number.
 void powerDown(ReleaseDefinition& d)
 {
     addMessages(d, {"SYS-5676", "SYS-5677", "SYS-5668"});
     d.shutdown = {press("SysReq"), wait("CONSOLE", 300, "console mode"),
                   command("STOP SYSTEM", "STOP SYSTEM"), press("Enter"),
-                  wait("5676", 300), press("Enter"),
-                  wait("5677", 300, "SYS-5677 in console mode"),
+                  wait("5676", 300),
+                  Step{StepKind::ReadMessages, "5677", "", 300, "SYS-5677 in console mode"},
                   Step{StepKind::PowerOff, "", "", 0, "powering the machine off"}};
 }
 
@@ -679,7 +680,9 @@ std::vector<ReleaseDefinition> build()
         d.expectedMessages = {"SYS-3901", "SYS-3904", "SYS-3908", "SYS-3913"};
         // Volume 2's zero-filled sectors are inside SSPMRI: STOP SYSTEM's
         // SYS-5676 and SYS-5677 texts are among the lost ones.
-        d.knownDamage = {{"2", "SYS-5542", "MIC number 5676 not found",
+        d.knownDamage = {{"2", "SYS-5542", "MIC number 5668 not found",
+                          "SYS-5668 'Requested STOP function already performed' has no text on this system"},
+                         {"2", "SYS-5542", "MIC number 5676 not found",
                           "SYS-5676 'STOP SYSTEM command in progress' has no text on this system"},
                          {"2", "SYS-5542", "MIC number 5677 not found",
                           "SYS-5677 'STOP SYSTEM command has completed' has no text on this system"}};
@@ -1312,10 +1315,12 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         for (const Step& s : steps) {
             if (s.kind == StepKind::InsertVolume && d.volume(s.text) == nullptr)
                 problem(std::string(where) + " inserts volume " + s.text + ", which has no source");
-            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped) && s.timeoutSeconds <= 0)
+            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped || s.kind == StepKind::ReadMessages) &&
+                s.timeoutSeconds <= 0)
                 problem(std::string(where) + " waits without a timeout");
-            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::Answer || s.kind == StepKind::Send ||
-                 s.kind == StepKind::TypeAtCursor || s.kind == StepKind::SelectPrograms) && s.text.empty())
+            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::ReadMessages || s.kind == StepKind::Answer ||
+                 s.kind == StepKind::Send || s.kind == StepKind::TypeAtCursor ||
+                 s.kind == StepKind::SelectPrograms) && s.text.empty())
                 problem(std::string(where) + " has a step with no text");
             if (s.value.find("{date}") != std::string::npos && d.iplDate.empty())
                 problem(std::string(where) + " types {date} but the definition has no IPL date");
