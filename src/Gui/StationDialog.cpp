@@ -35,7 +35,7 @@ LRESULT CALLBACK promptKey(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT
     case WM_KEYUP:
     case WM_SYSKEYUP: {
         // Still down from opening this dialog.
-        if (message == WM_KEYDOWN && (HIWORD(lp) & KF_REPEAT) != 0) return 0;
+        if ((message == WM_KEYDOWN || message == WM_SYSKEYDOWN) && (HIWORD(lp) & KF_REPEAT) != 0) return 0;
         const std::optional<KeyChord> chord = prompt.reader.read({window, message, wp, lp, 0, {}});
         if (chord && chord->assignable() && !chordName(*chord).empty()) {
             prompt.chord = chord;
