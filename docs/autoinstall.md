@@ -118,7 +118,7 @@ SYSTEM on its command line, and waits for SYS-5677 "STOP SYSTEM command has
 completed" before it powers off. SSP sends SYS-5677 to the console's message
 log and lights the console's message-waiting indicator; console mode shows
 the message once the console is read again, so `autoinstall` presses Enter
-once more.
+whenever the indicator is on, for up to 300 seconds.
 
 For the communications features on the 8-inch releases, and what works on
 them, see "Which releases can use a line" in [snusnu-link.md](snusnu-link.md).

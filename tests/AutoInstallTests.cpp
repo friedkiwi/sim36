@@ -533,6 +533,7 @@ public:
     int checks = 0;
     double clock = 0;
     double busyUntil = 0;                          // the keyboard is locked until then
+    double lightAt = -1;                           // the message-waiting light comes on then; negative: never
     std::vector<std::string> log;                  // keys, inserts, typing, IPLs
     std::map<std::pair<int, int>, std::string> typed;
     std::string inserted;
@@ -569,6 +570,7 @@ public:
         return false;
     }
     bool inputInvited() override { return clock >= busyUntil; }
+    bool messageWaiting() override { return lightAt >= 0 && clock >= lightAt; }
     void sendKey(const std::string& key) override
     {
         log.push_back("key " + key);
@@ -934,7 +936,7 @@ TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
     // from the console's message log.
     for (const ReleaseDefinition& d : releases()) {
         CAPTURE(d.id);
-        REQUIRE(d.shutdown.size() == 8);
+        REQUIRE(d.shutdown.size() == 7);
         CHECK(d.shutdown[0].kind == StepKind::Send);
         CHECK(d.shutdown[0].text == "SysReq");
         CHECK(d.shutdown[1].kind == StepKind::WaitScreen);
@@ -943,9 +945,52 @@ TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
         CHECK(d.shutdown[2].text == "STOP SYSTEM");
         CHECK(d.shutdown[4].kind == StepKind::WaitScreen);
         CHECK(d.shutdown[4].text == "5676");
-        CHECK(d.shutdown[6].kind == StepKind::WaitScreen);
-        CHECK(d.shutdown[6].text == "5677");
-        CHECK(d.shutdown[7].kind == StepKind::PowerOff);
+        CHECK(d.shutdown[5].kind == StepKind::ReadMessages);
+        CHECK(d.shutdown[5].text == "5677");
+        CHECK(d.shutdown[6].kind == StepKind::PowerOff);
+    }
+}
+
+TEST_CASE("step engine: the shutdown presses Enter when the message light is on, not before")
+{
+    FakeConsole c;
+    ReleaseDefinition d = engineRelease();
+    d.expectedMessages = {"SYS-5676", "SYS-5677"};
+    d.steps.clear();
+    d.successCheck.clear();
+    d.shutdown = findRelease("r5")->shutdown;
+    d.shutdown.erase(d.shutdown.begin());   // the fake is in console mode
+    int presses = 0;
+    c.panels["console"] = {{"SYSTEM    CONSOLE"}, {{23, 6, 60}}, [](FakeConsole& f) {
+                               // A job still has to end: the light comes on late.
+                               f.lightAt = f.clock + 40;
+                               f.show("stopping");
+                           }, 23, 6};
+    c.panels["stopping"] = {{"SYSTEM    CONSOLE", "SYS-5676 STOP SYSTEM command in progress"}, {{23, 6, 60}},
+                            [&presses](FakeConsole& f) {
+                                ++presses;
+                                if (!f.messageWaiting()) return;
+                                f.lightAt = -1;
+                                f.show("stopped");
+                            }, 23, 6};
+    c.panels["stopped"] = {{"SYSTEM    CONSOLE", "SYS-5677 STOP SYSTEM command has completed"}, {}, nullptr};
+    c.show("console");
+    SUBCASE("the message arrives after 40 s")
+    {
+        InstallEngine engine(d, c, {});
+        const InstallFailure f = engine.run();
+        CHECK_MESSAGE(!f.failed, f.step << ": " << f.reason);
+        CHECK(presses == 1);
+        CHECK(c.log.back() == "power off");
+    }
+    SUBCASE("it never arrives: the step gives up")
+    {
+        c.panels["console"].enter = [](FakeConsole& f) { f.show("stopping"); };
+        InstallEngine engine(d, c, {});
+        const InstallFailure f = engine.run();
+        CHECK(f.failed);
+        CHECK(f.reason == "timed out after 300s");
+        CHECK(presses == 0);
     }
 }
 
