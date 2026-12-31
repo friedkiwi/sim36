@@ -166,7 +166,7 @@ SnusnuLinkSettings snusnuSettingsFor(const configuration::CommLineConfig& line, 
     s.url = line.effectiveUrl();
     s.caFile = line.snusnuCaFile;
     s.softwareVersion = softwareVersion;
-    s.protocol.partner = line.snusnuPartner;
+    s.protocol.partner = line.effectivePartner();
     s.protocol.localCp = line.snusnuLocalCp;
     const std::string source = line.snusnuTokenSource;
     const std::shared_ptr<const configuration::Secret> entered = line.snusnuToken;

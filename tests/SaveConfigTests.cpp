@@ -440,6 +440,44 @@ TEST_CASE("save config: communications lines")
     checkReplays(s, folder.path);
 }
 
+TEST_CASE("save config: the snusnu partner is written unless it is the default")
+{
+    ScratchFolder folder;
+    SimulatorSession s;
+    const auto partner = [&] { return s.definition().findCommLine(1)->effectivePartner(); };
+    const auto devices = [&] { return ConfigurationRenderer::renderDevices(s.definition()); };
+    s.execute("set line1 snusnu on");
+    CHECK(partner() == "SNUSNU.PING");
+    CHECK(has(devices(), "    partner              SNUSNU.PING (default)"));
+    CHECK(replayOf(s) == "set line1 snusnu on\n");
+
+    s.execute("set line1 snusnu-partner NONE");
+    CHECK(partner().empty());
+    CHECK(has(devices(), "    partner              none (answer only)"));
+    CHECK(replayOf(s) == "set line1 snusnu on\nset line1 snusnu-partner none\n");
+    checkReplays(s, folder.path);
+
+    // The default's name, given explicitly, is an explicit value.
+    s.execute("set line1 snusnu-partner snusnu.ping");
+    CHECK(replayOf(s) == "set line1 snusnu on\nset line1 snusnu-partner SNUSNU.PING\n");
+    checkReplays(s, folder.path);
+
+    s.execute("set line1 snusnu-partner default");
+    CHECK(partner() == "SNUSNU.PING");
+    CHECK(replayOf(s) == "set line1 snusnu on\n");
+
+    // A snapshot carries no partner: the session's stays.
+    s.execute("set terminal multiplex off");
+    s.execute("create disk0 " + (folder.path / "disk.img").string() + " 30M --yes");
+    const std::string snapshot = (folder.path / "line.ckpt").string();
+    s.execute("save snapshot " + snapshot);
+    for (const char* value : {"none", "NETA.PEER"}) {
+        s.execute(std::string("set line1 snusnu-partner ") + value);
+        s.execute("load snapshot " + snapshot);
+        CHECK(s.definition().findCommLine(1)->snusnuPartner == value);
+    }
+}
+
 TEST_CASE("save config: stations are written as changes to the default set")
 {
     ScratchFolder folder;
@@ -545,7 +583,8 @@ TEST_CASE("save config: random definitions replay to the same definition")
         "set line2 snusnu on", "set line2 snusnu wss://example.invalid/router/v1/ws", "set line2 snusnu off",
         "set line1 snusnu-token env:SIM36_TEST_TOKEN", "set line1 snusnu-token none",
         "set line2 snusnu-ca-file " + ca, "set line2 snusnu-ca-file default", "set line1 snusnu-cp NETA.CPA",
-        "set line1 snusnu-cp none", "set line2 snusnu-partner NETB.PEER", "set autoinstall cache " + cache,
+        "set line1 snusnu-cp none", "set line2 snusnu-partner NETB.PEER",
+        "set line2 snusnu-partner none", "set line2 snusnu-partner default", "set autoinstall cache " + cache,
         "set autoinstall cache default", "set station default",
     };
     const std::vector<std::string> properties = {

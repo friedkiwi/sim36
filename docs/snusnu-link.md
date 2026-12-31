@@ -38,7 +38,7 @@ router does.
 
 ```
 set line1 snusnu-token env:SNUSNU_TOKEN
-set line1 snusnu-partner NETID.PARTNER
+set line1 snusnu-cp SIM36
 ```
 
 | Command | Meaning |
@@ -51,8 +51,10 @@ set line1 snusnu-partner NETID.PARTNER
 | `set line<n> snusnu-token <token>` | Takes the token typed in place.  It is held in memory for this session only (see below). |
 | `set line<n> snusnu-token none` | Forgets the token or its source. |
 | `set line<n> snusnu-ca-file <path>` | Trusts the certificate authorities in a PEM file *instead of* the platform's store, for a concentrator with a private CA.  `default` returns to the platform store. |
-| `set line<n> snusnu-cp NETID.CP` | The System/36's control-point name, used until the guest's own XID3 names it. |
-| `set line<n> snusnu-partner NETID.NAME` | The station a guest call connects to: a CP or LU name published on the network, or a concentrator service such as `SNUSNU.PING`.  Without one the line only answers incoming calls. |
+| `set line<n> snusnu-cp NETID.CP` | The System/36's control-point name, used until the guest's own XID3 names it.  A `NAME` alone joins the NETID the concentrator assigns.  `none` clears it. |
+| `set line<n> snusnu-partner NETID.NAME` | The station a guest call connects to: a CP or LU name published on the network, or a concentrator service.  The default is `SNUSNU.PING`; see [The partner](#the-partner). |
+| `set line<n> snusnu-partner none` | The line has no partner and only answers incoming calls. |
+| `set line<n> snusnu-partner default` | Returns to `SNUSNU.PING`. |
 
 `show devices` (and `show config`) lists each line with what is connected to
 it and, for a snusnu line, its settings; `save config` writes them back as
@@ -62,7 +64,8 @@ nothing connected writes nothing.  `set line<n> snusnu off` keeps the line,
 with nothing connected, and its snusnu settings; `save config` writes those
 settings followed by `set line<n> snusnu off`.
 A snapshot keeps the lines but not their snusnu settings: a loaded
-snapshot's lines take this session's settings for the same line numbers.
+snapshot's lines take this session's settings, the partner included, for the
+same line numbers.
 
 ### The router token
 
@@ -93,7 +96,14 @@ be in that NETID: SIM/36 publishes `NETID.CP` as a control point and as an
 LU 6.2 location (the System/36's LU name is its CP name), and the
 concentrator refuses routes outside the assigned NETID.  The CP name comes
 from the XID3 the System/36 sends; `snusnu-cp` supplies it before then, and
-must be set for a guest that starts with a null XID.
+must be set for a guest that starts with a null XID.  An APPC (LEN)
+subsystem's XID3 names no CP, so it needs `snusnu-cp`; an APPN subsystem's
+does name one.
+
+`show comm` shows the name in use.  `(autodetected)` after it means that it
+came from the guest's XID3; a name without a label was set with `snusnu-cp`.
+When the guest names another CP than `snusnu-cp`, the guest's is used and
+labelled.  No name is shown until one is known.
 
 Every route SIM/36 publishes, the CP route and each LU route, is marked
 `native_only`.  The System/36 takes only the native circuit profile (XID3
@@ -102,6 +112,50 @@ circuit to it: an LLC guest that dials the System/36 gets its whole link on
 one native circuit instead of the session profile, which SIM/36 refuses
 (snusnu `docs/websocket-protocol.md`, "Native-only routes", and
 `docs/automatic-routing.md`, "Native-only CPs").
+
+### The partner
+
+The line calls its partner when the System/36 sends an XID or TEST command
+and no call is up, which only a primary station does.  Attaching the line,
+or `ENABLE` on a secondary station, places no call.
+
+`SNUSNU.PING`, the default, is the concentrator's own APING service.  It
+is under the control point `SNUSNU.SVC`, so SSP's line member names the
+remote system `SVC`.  `save config` saves an explicit partner, `none`
+included, and leaves out the default.
+
+A configuration file without `snusnu-partner` gets the default.  In earlier
+versions such a line had no partner; a primary station on it now calls
+`SNUSNU.PING`, and refuses incoming calls as busy while that call is being
+placed or is up.  Set `snusnu-partner none` for a primary station that must
+only be called.  A secondary station behaves as before.
+
+One line carries one call, to one partner.
+
+### SNUSNU.SVC, the network node server
+
+`SNUSNU.SVC` is snusnu's network node server: the name an APPN end node, such
+as an AS/400, gives as its `NETSERVER`.  It keeps the directory of the LUs
+its end nodes register, answers their searches, and routes their sessions to
+other systems over the one connection (snusnu `docs/automatic-routing.md`,
+"SNUSNU.SVC as network node server").  The LU of the same name is snusnu's
+5494 printer controller (snusnu `docs/printer.md`).
+
+`set line<n> snusnu-partner SNUSNU.SVC` calls it.  What that gives a
+System/36 is narrower than what an end node gets:
+
+- **APPN.** SSP's APPN subsystem always presents itself as a network node,
+  not an end node.  snusnu lists CP-CP sessions with it as not supported and
+  has you define `SVC` as a non-networking node (CNFIGICF display 28.0,
+  option 1), with every remote location defined by hand under it (snusnu
+  `docs/s36-ssp.md`, "Not yet supported", and
+  `docs/len-and-back-level-sna.md`).  SSP finds no other systems by itself.
+- **APPC (LEN).** To reach another System/36, set `snusnu-partner` to that
+  system's name; the `snusnu_s36_pair` gate tests this.  The concentrator
+  has code that routes a LEN node's sessions on from its `SNUSNU.SVC` call,
+  but it has not been run with a System/36.
+- **`SNUSNU.PING`** takes sessions only on a call to `SNUSNU.PING` itself.
+  Keep the default partner to use it.
 
 ### A partner's XID3 on the SDLC line
 
@@ -440,7 +494,7 @@ communications line card is fitted, and that card has line 1 alone:
 ```
 set machine csp-attachments slca-e
 set line1 snusnu-token env:SNUSNU_TOKEN
-set line1 snusnu-partner NETID.PARTNER
+set line1 snusnu-cp SIM36
 ```
 
 Install SSP with the card fitted; that is what was tested.  Settings for other lines are kept but have no effect.

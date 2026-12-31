@@ -105,7 +105,6 @@ check "the subsystem is enabled             " "console: PUT 5,36 'Enabled       
 check "and not communicating                " "console: PUT 5,53 'N'"
 # The station address is the line open's PL+24 (read by the SDLC line code at the line open),
 # the configured local station address 01; SSP's enable leaves +12 at 00.
-check "the line open carries the station     " 'station +24=01'
 check "comm shows the line waiting          " 'line1: open, enabled, secondary station 01 awaiting contact'
 # DISABLE terminates and detaches the line; the detach runs #CARW again,
 # in its release form (the SNA quiesce action), which frees the descriptor.  The

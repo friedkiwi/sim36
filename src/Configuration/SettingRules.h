@@ -75,8 +75,9 @@ std::string twx1ListenRefusal(const std::string& host, int port);
 std::string lineProtocolRefusal(const std::string& protocol);
 std::string tokenSourceRefusal(const std::string& source);
 std::string caFileRefusal(const std::string& path);
-// `key` is snusnu-cp, which also takes a NAME alone, or snusnu-partner.
-// `name` gets the upper-case name the setting keeps.
+// `key` is snusnu-cp, which also takes a NAME alone, or snusnu-partner,
+// which also takes `none` (answer only) and `default` (kept as empty text).
+// `name` gets the text the setting keeps, a name in upper case.
 std::string snaNameRefusal(const std::string& key, const std::string& value, std::string& name);
 std::string firmwareItemRefusal(const std::string& item);
 // `path` is a file, or "none" for a file the machine can do without.
