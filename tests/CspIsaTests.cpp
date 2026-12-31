@@ -48,6 +48,8 @@ public:
     std::map<uint16_t, uint8_t> registers;
     std::set<uint16_t> refuse;
 
+    void mainStorageDataParityCheck(uint16_t a) override { parityChecks.push_back(a); }
+    std::vector<uint16_t> parityChecks;   // the bytes stored with bad parity, in order
     uint8_t readMspRegister(uint16_t a) override { return registers[a]; }
     void writeMspRegister(uint16_t a, uint8_t v) override { registers[a] = v; }
     // A pair is (a, a - 1), the high byte at a.
@@ -521,11 +523,17 @@ const std::vector<Vector> kStorage = {
      "LMH: high byte at the lower address, R2 + 2"},
     {"ST-16b", 0x0100, {0x49B1}, "r1=1000 ms1000=12 ms1001=34", 1, "r1=1234",
      "LMH with R1 = R2 keeps the loaded halfword, not R2 + 2 (18.4, INFERRED)"},
+    {"ST-16e", 0x0100, {0x49B2}, "r2=1001 ms1000=12 ms1001=34 ms1002=56", 1, "r1=1234 r2=1003",
+     "LMH at an odd address: the aligned halfword holding it (18.4, HIGH); R2 + 2 stays odd (ASSUMED)"},
+    {"ST-16f", 0x0100, {0x49B1}, "r1=1001 ms1000=12 ms1001=34 ms1002=56", 1, "r1=1234",
+     "LMH at an odd address with R1 = R2 keeps the loaded halfword"},
     {"ST-16c", 0x0100, {0x4989}, "r1=1000 ms1000=5a", 1, "r1=5a01",
      "LM high with R1 = R2 and C = 1: R2 steps, then the byte takes its half (18.4)"},
     {"ST-16d", 0x0100, {0x4189}, "r1=1000 ms1000=5a", 1, "r1=105a",
      "LM low with R1 = R2 and C = 1: the byte takes the low half of the stepped address"},
     {"ST-17", 0x0100, {0x49F2}, "r1=5678 r2=1000", 1, "ms1000=56 ms1001=78 r2=1002", "STMH"},
+    {"ST-17b", 0x0100, {0x49F2}, "r1=5678 r2=1001 ms1002=9a", 1, "ms1000=56 ms1001=78 ms1002=9a r2=1003",
+     "STMH at an odd address: the aligned halfword, as LMH (18.4, INFERRED)"},
     {"ST-18", 0x0100, {0x4282}, "r2=1000 ms1000=77", 1, "r2=1077", "C = 0 does not write R2, so R1 = R2 keeps the data"},
     {"ST-19", 0x0100, {0x41A4}, "csinstalled=8000 lsr0a=0700 r4=9000", 1, "level=mc mar=0700",
      "control storage beyond the installed size is a machine check"},
@@ -563,6 +571,8 @@ const std::vector<Vector> kPrefix = {
     {"PFX-09", 0x0100, {0x3210, 0x4182}, "r2=1000 ms1010=99", 1, "r1=0099", "main storage prefix, byte load"},
     {"PFX-10", 0x0100, {0x3210, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
      "main storage word at an even EA is bytes EA, EA + 1 (18.4, INFERRED)"},
+    {"PFX-10d", 0x0100, {0x3211, 0x49B2}, "r2=1000 ms1010=12 ms1011=34 ms1012=56", 1, "r1=1234 r2=1000 lsr2a=1012",
+     "MS prefix, LMH at an odd EA: the aligned halfword, and the EA register steps from its address"},
     {"PFX-10b", 0x0100, {0x3211, 0xE4EB}, "r2=1000 ms1010=12 ms1011=34", 1, "r4=1234",
      "main storage word at an odd EA is bytes EA - 1, EA (18.4, INFERRED)"},
     {"PFX-11", 0x0100, {0x3A00, 0x6113}, "r2=0300 r1=000f cs0300=00ff", 1, "r1=00f0",
@@ -1545,4 +1555,21 @@ TEST_CASE("csp: a main storage load or store takes one CSP cycle more; the instr
     REQUIRE(rig.core.step());
     CHECK(rig.state.clockTime == t);
     CHECK(rig.state.instructions == n + 5);
+}
+
+TEST_CASE("csp: STMH at an odd address reports a bad-parity byte at the byte it was stored in (18.4)")
+{
+    for (const uint8_t bad : {uint8_t{2}, uint8_t{1}}) {
+        CAPTURE(int{bad});
+        Rig rig;
+        rig.load(0x0100, {0x49F2});   // STMH r1,(r2)+2
+        rig.regs().setWr(1, 0x5678);
+        rig.regs().setWr(2, 0x1001);
+        rig.regs().setMarValue(0x0100);
+        rig.state.lsrBadParity[1] = bad;   // main level: WR1 is LSR 01
+        rig.core.step();
+        CHECK(rig.msp.main[0x1000] == 0x56);
+        CHECK(rig.msp.main[0x1001] == 0x78);
+        CHECK(rig.msp.parityChecks == std::vector<uint16_t>{static_cast<uint16_t>(bad == 2 ? 0x1000 : 0x1001)});
+    }
 }
