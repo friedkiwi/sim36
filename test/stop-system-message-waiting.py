@@ -6,9 +6,7 @@ MAIN menu, not in console mode.  SSP (#CMCI) then queues SYS-5677 for the
 console's message log instead of showing it, stages a Set Message Waiting
 command in the console's unit block (+7C = 80) and posts SVC 0B action 2D.
 The work-station entry's exit and display check issue the command, so the
-console's indicator comes on.  (Sys Req then reaches console mode only when the
-command router was not the last task to run; see As36WorkStation.cpp's
-deliverWorkStationControllerFunction, so this gate does not press it.)
+console's indicator comes on.
 
 Asserted on the TN5250 client of station 0.0 and on the monitor:
   - the client receives RFC 1205 opcode 0B, Turn On Message Light;
