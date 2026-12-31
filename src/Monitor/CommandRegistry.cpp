@@ -535,6 +535,9 @@ CommandRegistry::Completion CommandRegistry::complete(const std::vector<std::str
         } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
                    at(2, "snusnu-token")) {
             words({"env:", "file:", "none"});
+        } else if (pos == 3 && preceding.size() > 2 && commLineNumber(preceding[1]) != 0 &&
+                   at(2, "snusnu-partner")) {
+            words({"default", "none"});
         } else if (at(1, "autoinstall") && pos == 2) {
             words({"cache"});
         } else if (at(1, "autoinstall") && pos == 3 && at(2, "cache")) {

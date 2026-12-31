@@ -265,10 +265,9 @@ std::string SdlcLineStation::describe() const
                        : role_ == Role::Primary ? "a secondary station"
                                                 : "a primary station";
     const CommLinkStatus st = backend_->status();
-    return fmt::format("{}, {}, {} PIUs held; {}: {}{}{}; PIUs out {} in {}, bytes out {} in {}", self, state,
+    return fmt::format("{}, {}, {} PIUs held; {}: {}{}; PIUs out {} in {}, bytes out {} in {}", self, state,
                        station_.heldPius(), backend_->name(), st.state.empty() ? "no state" : st.state,
-                       st.localCp.empty() ? std::string() : ", CP " + st.localCp,
-                       st.partner.empty() ? std::string() : ", partner " + st.partner, st.piusSent, st.piusReceived,
+                       st.describeNames(), st.piusSent, st.piusReceived,
                        st.bytesSent, st.bytesReceived);
 }
 

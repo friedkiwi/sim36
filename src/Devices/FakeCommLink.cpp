@@ -35,6 +35,14 @@ const char* commLinkEventName(CommLinkEventKind kind)
     return "unknown";
 }
 
+std::string CommLinkStatus::describeNames() const
+{
+    std::string s;
+    if (!localCp.empty()) s += ", CP " + localCp + (localCpAutodetected ? " (autodetected)" : "");
+    if (!partner.empty()) s += ", partner " + partner;
+    return s;
+}
+
 const char* commLinkSendName(CommLinkSend result)
 {
     switch (result) {
@@ -299,6 +307,13 @@ bool FakeCommLink::pollEvent(CommLinkEvent& out, bool canTakePiu)
     return true;
 }
 
+void FakeCommLink::setLocalCp(std::string name, bool autodetected)
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    localCp_ = std::move(name);
+    localCpAutodetected_ = autodetected;
+}
+
 CommLinkStatus FakeCommLink::status() const
 {
     std::lock_guard<std::mutex> lock(gate_);
@@ -307,6 +322,8 @@ CommLinkStatus FakeCommLink::status() const
     s.lineReady = enabled_;
     s.circuitOpen = circuit_;
     s.contacted = contacted_;
+    s.localCp = localCp_;
+    s.localCpAutodetected = localCpAutodetected_;
     s.state = !enabled_ ? "disabled" : circuit_ ? (contacted_ ? "contacted" : "circuit open") : "ready";
     s.piusSent = piusSent_;
     s.piusReceived = piusReceived_;

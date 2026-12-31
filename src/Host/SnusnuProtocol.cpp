@@ -1000,6 +1000,7 @@ devices::CommLinkStatus SnusnuProtocol::status() const
     s.circuitOpen = circuit_ != nullptr;
     s.contacted = circuit_ && circuit_->contacted;
     s.localCp = localCp_.empty() ? std::string() : localCp_.qualified();
+    s.localCpAutodetected = !learnedCp_.empty() && localCp_ == learnedCp_ && learnedCp_ != configuredCp_;
     s.partner = circuit_ ? circuit_->partner : std::string();
     s.state = !connected_ ? "disconnected"
             : !welcomed_ ? "awaiting welcome"
