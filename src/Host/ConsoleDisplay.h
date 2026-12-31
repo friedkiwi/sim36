@@ -311,7 +311,7 @@ private:
     TextAnswer backspaceText();
     TextAnswer tabText(bool back);
     TextAnswer moveInText(TextKey key);
-    void cursorAfterWrap();
+    void cursorAfterWrap(bool home);
 
     // ConsoleTextFunctions.cpp
     bool textSeeking() const;
@@ -346,7 +346,8 @@ private:
         bool pending = false;
         uint32_t lineId = 0;
         int column = 0, back = 0;
-        int row = 0, col = 0;   // where the cursor went, until the next key
+        bool answered = false;  // it ends with the next key
+        int row = 0, col = 0;   // behind the word, once the program has said where
     };
     Wrap wrap_;
     int limit_;

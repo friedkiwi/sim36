@@ -528,12 +528,14 @@ void ConsoleDisplay::writeTextScreen(const uint8_t* data, int start, int end)
     constexpr int kHeader = 8, kHome = 4, kLineFields = 13;
     if (end - start < kHeader) return;
     int p = start + kHeader;
+    bool home = false;
     if (end - start >= kHeader + kHome) {
         const int homeRow = (data[p] << 8) | data[p + 1];
         const int homeCol = (data[p + 2] << 8) | data[p + 3];
         if (homeRow >= 1 && homeRow <= kRows && homeCol >= 1 && homeCol <= kCols) {
             textHomeRow_ = homeRow;
             textHomeCol_ = homeCol;
+            home = true;
         }
         p += kHome;
     }
@@ -564,7 +566,7 @@ void ConsoleDisplay::writeTextScreen(const uint8_t* data, int start, int end)
     }
     cursorRow_ = textHomeRow_;
     cursorCol_ = textHomeCol_;
-    cursorAfterWrap();
+    cursorAfterWrap(home);
 }
 
 // A line image takes one cell per byte from column 1; what reaches past

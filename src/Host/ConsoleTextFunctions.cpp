@@ -9,7 +9,7 @@ namespace sim36::host {
 namespace {
 
 constexpr uint8_t kHalfDown = 0x01, kHalfUp = 0x09, kPageEnd = 0x0C, kWordUnderline = 0x1D, kStopCode = 0x1E;
-constexpr uint8_t kNormal = 0x20, kBold = 0x22, kUnderline = 0x24, kUnderlineBlink = 0x28;
+constexpr uint8_t kNormal = 0x20, kBold = 0x22, kUnderline = 0x24, kBlink = 0x28;
 constexpr uint8_t kAidNextStop = 0xE0, kAidPageEnd = 0xE7, kAidFind = 0xEB, kAidCenter = 0xED;
 
 // DEFINE PENDING OPERATIONS, F1.
@@ -58,7 +58,8 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::findInText(uint8_t value)
 }
 
 // Bold and underline are display attributes, one cell each, and an attribute
-// replaces the one before it.  On a cell that has one the two are combined.
+// replaces the one before it.  On a cell that has one the two are combined,
+// as the 5494 does; one that blinks stays.
 ConsoleDisplay::TextAnswer ConsoleDisplay::typeTextAttribute(uint8_t value)
 {
     TextRow t = textRow(cursorRow_);
@@ -66,10 +67,11 @@ ConsoleDisplay::TextAnswer ConsoleDisplay::typeTextAttribute(uint8_t value)
     const std::size_t n = t.at(cursorCol_);
     if (n == t.textLength() || t.columns[n] != cursorCol_ || !isAttribute(t.characters[n])) return typeTextCharacter(value);
     uint8_t& there = t.characters[n];
-    if (value != kNormal && (there & kUnderlineBlink) != kUnderlineBlink) {
+    if (value != kNormal && (there & kBlink) != kBlink) {
         there = static_cast<uint8_t>(there | value);
-        // With reverse image the two would hide the text.
-        if ((there & 0x27) == 0x27) there = kUnderlineBlink;
+        // With reverse image the two would hide the text (nondisplay): the
+        // 5494's text editor puts a blinking attribute there.
+        if ((there & 0x27) == 0x27) there = kBlink;
     }
     putTextRow(t);
     setCursor(cursorRow_, std::min(t.columns[n + 1], t.margins.right));
