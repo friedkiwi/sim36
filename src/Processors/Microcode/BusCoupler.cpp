@@ -671,6 +671,10 @@ void BusCoupler::ioControlLoad(uint8_t device, uint8_t m, uint8_t v)
         if (std::bitset<8>(v & 0xE0).count() >= 2) break;
         if (v & 0x80) {
             cspi_->resetAndHold();
+            // The adapter is reset with its processor: an answer still on the
+            // line, or a request it left, must not interrupt the next program
+            // before that has set its levels up (section 18.2).
+            adapter_->processorReset();
             opEndDue_ = 0;
             ahead_ = 0;
         }

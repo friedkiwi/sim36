@@ -663,6 +663,47 @@ TEST_CASE("work station controller: a poll SICB from the CSP/I stores the statio
     CHECK(c.state().request[4]);
 }
 
+TEST_CASE("work station controller: IOCL 1 80 resets the adapter; a poll in flight does not interrupt the next program")
+{
+    Rig r;
+    FakeStation console(0);
+    r.cabling.plug(0, 0, &console);
+    ControllerProcessor& c = r.cspi();
+    const CspRegisterFile regs(c.state(), c.family());
+    c.controlStore().load(0x0100, {0x0080, 0x0110, 0xFFFF});
+    c.state().lsr[regs.workRegister(CspLevel::Main, 6)] = 0x0100;
+    c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x0100;
+    // CSP/I: WR0 = C0; mask nothing; enable level 3; IOL 8 02; go on.
+    c.controlStore().load(0, {li(0, false, 0xC0), li(1, false, 0x00), iol(0x6, 1), iol(0xC, 1),
+                              li(1, false, 0x02), iol(0x8, 1), branchTo(0x0006)});
+    SUBCASE("the answer is still on the line")
+    {
+        c.release();
+        while (console.received.empty()) REQUIRE(c.step());
+        REQUIRE_FALSE(r.bc->adapter().level3Request());
+    }
+    SUBCASE("the request is up")
+    {
+        r.cl(0x1, 0x20);
+        r.run(BusCoupler::kStartBudget + 200);
+        REQUIRE(r.bc->adapter().level3Request());
+    }
+    // The 1-ms timer's latch (status 2 bit 10) is the one thing that stays.
+    r.bc->adapter().advanceTo(r.s.clockTime + 20'000'000);
+    REQUIRE((r.bc->adapter().status2() & 0x10) == 0x10);
+    r.cl(0x1, 0x80);
+    CHECK_FALSE(r.bc->adapter().level3Request());
+    CHECK((r.bc->adapter().status2() & 0x10) == 0x10);
+    CHECK((r.bc->adapter().status2() & 0x40) == 0);
+    // The next program enables interrupts at once and has no level 3 address.
+    c.controlStore().load(0, {kEnableInterrupts, li(2, false, 0x01), branchTo(0x0002)});
+    r.cl(0x1, 0x20);
+    r.run(BusCoupler::kStartBudget + 2000);
+    CHECK(c.state().level == CspLevel::Main);
+    CHECK_FALSE(c.state().request[3]);
+    CHECK_FALSE(r.bc->adapter().level3Request());
+}
+
 TEST_CASE("work station controller: an answer is stored as its frames' data bytes; a short one is a length check with a time-out")
 {
     // A station that answers with a status frame and a data frame carrying
