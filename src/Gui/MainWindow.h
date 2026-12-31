@@ -86,7 +86,9 @@ private:
     void attach(const char* device, UINT filter);
     // ---- the images last used, 0 the diskettes, 1 the tapes
     void rememberMedia();
-    void fillRecent(HMENU submenu, int drive, bool enabled) const;
+    // What an installation left in the drives is not the user's.
+    void leaveMedia();
+    void fillRecent(HMENU submenu, int drive, bool enabled);
     void recentCommand(int drive, int at);
     void configureStations();
     // Do what ends the session, after asking about what it would lose.
@@ -115,6 +117,7 @@ private:
     HMENU menu_ = nullptr;
     HMENU recentMenus_[2] = {};   // of the Media menu
     RecentMedia recent_[2];
+    std::vector<std::string> offered_[2];   // by the menu filled last
     std::string drives_[2];       // what was in them at the last refresh
     StationProfiles stations_;
     HACCEL accelerators_ = nullptr;

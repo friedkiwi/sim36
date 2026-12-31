@@ -34,8 +34,10 @@ LRESULT CALLBACK promptKey(HWND window, UINT message, WPARAM wp, LPARAM lp, UINT
     case WM_SYSKEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYUP: {
+        // Still down from opening this dialog.
+        if (message == WM_KEYDOWN && (HIWORD(lp) & KF_REPEAT) != 0) return 0;
         const std::optional<KeyChord> chord = prompt.reader.read({window, message, wp, lp, 0, {}});
-        if (chord && chord->assignable()) {
+        if (chord && chord->assignable() && !chordName(*chord).empty()) {
             prompt.chord = chord;
             EndDialog(GetParent(window), IDOK);
             return 0;
@@ -64,6 +66,18 @@ INT_PTR CALLBACK promptProc(HWND dialog, UINT message, WPARAM wp, LPARAM lp)
         return TRUE;
     }
     return FALSE;
+}
+
+// Whether a menu has the key, which a station's tab takes first.
+bool shortcut(const KeyChord& chord)
+{
+    HACCEL table = LoadAcceleratorsW(instance(), MAKEINTRESOURCEW(IDR_ACCELERATORS));
+    std::vector<ACCEL> keys(static_cast<std::size_t>(CopyAcceleratorTableW(table, nullptr, 0)));
+    CopyAcceleratorTableW(table, keys.data(), static_cast<int>(keys.size()));
+    return std::any_of(keys.begin(), keys.end(), [&](const ACCEL& a) {
+        return (a.fVirt & FVIRTKEY) != 0 && a.key == chord.code && ((a.fVirt & FCONTROL) != 0) == chord.control &&
+               ((a.fVirt & FALT) != 0) == chord.alt && ((a.fVirt & FSHIFT) != 0) == chord.shift;
+    });
 }
 
 int CALLBACK addFont(const LOGFONTW* font, const TEXTMETRICW*, DWORD, LPARAM to)
@@ -213,6 +227,9 @@ private:
         const StationKey had = profiles_.of(station_).keys.assigned(*prompt.chord);
         if (had == key) return;
         if (had != StationKey::None && !askYesNo(window_, text(IDS_STATION_KEY_USED, stationKeyName(had)))) return;
+        if (had == StationKey::None && shortcut(*prompt.chord) &&
+            !askYesNo(window_, text(IDS_STATION_KEY_MENU, chordName(*prompt.chord))))
+            return;
         change([&](StationSettings& s) { s.keys.assign(*prompt.chord, key); });
         showKey(key);
         if (had != StationKey::None) showKey(had);

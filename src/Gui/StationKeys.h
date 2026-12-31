@@ -20,7 +20,7 @@ private:
     uint16_t control_ = 0;
 };
 
-// "Ctrl+R", with the names of the user's keyboard.
+// "Ctrl+R", with the names of the user's keyboard; empty when a key has none.
 std::wstring chordName(const KeyChord& chord);
 std::wstring stationKeyName(StationKey key);
 

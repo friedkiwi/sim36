@@ -169,6 +169,8 @@ LRESULT TerminalPage::handle(UINT message, WPARAM wp, LPARAM lp)
 bool TerminalPage::translate(MSG& m)
 {
     if (m.hwnd != window_) return false;
+    // Letting the Menu key go would open the menu.
+    if (m.message == WM_KEYUP && m.wParam == VK_APPS) return settings_.keys.find({VK_APPS}) != StationKey::None;
     const std::optional<KeyChord> chord = reader_.read(m);
     const StationKey key = chord ? settings_.keys.find(*chord) : StationKey::None;
     if (key == StationKey::None) return false;

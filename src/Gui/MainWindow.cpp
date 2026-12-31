@@ -669,12 +669,25 @@ void MainWindow::rememberMedia()
         // An installation's media are its own.
         if (now[drive] == drives_[drive] || installing_ || barTask_) continue;
         drives_[drive] = now[drive];
-        if (recent_[drive].add(now[drive])) writeSettingText(kRecent[drive], recent_[drive].text());
+        if (now[drive].empty()) continue;
+        // The next run can start in another folder.
+        std::error_code ec;
+        const std::filesystem::path whole = std::filesystem::absolute(std::filesystem::path(widen(now[drive])), ec);
+        if (recent_[drive].add(ec ? now[drive] : narrow(whole.wstring()))) writeSettingText(kRecent[drive], recent_[drive].text());
     }
 }
 
-void MainWindow::fillRecent(HMENU submenu, int drive, bool enabled) const
+void MainWindow::leaveMedia()
 {
+    const monitor::SessionStatus now = controller_->status();
+    drives_[0] = now.diskette;
+    drives_[1] = now.tape;
+}
+
+void MainWindow::fillRecent(HMENU submenu, int drive, bool enabled)
+{
+    // The list can change while the menu is open.
+    offered_[drive] = recent_[drive].paths();
     while (DeleteMenu(submenu, 0, MF_BYPOSITION)) {}
     const std::size_t count = recent_[drive].paths().size();
     const auto first = static_cast<UINT>(drive == 0 ? IDM_DISKETTE_RECENT_FIRST : IDM_TAPE_RECENT_FIRST);
@@ -690,22 +703,33 @@ void MainWindow::fillRecent(HMENU submenu, int drive, bool enabled) const
 
 void MainWindow::recentCommand(int drive, int at)
 {
-    RecentMedia& recent = recent_[drive];
     if (at >= static_cast<int>(RecentMedia::kMost)) {
-        recent.clear();
-    } else {
-        if (at >= static_cast<int>(recent.paths().size())) return;
-        const std::string path = recent.paths()[static_cast<std::size_t>(at)];
-        std::error_code ec;
-        // A tape can be a folder.
-        if (std::filesystem::exists(std::filesystem::path(widen(path)), ec)) {
-            command(std::string("attach ") + (drive == 0 ? "diskette0 " : "tape0 ") + monitor::ConfigurationRenderer::quoteArgument(path));
-            return;
-        }
-        showError(window_, text(IDS_RECENT_GONE, widen(path)));
-        recent.remove(path);
+        recent_[drive].clear();
+        writeSettingText(kRecent[drive], {});
+        return;
     }
-    writeSettingText(kRecent[drive], recent.text());
+    if (at >= static_cast<int>(offered_[drive].size())) return;
+    const std::string path = offered_[drive][static_cast<std::size_t>(at)];
+    const std::string line = std::string("attach ") + (drive == 0 ? "diskette0 " : "tape0 ") +
+                             monitor::ConfigurationRenderer::quoteArgument(path);
+    // Looked for on the session's thread: a network drive can take its time.
+    auto gone = std::make_shared<bool>(false);
+    run(
+        [path, line, gone](monitor::SimulatorSession& session) {
+            std::error_code ec;
+            const auto kind = std::filesystem::status(std::filesystem::path(widen(path)), ec).type();
+            *gone = kind == std::filesystem::file_type::not_found;
+            if (!*gone) session.execute(line);
+        },
+        [this, drive, path, gone](const Result& result) {
+            if (*gone) {
+                recent_[drive].remove(path);
+                writeSettingText(kRecent[drive], recent_[drive].text());
+                showError(window_, text(IDS_RECENT_GONE, widen(path)));
+            } else {
+                report(result);
+            }
+        });
 }
 
 void MainWindow::configureStations()
@@ -871,6 +895,7 @@ void MainWindow::onTasks()
         } else {
             download_.reset();
             if (barTask_ && !installing_) hideBar();
+            if (std::exchange(barTask_, false)) leaveMedia();
         }
     }
 }
@@ -930,6 +955,8 @@ void MainWindow::installEnded(const NewMachineWizard::Choice& choice, const Resu
 {
     setInstalling(false);
     hideBar();
+    barTask_ = false;
+    leaveMedia();
     refresh();
     std::wstring details = text(IDS_END_DISK, widen(choice.install.disk)) + L"\r\n";
     if (result.cancelled) {

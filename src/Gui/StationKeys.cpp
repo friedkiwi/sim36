@@ -46,11 +46,11 @@ std::wstring chordName(const KeyChord& chord)
     if (chord.shift) name += text(IDS_KEY_SHIFT);
     if (chord.keypad) return name + text(IDS_KEY_KEYPAD_ENTER);
     if (chord.code == VK_PAUSE) return name + text(IDS_KEY_PAUSE);   // it shares a scan code
+    if (chord.code >= VK_F1 && chord.code <= VK_F24) return name + L"F" + std::to_wstring(chord.code - VK_F1 + 1);
     const UINT scan = MapVirtualKeyW(chord.code, MAPVK_VK_TO_VSC);
     wchar_t key[64] = L"";
     GetKeyNameTextW(static_cast<LONG>(scan << 16 | (extended(chord.code) ? 1U << 24 : 0U)), key, 64);
-    if (key[0] == L'\0') wsprintfW(key, L"%02X", chord.code);
-    return name + key;
+    return key[0] == L'\0' ? std::wstring() : name + key;
 }
 
 std::wstring stationKeyName(StationKey key)

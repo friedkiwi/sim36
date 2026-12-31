@@ -810,6 +810,7 @@ BEGIN
     IDS_STATION_KEYS "Keys"
     IDS_STATION_PRESS "Press the key for %1."
     IDS_STATION_KEY_USED "This key is used for %1. Change it?"
+    IDS_STATION_KEY_MENU "%1 is a menu shortcut. Use it on the station tabs?"
     IDS_STATION_SCHEME_FIRST "Colour display"
     3921 "Green"
     3922 "Amber"
