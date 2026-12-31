@@ -33,6 +33,7 @@
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/SimulatorSession.h"
+#include "Processors/Microcode/MicrocodeControlProcessor.h"
 #include "Storage/BlankMedia.h"
 #include "Storage/Ebcdic.h"
 
@@ -215,6 +216,11 @@ public:
         s_.executeTokens({"ipl"});
     }
 
+    void panelLoad(int, const std::string&) override
+    {
+        throw MonitorError("autoinstall: the panel Load is not implemented");
+    }
+
     // Cancelled: stop and release the machine and empty the drive.
     void release()
     {
@@ -242,6 +248,11 @@ public:
         onGuest([this, &checks, &c] {
             checks = s_.machine_->state.copyCheckHistory();
             c.stopReason = s_.machine_->msp().stopReason();
+            if (auto* mc = dynamic_cast<processors::microcode::MicrocodeControlProcessor*>(
+                    &s_.machine_->controlProcessor())) {
+                c.src = fmt::format("{:04X}", mc->core().registers().src());
+                c.cspStop = mc->state().stop;
+            }
         });
         c.checks = static_cast<int>(checks.size());
         if (!checks.empty()) {
@@ -332,6 +343,13 @@ install::MediaCache autoInstallMedia(AutoInstallTarget& target, const install::R
     const auto say = [&target](const std::string& line) { target.progress(line); };
     return install::MediaCache(cache, offline ? nullptr : install::networkFetcher(say, cancellation()), say,
                                &cancellation());
+}
+
+// The microcode CSP's installation and exact disk sizes are not implemented.
+void refuseUnimplemented(const install::ReleaseDefinition& d)
+{
+    if (configuration::CspTypeTable::kindOf(d.cspType) == configuration::CspKind::Microcode || !d.diskSizes.empty())
+        throw MonitorError(fmt::format("autoinstall {}: the microcode CSP route is not implemented", d.id));
 }
 
 // Media work with autoinstall's name on what goes wrong.
@@ -488,6 +506,7 @@ void SimulatorSession::checkInstallable(const install::ReleaseDefinition& d, con
         throw MonitorError(fmt::format("{} does not install yet: {}; 'autoinstall {} --force' tries anyway", d.title,
                                        d.blockedBy, d.id),
                            fmt::format("{} does not install yet: {}", d.title, d.blockedBy));
+    refuseUnimplemented(d);
     if (!configuration::ModelTable::isKnown(d.model) ||
         !configuration::CspTypeTable::supportsModel(definition_.cspType, d.model))
         throw MonitorError(fmt::format("{} needs machine model {}, which is not supported", d.title, d.model));
@@ -696,6 +715,7 @@ void SimulatorSession::checkInstalled(const std::string& id, bool verbose)
 {
     const install::ReleaseDefinition* d = install::findRelease(id);
     if (d == nullptr) throw MonitorError("unknown release '" + id + "'; 'autoinstall list' shows them");
+    refuseUnimplemented(*d);
     if (definition_.volumePath.empty())
         throw MonitorError("autoinstall check: no fixed disk is attached; use 'attach disk0 <image>'");
     if (machineConstructed()) {

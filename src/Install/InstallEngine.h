@@ -19,6 +19,7 @@
 
 #include "Host/OperatorIo.h"
 #include "Install/ReleaseDefinition.h"
+#include "Processors/Microcode/CspState.h"
 
 namespace sim36::install {
 
@@ -47,6 +48,12 @@ struct MachineCondition {
     int checks = 0;              // machine checks recorded so far
     std::string lastCheck;       // the newest one's description
     std::string stopReason;
+    // Microcode CSP only.  `src` is the system reference code, always four
+    // upper-case hex digits ("0000" too); empty on a native CSP or with no
+    // machine.  `cspStop` is why the CSP stopped itself; None while it runs,
+    // on a native CSP, and after an operator's `stop`.
+    std::string src;
+    processors::microcode::CspStop cspStop = processors::microcode::CspStop::None;
 };
 
 class InstallTarget {
@@ -60,13 +67,25 @@ public:
     // input and no key has answered it since.  A key pressed otherwise is
     // type-ahead, which whatever reads next takes: a command the guest is
     // still busy with when the next one is typed can swallow it.
+    // On the microcode CSP: the console's keyboard is not inhibited and no
+    // key is still queued.  A repaint, such as a key's echo, is no invitation.
     virtual bool inputInvited() = 0;
     virtual void insertDiskette(const std::string& path) = 0;
     virtual void ejectDiskette() = 0;
     // Stop and release the machine and IPL it again from the fixed disk.
     // From then on the diskette drive is writable: SSP writes to the
     // licensed-program diskettes it reads.
+    // On the microcode CSP the machine is not released: the drive is emptied
+    // and made writable, then panelLoad(1, "0000").
     virtual void iplFromDisk() = 0;
+    // Microcode CSP only; throws on another CSP.  Stops the machine if it
+    // runs, turns the panel's key to service, sets `function` (1 IPL, 2
+    // Reload, 3 IPL diagnostic diskette), keys `data` (four hex digits) and
+    // presses Load.  On return the machine is reset in place and running.
+    // The diskette and the drive's write protection stay as they are, and so
+    // does the configured `ipl-option`.  Recorded machine checks may be
+    // cleared: take a new baseline from condition().
+    virtual void panelLoad(int function, const std::string& data) = 0;
     // Stop the machine: the operator powers it off after STOP SYSTEM.
     virtual void powerOff() = 0;
     virtual MachineCondition condition() = 0;
@@ -98,7 +117,10 @@ public:
                   std::map<std::string, std::string> volumes);
 
     // Runs the steps, the success check and the shutdown.  The machine must
-    // already be IPLing from the definition's IPL volume.
+    // already be IPLing from the definition's IPL volume or, when the
+    // definition has a CSP setup, from the setup's volume and option; the
+    // setup's steps and the Reload then come first (see CspSetup), and all
+    // steps are numbered in one count.
     InstallFailure run();
     // `autoinstall check`: on an installed system whose console shows the
     // IPL sign-on, answer it (the definition's signOn steps), then run the

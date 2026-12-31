@@ -141,12 +141,21 @@ std::string InstallEngine::describe(const Step& s) const
     case StepKind::SelectPrograms:
         return fmt::format("mark the licensed programs on the CNFIGSSP panels until W1 shows '{}'", s.text);
     case StepKind::PowerOff: return "power the machine off";
+    case StepKind::PanelLoad: return fmt::format("press panel Load, function {}, data {}", s.text, s.value);
+    case StepKind::WaitSrc: return fmt::format("wait up to {}s for SRC {}", s.timeoutSeconds, s.text);
     }
     return "?";
 }
 
 InstallFailure InstallEngine::run()
 {
+    if (!d_.setup.empty()) {
+        InstallFailure failure;
+        failure.failed = true;
+        failure.step = "the CSP setup";
+        failure.reason = "the CSP setup stage is not implemented";
+        return failure;
+    }
     inserted_ = d_.iplVolume;
     return runSteps(d_.steps, "", checkPrograms_, true);
 }
@@ -255,6 +264,10 @@ void InstallEngine::runStep(const Step& s)
     case StepKind::PowerOff:
         t_.powerOff();
         return;
+    case StepKind::PanelLoad:
+        throw Abort{"the panel Load step is not implemented", ""};
+    case StepKind::WaitSrc:
+        throw Abort{"the SRC wait step is not implemented", ""};
     case StepKind::InsertVolume:
         insert(s.text);
         return;

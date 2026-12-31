@@ -497,6 +497,67 @@ TEST_CASE("the consistency check finds a step naming a volume with no source")
     CHECK(problems.size() == 3);
 }
 
+namespace {
+
+// cacheRelease() as a consistent microcode-CSP definition.
+ReleaseDefinition microcodeRelease()
+{
+    ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
+    d.model = "5362";
+    d.cspType = "microcode";
+    d.diskSizes = {60LL << 20, 120LL << 20};
+    d.firmware = {"5362"};
+    d.volumes.push_back({"DSKT01", "T.zip", "T/D1.IMD", ""});
+    d.setup = {"DSKT01", "1000", {{StepKind::WaitSrc, "00AB", "", 60, ""}, {StepKind::PanelLoad, "2", "0000", 0, ""}}};
+    return d;
+}
+
+bool hasProblem(const ReleaseDefinition& d, const std::string& text)
+{
+    const std::vector<std::string> problems = checkDefinition(d);
+    return std::any_of(problems.begin(), problems.end(),
+                       [&](const std::string& p) { return p.find(text) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("the consistency check covers the CSP, disk sizes, firmware and setup")
+{
+    for (const std::string& p : checkDefinition(microcodeRelease())) MESSAGE(p);
+    REQUIRE(checkDefinition(microcodeRelease()).empty());
+    const auto broken = [](const std::function<void(ReleaseDefinition&)>& change, const std::string& text) {
+        ReleaseDefinition d = microcodeRelease();
+        change(d);
+        INFO(text);
+        CHECK(hasProblem(d, text));
+    };
+    using R = ReleaseDefinition;
+    broken([](R& d) { d.cspType = "nonesuch"; }, "unknown csp-type 'nonesuch'");
+    broken([](R& d) { d.model = "5364"; }, "csp-type microcode does not run model 5364");
+    broken([](R& d) { d.diskSizes.clear(); }, "needs exact disk sizes");
+    broken([](R& d) { d.diskSizes.push_back(0); }, "disk size 0 is below the minimum");
+    broken([](R& d) { d.diskSizes.push_back(60LL << 20); }, "is listed twice");
+    broken([](R& d) { d.firmware.clear(); }, "needs a firmware item");
+    broken([](R& d) { d.firmware = {"9999"}; }, "unknown firmware item '9999'");
+    broken([](R& d) { d.firmware = {"5362", "5362"}; }, "firmware item 5362 is listed twice");
+    broken([](R& d) { d.setup = {}; }, "needs a setup");
+    broken([](R& d) { d.setup.volume = "DSKT09"; }, "the setup volume 'DSKT09' has no source");
+    broken([](R& d) { d.setup.volume.clear(); }, "the setup volume '' has no source");
+    broken([](R& d) { d.setup.option = "100"; }, "the setup option needs four");
+    broken([](R& d) { d.setup.steps.clear(); }, "the setup has no steps");
+    broken([](R& d) { d.setup.steps[0].timeoutSeconds = 0; }, "the setup waits without a timeout");
+    broken([](R& d) { d.setup.steps[0].text = "00ab"; }, "the setup needs four upper-case hex digits");
+    broken([](R& d) { d.setup.steps[1].text = "4"; }, "function '4'");
+    broken([](R& d) { d.setup.steps[1].value = ""; }, "the setup needs four upper-case hex digits");
+
+    // The microcode-only parts are refused on a native CSP.
+    ReleaseDefinition d = microcodeRelease();
+    d.cspType = "advanced36";
+    CHECK(hasProblem(d, "firmware is for the microcode CSP only"));
+    CHECK(hasProblem(d, "a setup is for the microcode CSP only"));
+    CHECK(hasProblem(d, "the setup needs the microcode CSP"));
+}
+
 TEST_CASE("volume keys and requests")
 {
     CHECK(sameVolumeKey("2", "02"));
@@ -532,6 +593,8 @@ public:
     bool running = true;
     int checks = 0;
     double clock = 0;
+    std::string src;                               // the microcode CSP's reference code
+    processors::microcode::CspStop cspStop = processors::microcode::CspStop::None;
     double busyUntil = 0;                          // the keyboard is locked until then
     std::vector<std::string> log;                  // keys, inserts, typing, IPLs
     std::map<std::pair<int, int>, std::string> typed;
@@ -591,6 +654,11 @@ public:
         log.push_back("power off");
         running = false;
     }
+    void panelLoad(int function, const std::string& data) override
+    {
+        log.push_back("panel load " + std::to_string(function) + " " + data);
+        running = true;
+    }
     MachineCondition condition() override
     {
         MachineCondition c;
@@ -598,6 +666,8 @@ public:
         c.running = running;
         c.checks = checks;
         c.lastCheck = "SVC not serviced";
+        c.src = src;
+        c.cspStop = cspStop;
         return c;
     }
     double now() override { return clock; }
@@ -716,6 +786,25 @@ TEST_CASE("step engine: autoinstall check signs an installed system on and runs 
                                            "key Enter"};
     CHECK(c.log == want);
     CHECK(c.current == "status");
+}
+
+TEST_CASE("step engine: the CSP setup, panel Load and SRC wait fail while they are not implemented")
+{
+    const auto runs = [](const std::function<void(ReleaseDefinition&)>& change) {
+        ReleaseDefinition d = engineRelease();
+        change(d);
+        FakeConsole console;
+        scriptInstallation(console);
+        const InstallFailure f = InstallEngine(d, console, kVolumes).run();
+        CHECK(f.failed);
+        CHECK(console.log.empty());
+        return f.reason;
+    };
+    CHECK(runs([](ReleaseDefinition& d) { d.setup.volume = "01"; }) == "the CSP setup stage is not implemented");
+    CHECK(runs([](ReleaseDefinition& d) { d.steps = {{StepKind::PanelLoad, "2", "0000", 0, ""}}; }) ==
+          "the panel Load step is not implemented");
+    CHECK(runs([](ReleaseDefinition& d) { d.steps = {{StepKind::WaitSrc, "0000", "", 60, ""}}; }) ==
+          "the SRC wait step is not implemented");
 }
 
 TEST_CASE("step engine: a step types only once W1 invites input, not when the screen is merely quiet")

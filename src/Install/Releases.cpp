@@ -15,6 +15,8 @@
 
 #include <fmt/format.h>
 
+#include "Configuration/ModelTable.h"
+#include "Firmware/FirmwareTable.h"
 #include "Install/ZipArchive.h"
 
 namespace sim36::install {
@@ -1239,6 +1241,12 @@ std::pair<std::string, std::string> splitProgramKey(const std::string& key)
     return {key.substr(0, comma), number};
 }
 
+// Four hex digits as the engine compares and keys them: upper case.
+bool fourHexDigits(const std::string& s)
+{
+    return s.size() == 4 && s.find_first_not_of("0123456789ABCDEF") == std::string::npos;
+}
+
 }  // namespace
 
 bool sameVolumeKey(const std::string& a, const std::string& b)
@@ -1285,6 +1293,30 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
     if (std::find(models.begin(), models.end(), d.model) == models.end()) problem("unknown model '" + d.model + "'");
     if (d.status == ReleaseStatus::Blocked && d.blockedBy.empty()) problem("blocked without a reason");
     if (d.minimumDiskBytes <= 0) problem("no minimum disk size");
+    using configuration::CspTypeTable;
+    const bool cspKnown = CspTypeTable::isKnown(d.cspType);
+    const bool microcode = cspKnown && CspTypeTable::kindOf(d.cspType) == configuration::CspKind::Microcode;
+    if (!cspKnown) problem("unknown csp-type '" + d.cspType + "'");
+    else if (!CspTypeTable::supportsModel(d.cspType, d.model))
+        problem("csp-type " + d.cspType + " does not run model " + d.model);
+    std::set<long long> sizes;
+    for (const long long size : d.diskSizes) {
+        if (size <= 0 || size < d.minimumDiskBytes) problem(fmt::format("disk size {} is below the minimum", size));
+        if (!sizes.insert(size).second) problem(fmt::format("disk size {} is listed twice", size));
+    }
+    std::set<std::string> items;
+    for (const std::string& item : d.firmware) {
+        if (firmware::findFirmwareItem(item) == nullptr) problem("unknown firmware item '" + item + "'");
+        if (!items.insert(lower(item)).second) problem("firmware item " + item + " is listed twice");
+    }
+    if (microcode) {
+        if (d.diskSizes.empty()) problem("the microcode CSP needs exact disk sizes");
+        if (d.firmware.empty()) problem("the microcode CSP needs a firmware item");
+        if (d.setup.empty()) problem("the microcode CSP needs a setup");
+    } else {
+        if (!d.firmware.empty()) problem("firmware is for the microcode CSP only");
+        if (!d.setup.empty()) problem("a setup is for the microcode CSP only");
+    }
     std::set<std::string> names;
     for (const MediaFile& f : d.files) {
         if (!names.insert(f.name).second) problem("file " + f.name + " is listed twice");
@@ -1315,7 +1347,15 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
         for (const Step& s : steps) {
             if (s.kind == StepKind::InsertVolume && d.volume(s.text) == nullptr)
                 problem(std::string(where) + " inserts volume " + s.text + ", which has no source");
-            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped) && s.timeoutSeconds <= 0)
+            if (s.kind == StepKind::PanelLoad || s.kind == StepKind::WaitSrc) {
+                if (!microcode) problem(std::string(where) + " needs the microcode CSP");
+                if (s.kind == StepKind::PanelLoad && s.text != "1" && s.text != "2" && s.text != "3")
+                    problem(std::string(where) + " presses Load with function '" + s.text + "', not 1, 2 or 3");
+                if (!fourHexDigits(s.kind == StepKind::PanelLoad ? s.value : s.text))
+                    problem(std::string(where) + " needs four upper-case hex digits");
+            }
+            if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::WaitStopped || s.kind == StepKind::WaitSrc) &&
+                s.timeoutSeconds <= 0)
                 problem(std::string(where) + " waits without a timeout");
             if ((s.kind == StepKind::WaitScreen || s.kind == StepKind::Answer || s.kind == StepKind::Send ||
                  s.kind == StepKind::TypeAtCursor || s.kind == StepKind::SelectPrograms) && s.text.empty())
@@ -1328,6 +1368,12 @@ std::vector<std::string> checkDefinition(const ReleaseDefinition& d)
                 problem(std::string(where) + " waits for " + s.text + ", which is not an expected message");
         }
     };
+    if (!d.setup.empty()) {
+        if (d.volume(d.setup.volume) == nullptr) problem("the setup volume '" + d.setup.volume + "' has no source");
+        if (!fourHexDigits(d.setup.option)) problem("the setup option needs four upper-case hex digits");
+        if (d.setup.steps.empty()) problem("the setup has no steps");
+        checkSteps(d.setup.steps, "the setup");
+    }
     checkSteps(d.steps, "a step");
     checkSteps(d.successCheck, "the success check");
     checkSteps(d.signOn, "the sign-on");
