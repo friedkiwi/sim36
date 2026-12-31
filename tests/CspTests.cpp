@@ -397,6 +397,19 @@ TEST_CASE("SSP's final #CCPW power-control wait stops the emulated machine")
     CHECK(csp.mainStorage().stopped());
     CHECK(csp.mainStorage().stopReason().find("#CCPW+03E5") != std::string::npos);
 
+    // The call before that wait switches off by itself, for #CCPW only.
+    REQUIRE(csp.restoreCheckpointMemory(std::vector<uint8_t>(state.backingBytes()), task, request, failure));
+    state.writeAddr24(request + RequestBlock::kOffProgramBlock, program);
+    const auto powerOff = [&] { return csp.runTransient(0x22, 0, 0, 0, 0, task, request); };
+    CHECK_FALSE(powerOff());
+    CHECK_FALSE(csp.systemPowerOffRequested());
+    int at = program + 58;
+    for (uint8_t b : {0x7B, 0xC3, 0xC3, 0xD7, 0xE6}) state.writeByte(at++, b);
+    CHECK(powerOff());
+    CHECK(csp.systemPowerOffRequested());
+    CHECK(csp.detectSystemPowerOff());
+    CHECK(csp.mainStorage().stopped());
+
     // A new power-on or restored machine is live again; the shutdown latch
     // is host state, not persistent SSP state.
     REQUIRE(csp.restoreCheckpointMemory(std::vector<uint8_t>(state.backingBytes()), 0, 0, failure));

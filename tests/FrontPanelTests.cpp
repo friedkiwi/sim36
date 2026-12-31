@@ -139,6 +139,11 @@ TEST_CASE("front panel: the other functions without a panel in the core")
     CHECK(p.display().empty());
     CHECK(p.power() == Action::None);
     CHECK(p.powered());
+    CHECK(p.display() == "0000");
+    // Nothing to go on with: it needs an IPL.
+    to(9);
+    CHECK(p.start() == Action::None);
+    to(1);
     CHECK(p.start() == Action::Load);
 }
 

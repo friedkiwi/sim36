@@ -109,7 +109,7 @@ FrontPanel::Action FrontPanel::start()
     case 5: return status_.microcodeCsp ? Action::PowerOn : Action::Reset;
     case 6: return power();
     case 8: lampTest_ = true; return Action::None;
-    case 9: return status_.constructed ? Action::Start : Action::None;
+    case 9: return status_.constructed && !status_.poweredOff ? Action::Start : Action::None;
     default: return Action::Unavailable;
     }
 }

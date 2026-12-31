@@ -1015,7 +1015,7 @@ void MainWindow::refresh()
         {IDM_FILE_SAVE_AS, idle},
         {IDM_MACHINE_IPL, idle && !shown_.running},
         {IDM_MACHINE_IPL_PAUSE, idle && !shown_.running},
-        {IDM_MACHINE_START, idle && shown_.constructed && !shown_.running},
+        {IDM_MACHINE_START, idle && shown_.constructed && !shown_.running && !shown_.poweredOff},
         {IDM_MACHINE_STOP, (idle && shown_.running) || (sessionOpen_ && busy && !installing_)},
         {IDM_MACHINE_RESET, idle && shown_.constructed},
         {IDM_MACHINE_PANIC, idle},
@@ -1034,6 +1034,7 @@ void MainWindow::refresh()
     const UINT state = !sessionOpen_          ? IDS_STATE_NONE
                        : busy                 ? IDS_STATE_BUSY
                        : shown_.running       ? IDS_STATE_RUNNING
+                       : shown_.poweredOff    ? IDS_STATE_POWERED_OFF
                        : shown_.constructed   ? IDS_STATE_STOPPED
                                               : IDS_STATE_CONFIGURABLE;
     std::string media;

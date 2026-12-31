@@ -594,6 +594,7 @@ BEGIN
     IDS_STATE_NONE "No session"
     IDS_STATE_CONFIGURABLE "Not started"
     IDS_STATE_STOPPED "Stopped"
+    IDS_STATE_POWERED_OFF "Powered off"
     IDS_STATE_RUNNING "Running"
     IDS_STATE_BUSY "Working..."
     IDS_NO_MULTIPLEXER "Multiplexer off"
