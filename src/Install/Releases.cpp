@@ -1236,6 +1236,14 @@ void addEightInch51Programs(ReleaseDefinition& d)
         for (LicensedProgram& p : d.programs)
             if (p.skipped.empty() && p.name.rfind(name, 0) == 0)
                 p.substitution = "the 8-inch R5 M0 diskettes: no 8-inch R5 M1 copy is on bitsavers";
+    // DW/36 goes in without its online information.
+    const auto dw36 = std::find_if(d.programs.begin(), d.programs.end(),
+                                   [](const LicensedProgram& p) { return p.name.rfind("DisplayWrite/36", 0) == 0; });
+    dw36->name = "DisplayWrite/36 (5727-WP1)";
+    dw36->items = {"DisplayWrite/36 (DW/36)"};
+    dw36->installedMessages = {"DW/36 has been installed"};
+    d.programs.push_back(skipped("DW/36 online information",
+                                 "installing it with DW/36 stops at SYS-1305 on SSP 5.1: procedure WPOPMRI not found"));
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
