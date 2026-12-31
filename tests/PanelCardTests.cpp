@@ -249,6 +249,35 @@ TEST_CASE("panel card: power on at Service waits for the operator, at Normal the
     CHECK(card.display() == "    ");
 }
 
+TEST_CASE("panel card: the display does not follow the reference code of a running CSP")
+{
+    const Files f = files();
+    if (skip(f)) return;
+    for (const uint32_t option : {0x0000u, 0x1000u}) {
+        Machine a(f, true, option);
+        PanelCard* card = a.csp->panelCard();
+        REQUIRE(card != nullptr);
+        REQUIRE(a.csp->state().stop == CspStop::None);
+        // Option 0000 ends at Normal, blank; 1000 at Service, where it stays.
+        CHECK(card->serviceSwitch() == (option != 0));
+        const std::string shown = option != 0 ? "1000" : "    ";
+        const char function = option != 0 ? '1' : ' ';
+        // The program runs for four seconds while the code changes.
+        for (uint16_t i = 0; i < 80; ++i) {
+            a.csp->core().registers().setLsr(0x0B, static_cast<uint16_t>(0xCF00 + i));
+            card->settle(50);
+            REQUIRE(card->display() == shown);
+            REQUIRE(card->functionDigit() == function);
+            REQUIRE_FALSE(card->outputDisplayLight());
+        }
+        CHECK(a.csp->state().stop == CspStop::None);
+        // The CSP stops with a code: now it shows.
+        CHECK_FALSE(card->serviceRequest(0xBFAE).resumed);
+        CHECK(card->display() == "CF4F");
+        CHECK(card->outputDisplayLight());
+    }
+}
+
 TEST_CASE("panel card: a checkpoint mid-run holds the card, and the run goes on the same")
 {
     const Files f = files();
