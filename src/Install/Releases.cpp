@@ -1346,9 +1346,9 @@ CspRoute release5Route()
     return r;
 }
 
-// Release 4: its own setup diskettes (S36_094-096), whose storage test takes
-// no more than 1024K.  They write the microcode SSP needs, so the Reload does
-// not ask about it at the sign-on.
+// Release 4: its own setup diskettes (S36_094-096), whose storage test wants
+// 1024K and stops at 2048K.  They write the microcode SSP needs, so the
+// Reload does not ask about it at the sign-on.
 CspRoute release4Route()
 {
     CspRoute r;
@@ -1428,9 +1428,6 @@ ReleaseDefinition release2Csp()
 
 std::vector<ReleaseDefinition> build()
 {
-    CspRoute r4 = release4Route();
-    r4.status = ReleaseStatus::Blocked;
-    r4.blockedBy = kNotConfirmed;
     CspRoute r5 = release5Route();
     r5.status = ReleaseStatus::Blocked;
     r5.blockedBy = kNotConfirmed;
@@ -1442,7 +1439,7 @@ std::vector<ReleaseDefinition> build()
             release51(),
             release2Csp(),
             release3Csp(),
-            withCsp(release4(), r4),
+            withCsp(release4(), release4Route()),
             withCsp(release5(), r5),
             withCsp(release51EightInch(), release5Route())};
 }
