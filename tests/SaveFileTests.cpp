@@ -538,6 +538,37 @@ TEST_CASE("savf import: stations of an unknown type keep the default")
     CHECK(s.definition().stations == configuration::EmulatorConfig::defaultStations());
 }
 
+TEST_CASE("savf import: a device named PRT and a number is a printer where SSP recorded no type")
+{
+    Scratch dir;
+    monitor::SimulatorSession s;
+    Machine m;
+    m.ssp = {{"W1", 0xC0, true, 0x00},  {"W2", 0xC0, false, 0x01}, {"W3", 0xC0, false, 0x02}, {"W4", 0xC0, true, 0x03},
+             {"W5", 0xC0, false, 0x04}, {"W6", 0xC0, false, 0x05}, {"P1", 0xE1, false, 0x06}};
+    m.devices = {{1, "DSP01"}, {2, "PRT01"}, {3, "PRT02"}, {4, "PRTACCT"}, {5, "PRT"}, {6, "DSP02"}, {7, "PRT03"},
+                 {56 + 4, "PRT04"}};   // the last one is on controller 2
+    const auto r = s.inspectSaveFile(saved(dir, m), m.name);
+    const std::vector<std::string> types = {"console", "", "printer", "display", "", "", "printer", "", ""};
+    REQUIRE(r.stations.size() == types.size());
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        CAPTURE(r.stations[i].address);
+        CHECK(r.stations[i].type == types[i]);
+    }
+    CHECK(r.printers == std::vector<std::string>{"0.2", "0.6"});
+
+    monitor::SaveFileImportRequest request;
+    request.file = dir.file("test.savf");
+    request.machine = m.name;
+    request.image = dir.file("m.img");
+    s.importSaveFile(request);
+    auto expected = configuration::EmulatorConfig::defaultStations();   // 0.1 is a printer there
+    for (const std::size_t i : {2u, 6u}) {
+        expected[i].changeRole("printer");
+        expected[i].changeOutput("console", "");
+    }
+    CHECK(s.definition().stations == expected);
+}
+
 TEST_CASE("savf inspect and import: the output")
 {
     Scratch dir;
@@ -569,7 +600,8 @@ TEST_CASE("savf inspect and import: the output")
     CHECK(io.text == head + "0.0      | -          | W1  | console\n");
     io.text.clear();
     s.execute("savf import \"" + file + "\" testm36 \"" + dir.file("m.img") + "\" --yes");
-    CHECK(io.text.find("imported: no printers\n") != std::string::npos);
+    CHECK(io.text.find("imported: disk0, 8386560 bytes\n") != std::string::npos);
+    CHECK(io.text.find("printer") == std::string::npos);
 
     // A layout that is not known names no devices.
     m.configuration = false;

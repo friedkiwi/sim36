@@ -36,8 +36,10 @@ Everything else has SIM/36's defaults. A printer prints on the console until
 
 What a station is comes from SSP's own work station table on the disk. A
 printer or display identifies itself when SSP starts, and SSP keeps the answer.
-`savf inspect` shows a `-` for a station whose type SSP never recorded, and for
-one SSP does not use. Such a station keeps SIM/36's default; set it with
+Where SSP uses a station and recorded no type, a device named `PRT` and a
+number, as OS/400's automatic configuration names printers, is a printer.
+`savf inspect` shows a `-` for a station whose type is not known, and for one
+SSP does not use. Such a station keeps SIM/36's default; set it with
 `set station <address> role printer` before the IPL.
 
 ## Which save files work

@@ -90,7 +90,29 @@ SaveFileMachine describe(const storage::SavedObject& o)
     return m;
 }
 
-// SIM/36's default stations, with the printers where SSP has them.
+// OS/400's automatic configuration names its printers PRT and a number.
+bool isPrinterName(const std::string& name)
+{
+    return name.size() > 3 && name.compare(0, 3, "PRT") == 0 &&
+           std::all_of(name.begin() + 3, name.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+}
+
+// SSP's stations.  Where it recorded no type, the device's name can say
+// printer.  None on a disk without SSP.
+std::vector<SspStation> stationsOf(const M36Object& machine)
+{
+    auto stations = storage::WorkStationConfiguration::stations(machine).value_or(std::vector<SspStation>());
+    const std::vector<storage::M36Device> devices = machine.devices();
+    for (SspStation& s : stations)
+        if (s.kind == Kind::Unknown &&
+            std::any_of(devices.begin(), devices.end(), [&](const storage::M36Device& d) {
+                return d.controller == 1 && d.port == s.port && d.address == s.address && isPrinterName(d.name);
+            }))
+            s.kind = Kind::Printer;
+    return stations;
+}
+
+// SIM/36's default stations, with the machine's printers.
 std::vector<StationConfig> mapStations(const std::vector<SspStation>& ssp)
 {
     std::vector<StationConfig> stations = EmulatorConfig::defaultStations();
@@ -144,11 +166,11 @@ SaveFileInspection inspectionOf(const M36Object& machine, const std::vector<SspS
 struct Source {
     SaveFile file;
     M36Object machine;
-    std::vector<SspStation> ssp;   // none on a disk without SSP
+    std::vector<SspStation> ssp;
 
     Source(const std::string& path, const std::string& name)
         : file(path), machine(file, name),
-          ssp(storage::WorkStationConfiguration::stations(machine).value_or(std::vector<SspStation>()))
+          ssp(stationsOf(machine))
     {
     }
 };
@@ -366,7 +388,6 @@ SaveFileImportResult SimulatorSession::importSaveFile(const SaveFileImportReques
             throw fileError(path, plan.image + " is in use by another emulator (" + why + ")");
         image.commit();
         host::print("imported: disk0, {}\n", diskSize(plan.inspection.machine.diskBytes));
-        if (plan.inspection.printers.empty()) host::print("imported: no printers\n");
         for (const std::string& printer : plan.inspection.printers) host::print("imported: printer {}\n", printer);
 
         // Media of the configuration being replaced.
