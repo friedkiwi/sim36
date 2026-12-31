@@ -1227,23 +1227,29 @@ void addEightInch51Programs(ReleaseDefinition& d)
     addRange(d, "5727-RG1", z, "S36_R05", 236, 236);
     addSet(d, "5727-WS1", z, {"S36_R05/S36_239.IMD", "S36_R05/S36_238.IMD", "S36_R05/S36_237.IMD"});
     addRange(d, "5727-SS1/FEAT-6001", z, "S36_R05", 240, 241);
-    for (const char* label : {"5727-CB1", "5727-WP1", "5727-WP2/FEAT-6038", "5727-QU1", "5727-SS1/FEAT-6079",
+    for (const char* label : {"5727-CB1", "5727-QU1", "5727-SS1/FEAT-6079",
                               "5727-SS1/FEAT-6004", "5727-SS1/FEAT-6101", "5727-SS1/FEAT-6102"})
         for (const VolumeSource& v : m0.volumes)
             if (v.key.rfind(std::string(label) + ",", 0) == 0) d.volumes.push_back(v);
-    for (const char* name : {"COBOL", "DisplayWrite/36", "DW/36", "Query/36", "Additional SSP support", "Tape support",
+    for (const char* name : {"COBOL", "Query/36", "Additional SSP support", "Tape support",
                              "Display station pass-through", "MSRJE"})
         for (LicensedProgram& p : d.programs)
             if (p.skipped.empty() && p.name.rfind(name, 0) == 0)
                 p.substitution = "the 8-inch R5 M0 diskettes: no 8-inch R5 M1 copy is on bitsavers";
-    // DW/36 goes in without its online information.
-    const auto dw36 = std::find_if(d.programs.begin(), d.programs.end(),
-                                   [](const LicensedProgram& p) { return p.name.rfind("DisplayWrite/36", 0) == 0; });
-    dw36->name = "DisplayWrite/36 (5727-WP1)";
-    dw36->items = {"DisplayWrite/36 (DW/36)"};
-    dw36->installedMessages = {"DW/36 has been installed"};
-    d.programs.push_back(skipped("DW/36 online information",
-                                 "installing it with DW/36 stops at SYS-1305 on SSP 5.1: procedure WPOPMRI not found"));
+    // CNFIGSSP adds DW/36's online information by itself, and that fails.
+    for (LicensedProgram& p : d.programs) {
+        if (p.name.rfind("DisplayWrite/36", 0) == 0)
+            p = skipped(p.name, "SSP 5.1 stops at SYS-1305 (procedure WPOPMRI not found) with the R5 M0 diskettes");
+        else if (p.name.rfind("DW/36", 0) == 0)
+            p = skipped(p.name, "needs DisplayWrite/36");
+        else if (p.name.rfind("PC Support/36:", 0) == 0) {
+            p.name = "PC Support/36: shared folders, their online information, organizer, pass-through (5727-WS1)";
+            p.items.push_back("PC Support/36 pass-through");
+            p.installedMessages = {"PC Support/36 pass-through has been installed"};
+        }
+    }
+    d.programs.push_back(skipped("PC Support/36 IBM Token-Ring Network support",
+                                 "needs LAN communications (5727-LC1), which is not on bitsavers"));
 }
 
 // The base of r5.1-csp.  Only the microcode CSP uses it: the native r5.1 is
@@ -1274,7 +1280,7 @@ ReleaseDefinition release51EightInch()
     addEightInch51Programs(d);
     installPrograms(d, "OPER", "IPL from disk");
     checkWithStatusUsers(d);
-    addProgramChecks(d, false, true, false, true);
+    addProgramChecks(d, false, false, false, true);
     return d;
 }
 
@@ -1325,6 +1331,7 @@ CspRoute release5Route()
         {"DSKT03", "S36_R05.zip", "S36_R05/S36_132_DKT03_3.IMD", ""},
     };
     r.setup = customerSetup();
+    r.skips = {{"External disk support", "a 5362 asks for feature 6267, whose diskette is not on bitsavers"}};
     r.diskSizes = {60 * kMegabyte, 120 * kMegabyte};
     return r;
 }
