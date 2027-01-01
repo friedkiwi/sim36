@@ -430,6 +430,11 @@ void InstallEngine::selectPrograms(const Step& s)
                 "the panel is not the one the definition expects"};
 }
 
+ScreenSnapshot InstallEngine::settledScreen()
+{
+    return settledScreen(d_.cspType == "microcode" ? kMicrocodeSettleMilliseconds : kSettleMilliseconds);
+}
+
 ScreenSnapshot InstallEngine::settledScreen(int milliseconds)
 {
     ScreenSnapshot last = t_.screen();

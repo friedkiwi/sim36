@@ -887,6 +887,27 @@ TEST_CASE("step engine: WaitSrc wants its code up for the settle time, running o
     }
 }
 
+TEST_CASE("step engine: a key waits longer for a settled screen on the microcode CSP")
+{
+    const auto seconds = [](const std::string& csp) {
+        ReleaseDefinition d = engineRelease();
+        d.cspType = csp;
+        d.steps = {{StepKind::Send, "Enter", "", 60, ""}};
+        d.successCheck.clear();
+        d.shutdown.clear();
+        FakeConsole c;
+        c.panels["panel"] = {{"A PANEL"}, {}, nullptr};
+        c.show("panel");
+        CHECK_FALSE(InstallEngine(d, c, kVolumes).run().failed);
+        CHECK(c.log == std::vector<std::string>{"key Enter"});
+        return c.clock;
+    };
+    const double native = seconds("advanced36");
+    CHECK(native >= 0.29);
+    CHECK(native < 0.5);
+    CHECK(seconds("microcode") >= 1.49);
+}
+
 TEST_CASE("step engine: a message is judged on the settled screen")
 {
     // The microcode CSP paints a message and its text a row at a time.
