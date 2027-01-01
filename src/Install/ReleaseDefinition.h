@@ -72,7 +72,7 @@ enum class StepKind {
     // for a screen.
     PanelLoad,
     // Microcode CSP only: wait until the system reference code `text` (four
-    // upper-case hex digits) has stayed up for the engine's settle time,
+    // upper-case hex digits) has stayed up for the engine's verdict time,
     // whether the machine runs or is stopped.  A machine stopped with
     // another code fails at once, as does the timeout.
     WaitSrc,

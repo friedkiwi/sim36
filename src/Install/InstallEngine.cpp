@@ -430,7 +430,7 @@ void InstallEngine::selectPrograms(const Step& s)
                 "the panel is not the one the definition expects"};
 }
 
-ScreenSnapshot InstallEngine::settledScreen()
+ScreenSnapshot InstallEngine::settledScreen(int milliseconds)
 {
     ScreenSnapshot last = t_.screen();
     double since = t_.now();
@@ -442,7 +442,7 @@ ScreenSnapshot InstallEngine::settledScreen()
             next.cursorCol != last.cursorCol) {
             last = std::move(next);
             since = t_.now();
-        } else if (t_.now() - since >= kSettleMilliseconds / 1000.0) {
+        } else if (t_.now() - since >= milliseconds / 1000.0) {
             return last;
         }
         if (t_.now() > deadline) return last;
@@ -526,7 +526,7 @@ bool InstallEngine::service(const ScreenSnapshot& snap, const MachineCondition& 
             if (k.message == m && contains(text, k.text)) known = &k;
         if (known == nullptr) {
             if (!settledSnap) {
-                const ScreenSnapshot after = settledScreen();
+                const ScreenSnapshot after = settledScreen(kVerdictMilliseconds);
                 return service(after, t_.condition(), mayStop, true);
             }
             throw Abort{"SSP reported " + m + ", which this installation does not expect", "see W1's text above", text};
@@ -682,7 +682,7 @@ void InstallEngine::waitForSrc(const Step& s)
         if (c.src == s.text) {
             checkMachine(c, c.cspStop != processors::microcode::CspStop::PowerOff);
             if (since < 0) since = t_.now();
-            if (t_.now() - since >= kSettleMilliseconds / 1000.0) return;
+            if (t_.now() - since >= kVerdictMilliseconds / 1000.0) return;
         } else {
             since = -1;
             if (service(t_.screen(), c, false)) continue;

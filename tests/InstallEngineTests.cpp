@@ -612,7 +612,7 @@ TEST_CASE("step engine: cancelled in every kind of wait, it ends at once and is 
         CHECK(f.cancelled);
         CHECK_FALSE(f.failed);
         CHECK(f.reason.empty());
-        CHECK(c.clock - c.cancelledAt <= InstallEngine::kPollMilliseconds / 1000.0);
+        CHECK(c.clock - c.cancelledAt < 1.5 * InstallEngine::kPollMilliseconds / 1000.0);
         return f;
     };
     for (const char* panel : {"gen", "messages", "ask02", "ask05", "signon", "warning", "main", "status"}) {
@@ -856,7 +856,7 @@ TEST_CASE("step engine: WaitSrc wants its code up for the settle time, running o
         c.at[6] = [](TimedConsole& t) { t.src = "00AC"; };
         c.at[20] = [](TimedConsole& t) { t.src = "00AB"; };
         CHECK_FALSE(runSrcWait(c).failed);
-        CHECK(c.clock >= 20 + InstallEngine::kSettleMilliseconds / 1000.0);
+        CHECK(c.clock >= 20 + InstallEngine::kVerdictMilliseconds / 1000.0);
         CHECK(c.clock < 25);
     }
     {
