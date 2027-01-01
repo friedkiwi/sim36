@@ -144,8 +144,12 @@ public:
     void setCancellation(const host::CancellationToken* token) { cancel_ = token; }
 
     // How long a screen must stay unchanged before a step acts on it.
-    static constexpr int kSettleMilliseconds = 1500;
-    static constexpr int kPollMilliseconds = 250;
+    static constexpr int kSettleMilliseconds = 300;
+    // How long an unexpected message must stay unchanged before it ends the
+    // installation, and a reference code must stay up to count.  Longer: the
+    // microcode CSP paints a message a row at a time and flips through codes.
+    static constexpr int kVerdictMilliseconds = 1500;
+    static constexpr int kPollMilliseconds = 50;
     // How long a WaitStopped step's end-of-generation panel must stay
     // unchanged before the step counts as done without a machine stop.
     static constexpr int kQuietSeconds = 30;
@@ -210,7 +214,7 @@ private:
     void typeAtCursor(const std::string& text, bool invited = false);
     void selectPrograms(const Step& s);
     void noteInstalled(const std::string& text);
-    ScreenSnapshot settledScreen();
+    ScreenSnapshot settledScreen(int milliseconds = kSettleMilliseconds);
     std::string expand(const std::string& value) const;
     std::string describe(const Step& s) const;
 
