@@ -1347,6 +1347,31 @@ TEST_CASE("csp: a supervisor call waits for the timer's handler, which reads a p
     CHECK(rig.state.level == CspLevel::L5);
 }
 
+TEST_CASE("csp: a checkpoint of 0.6.0 with level 5 running over level 2 goes on, and level 2 is entered once")
+{
+    // 0.6.0 let level 5 interrupt level 2.
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.setLevel(CspLevel::L5);
+    rig.state.request[2] = true;
+    rig.state.request[5] = true;
+    rig.state.returnLevel[5] = CspLevel::L2;
+    rig.state.returnLevel[2] = CspLevel::Main;
+    rig.regs().setLsr(0x0E, 0x0300);
+    rig.regs().setLsr(0x2E, 0x0400);
+    rig.load(0x0300, {0xA000, 0xA000});
+    rig.load(0x0400, {0xA000, 0xA000});
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L5);
+    CHECK(rig.state.returnLevel[2] == CspLevel::Main);
+    rig.state.request[5] = false;
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L2);
+    rig.state.request[2] = false;
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+}
+
 TEST_CASE("csp: the timer's interrupt raised by the clock tick is seen at that sample (P-26, P-30)")
 {
     Rig rig;

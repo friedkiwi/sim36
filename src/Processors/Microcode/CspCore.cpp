@@ -336,6 +336,18 @@ void CspCore::enterLevel(CspLevel to)
     s_.level = to;
 }
 
+// Whether `level` is on the way back from the running level.  Only a
+// checkpoint of 0.6.0, which had the levels in the reverse order, has a level
+// of higher priority there: entering it again would lose its way back.
+bool CspCore::interrupted(CspLevel level) const
+{
+    for (CspLevel l = s_.level; isInterruptLevel(l);) {
+        l = s_.returnLevel[levelIndex(l)];
+        if (l == level) return true;
+    }
+    return false;
+}
+
 void CspCore::sampleInterrupts()
 {
     // Between instructions only (a prefix and its instruction are one
@@ -352,7 +364,7 @@ void CspCore::sampleInterrupts()
     for (int k = 1; k <= 5; ++k) {
         const auto level = static_cast<CspLevel>(k);
         if (isInterruptLevel(s_.level) && level >= s_.level) return;
-        if (s_.levelRequest(k)) {
+        if (s_.levelRequest(k) && !interrupted(level)) {
             s_.returnLevel[k] = s_.level;
             enterLevel(level);
             return;
