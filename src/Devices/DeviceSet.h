@@ -322,6 +322,10 @@ public:
     int countPendingPutWithInvitesForUnit(int unitAddress) const;
     bool hasPendingInputForUnit(int unitAddress) const;
     bool hasPendingInputForUnitBlock(int unitBlock) const;
+    // A retained operation of this unit block waits for the operator.
+    bool awaitsInput(int unitBlock) const;
+    // The unit block the station's input and keys go to.
+    void recordUnitBlock(int unitAddress, int unitBlock);
     int pendingScreenSaveCount() const { return pendingScreenSaves_.size(); }
     int pendingScreenReadCount() const { return pendingScreenReads_.size(); }
     int pendingAction0ActivationCount() const { return static_cast<int>(pendingAction0ActivationUnits_.size()); }
@@ -420,7 +424,6 @@ private:
     bool restoreCompression(const std::vector<uint8_t>& state);
     class CompressionPort;
     bool workStationIoch(int iob, uint8_t r);
-    void recordUnitBlock(int unitAddress, int unitBlock);
     bool request(int iob, uint8_t r, int cmd, int unitBlock);
     bool beginOutputRequest(int iob, bool withInvite, bool& phaseResult);
     void releaseWorkSpaceArea(int iob);

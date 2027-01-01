@@ -359,6 +359,18 @@ bool DeviceSet::hasPendingInputForUnit(int unitAddress) const
     return false;
 }
 
+bool DeviceSet::awaitsInput(int unitBlock) const
+{
+    const auto waits = [&](const auto& operations) {
+        for (const auto& key : operations.keys()) {
+            const auto* pending = operations.find(key);
+            if (pending != nullptr && pending->unitBlock == unitBlock) return true;
+        }
+        return false;
+    };
+    return waits(pendingInputReads_) || waits(pendingPutWithInvites_) || waits(pendingC1Completions_);
+}
+
 bool DeviceSet::hasPendingInputForUnitBlock(int unitBlock) const
 {
     for (const auto& key : pendingInputReads_.keys()) {

@@ -34,6 +34,9 @@ public:
     // The first eligible unit block on the shared queue whose +0x0C equals
     // the requested unit, in chain order.
     int resolveScanTubByUnit(int unitAddress);
+    // Point the station at the unit block SSP has put back after an inquiry
+    // (Attention), when that block waits for input and `current` does not.
+    void followStationUnitBlock(int unitAddress, int current);
 
     // The most recently completed action-0 response consumed native
     // activation status and made SSP work runnable.

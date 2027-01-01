@@ -30,6 +30,9 @@
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
+#include "Processors/ControlStorage/GuestLowStorage.h"
+#include "Processors/ControlStorage/ActionControlElement.h"
+#include "Processors/MspServiceHost.h"
 #include "Processors/ControlStorage/TaskBlock.h"
 #include "Storage/DiskBackend.h"
 
@@ -254,6 +257,48 @@ TEST_CASE("host events: an Attention key does not take the latch of a keystroke 
 
     c.setOwnerWaiting(true);
     monitor::HostEventTestAccess::pass(cli, csp);
+    checkReported(c);
+}
+
+TEST_CASE("host events: after an inquiry the keys go to the unit block SSP has put back")
+{
+    constexpr int kInquiryTub = 0x9400, kData = 0x9600, kRequestBlock = 0x9700;
+    StationMachine c;
+    monitor::MonitorCli cli(*c.m);
+    auto& csp = c.m->nativeControlStorage();
+    machine::MachineState& g = c.m->state;
+    c.setOwnerWaiting(true);
+
+    // The job's Put with invite waits on its unit block, which is also the IOB.
+    g.writeByte(kData, 0x04);
+    g.writeByte(kData + 1, 0x11);
+    g.writeByte(kStationTub + devices::WorkStationIob::kOffCommand, devices::WorkStationIob::kCmdPutWithInvite);
+    g.writeAddr24(kStationTub + devices::WorkStationIob::kOffDataBuffer, kData);
+    g.writeHalf(kStationTub + devices::WorkStationIob::kOffLength, 4);
+    processors::controlstorage::RequestBlock::writeXr1(g, kRequestBlock, kStationTub);
+    processors::controlstorage::SvcRequest request;
+    request.r = 0x43;
+    request.requestBlock = kRequestBlock;
+    REQUIRE(c.m->devices().deviceSvc(request));
+    REQUIRE(c.m->devices().awaitsInput(kStationTub));
+
+    // The inquiry's own block: the last one a request named.
+    g.writeHalf(kInquiryTub, devices::WorkStationIob::kUnitBlockEyecatcher);
+    g.writeByte(kInquiryTub + devices::WorkStationIob::kOffClass, 0xC0);
+    c.m->devices().recordUnitBlock(0x00, kInquiryTub);
+    REQUIRE(c.station->tubAddress == kInquiryTub);
+    using processors::controlstorage::GuestLowStorage;
+    const int head = GuestLowStorage::queueHeader(GuestLowStorage::kSharedUnitBlockQueue);
+
+    // While it is on the queue, keys are the inquiry's.
+    g.writeAddr24(head, kInquiryTub);
+    csp.followStationUnitBlock(0x00, c.station->tubAddress);
+    CHECK(c.station->tubAddress == kInquiryTub);
+
+    g.writeAddr24(head, kStationTub);
+    c.terminal->injectInput(enter());
+    monitor::HostEventTestAccess::statuses(cli, csp);
+    CHECK(c.station->tubAddress == kStationTub);
     checkReported(c);
 }
 
