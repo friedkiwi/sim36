@@ -896,11 +896,12 @@ TEST_CASE("step engine: a key waits longer for a settled screen on the microcode
         d.successCheck.clear();
         d.shutdown.clear();
         FakeConsole c;
-        c.panels["panel"] = {{"A PANEL"}, {}, nullptr};
+        double pressed = -1;
+        c.panels["panel"] = {{"A PANEL"}, {}, [&pressed](FakeConsole& f) { pressed = f.clock; }};
         c.show("panel");
         CHECK_FALSE(InstallEngine(d, c, kVolumes).run().failed);
         CHECK(c.log == std::vector<std::string>{"key Enter"});
-        return c.clock;
+        return pressed;
     };
     const double native = seconds("advanced36");
     CHECK(native >= 0.29);
