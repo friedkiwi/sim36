@@ -145,8 +145,8 @@ public:
 
     // How long a screen must stay unchanged before a step acts on it.
     static constexpr int kSettleMilliseconds = 300;
-    // The same on the microcode CSP.  Longer: STOP SYSTEM typed as soon as
-    // console mode is up can hang SSP there.
+    // The same on the microcode CSP.  Longer: SSP can lose the message that
+    // STOP SYSTEM has completed when it comes as the console's 4 s timer ends.
     static constexpr int kMicrocodeSettleMilliseconds = 1500;
     // How long an unexpected message must stay unchanged before it ends the
     // installation, and a reference code must stay up to count.  Longer: the
