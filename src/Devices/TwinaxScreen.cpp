@@ -406,16 +406,15 @@ std::vector<uint8_t> TwinaxScreen::content(const Field& f, bool full) const
     return b;
 }
 
-// The AID answers the read outstanding.
-void TwinaxScreen::deliver()
+TwinaxScreen::Input TwinaxScreen::answer(uint8_t aid) const
 {
     Input in;
     in.row = static_cast<uint8_t>(cursor_ / cols() + 1);
     in.col = static_cast<uint8_t>(cursor_ % cols() + 1);
-    in.aid = aid_;
+    in.aid = aid;
     in.modified = in.all = {in.row, in.col, in.aid};
-    const int pf = functionKey(aid_);
-    const bool returnsData = aid_ == kAidEnter || aid_ == kAidRollUp || aid_ == kAidRollDown || aid_ == kAidAutoEnter ||
+    const int pf = functionKey(aid);
+    const bool returnsData = aid == 0 || aid == kAidEnter || aid == kAidRollUp || aid == kAidRollDown || aid == kAidAutoEnter ||
                              (pf != 0 && (silentKeys_ & (1u << (pf - 1))) == 0);
     for (const Field* f : inSequence()) {
         const std::vector<uint8_t> whole = content(*f, true);
@@ -426,7 +425,13 @@ void TwinaxScreen::deliver()
         const std::vector<uint8_t> part = content(*f, false);
         in.modified.insert(in.modified.end(), part.begin(), part.end());
     }
-    input_ = std::move(in);
+    return in;
+}
+
+// The AID answers the read outstanding.
+void TwinaxScreen::deliver()
+{
+    input_ = answer(aid_);
     aid_ = 0;
     reading_ = false;
 }

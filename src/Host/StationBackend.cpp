@@ -585,6 +585,7 @@ bool WorkstationBackend::adoptSession(std::shared_ptr<TerminalSession> session)
         asked_ = 0;
         clientAsked_ = clientAnswers_ = false;
         clientCells_.clear();
+        clientNow_.clear();
     }
     console_->setWriteLog(false);
     presentConsoleLocked(*session, "the attaching client");
@@ -746,6 +747,7 @@ const char* WorkstationBackend::classificationName(InboundClass c)
         case InboundClass::SaveResponse: return "save-response";
         case InboundClass::ReadScreenResponse: return "read-screen-response";
         case InboundClass::TypedScreen: return "typed-screen";
+        case InboundClass::Immediate: return "immediate";
         case InboundClass::NegativeResponse: return "negative-response";
         case InboundClass::TestRequest: return "test-request";
         case InboundClass::HelpInError: return "help-in-error";
@@ -809,6 +811,9 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             (r.opcode == WorkstationOpcode::ReadScreen ||
              (r.opcode == WorkstationOpcode::NoOperation && (size == 24 * 80 || size == 27 * 132))))
             kind = InboundClass::TypedScreen;
+        // No key: the answer to a Read Immediate.
+        if (askedNow_ && kind == InboundClass::Input && r.data[2] == 0)
+            kind = InboundClass::Immediate;
         recordsReceived_++;
         bytesReceived_ += static_cast<long long>(r.data.size());
         // A client still showing the previous session's screen answers a
@@ -836,6 +841,11 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
             answered_ = true;
             if (fromClient && isConsoleAttachment()) clientInput_.push_back(r.data);
             appendDiagnosticLocked("in", "accepted", r.opcode, r.flags, r.data.data(), 0, size);
+            queued = true;
+        } else if (kind == InboundClass::Immediate) {
+            askedNow_ = false;
+            clientNow_ = r.data;
+            appendDiagnosticLocked("in", "accepted-immediate", r.opcode, r.flags, r.data.data(), 0, size);
             queued = true;
         } else if (kind == InboundClass::TypedScreen) {
             asked_--;
@@ -914,7 +924,7 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
     // visible.  Save-Screen responses do not raise input attention but still
     // wake their pending native operation.
     if (kind == InboundClass::SaveResponse || kind == InboundClass::ReadScreenResponse ||
-        kind == InboundClass::TypedScreen)
+        kind == InboundClass::TypedScreen || kind == InboundClass::Immediate)
         signalMachine();
     else
         raiseAttention();
@@ -1005,23 +1015,36 @@ bool WorkstationBackend::sendSaveScreen()
     // repaints what it shows (lib5250 wtd.c), and the console decoder holds
     // that state but for what is typed and not sent.  An answer of the
     // terminal's own could not be put on another one, nor on the screen of a
-    // restored checkpoint, so it is asked for the characters only.
+    // restored checkpoint, so it is asked for the characters, the cursor and
+    // a text screen's changed lines.
     send(WorkstationOpcode::SaveScreen, WorkstationRecordFlags::None, request, 0, 2);
     bool answered = true;
     {
         std::lock_guard<std::mutex> lock(consoleGate_);
         const auto s = session();
         const bool here = s != nullptr && s->answersInSend();
-        bool ask = s != nullptr && s->connected() && s->ready() && !console_->textMode() && !console_->wideScreen();
+        bool ask = s != nullptr && s->connected() && s->ready() && !console_->wideScreen();
         {
             std::lock_guard<std::mutex> gate(gate_);
             saveWaits_ = true;
             clientCells_.clear();
+            clientNow_.clear();
             // An answer still to come would be taken for this one's.
             ask = ask && !staleScreen_ && asked_ == 0 && (here || (clientAsked_ && clientAnswers_));
             saveDeadline_ = std::chrono::steady_clock::now() + (ask && !here ? kSaveWait : std::chrono::milliseconds(0));
         }
-        if (ask) ask = askForScreen(*s);
+        // Not of a TN5250 client: lib5250 locks its keyboard with the answer.
+        if (ask && here) {
+            const uint8_t immediate[] = {0x04, 0x72};
+            const auto asking = [&](bool on) {
+                std::lock_guard<std::mutex> gate(gate_);
+                askedNow_ = on;
+            };
+            asking(true);
+            (void)s->send(WorkstationOpcode::ReadImmediate, WorkstationRecordFlags::None, immediate, 0, 2);
+            asking(false);
+        }
+        ask = ask && !console_->textMode() && askForScreen(*s);
         if (ask && !here) {
             answered = false;
         } else {
@@ -1036,6 +1059,7 @@ bool WorkstationBackend::sendSaveScreen()
 
 void WorkstationBackend::TypedScreen::into(ConsoleDisplay& display) const
 {
+    if (!now.empty()) display.takeTextInput(now);
     if (!cells.empty()) display.takeTyped(cells, row > 0 ? row : display.cursorRow(), col > 0 ? col : display.cursorCol());
 }
 
@@ -1092,11 +1116,16 @@ void WorkstationBackend::finishSaveLocked()
         if (!saveWaits_) return;
         saveWaits_ = false;
         typed.cells.swap(clientCells_);
+        typed.now.swap(clientNow_);
     }
     takeClientInputLocked();
     typed.row = clientRow_;
     typed.col = clientCol_;
-    const bool asked = !typed.cells.empty();
+    if (!typed.now.empty()) {
+        typed.row = typed.now[0];
+        typed.col = typed.now[1];
+    }
+    const bool asked = !typed.cells.empty() || !typed.now.empty();
     typed.into(*console_);
     std::vector<uint8_t> body = {0x04, 0x12};
     const std::vector<uint8_t> image = consoleImageLocked(false);

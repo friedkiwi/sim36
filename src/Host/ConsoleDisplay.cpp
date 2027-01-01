@@ -1021,6 +1021,8 @@ void ConsoleDisplay::clearPending()
 
 void ConsoleDisplay::takeTextInput(const std::vector<uint8_t>& record)
 {
+    // A Read Immediate has the cursor of now, on any screen.
+    if (record.size() >= 3 && record[2] == 0) setCursor(record[0], record[1]);
     constexpr std::size_t kField = 3, kLines = kField + 12, kLineFields = 13;
     if (!textMode_ || record.size() < kLines || record[kField + 2] != 0xD9 || record[kField + 3] != 0x32) return;
     const std::size_t end = std::min(record.size(), kField + static_cast<std::size_t>(record[kField] << 8 | record[kField + 1]));
@@ -1032,12 +1034,15 @@ void ConsoleDisplay::takeTextInput(const std::vector<uint8_t>& record)
         const std::size_t h = p + lengthBytes;
         const int row = record[h + 2] << 8 | record[h + 3];
         const std::size_t cells = std::min(length - lengthBytes - kLineFields, static_cast<std::size_t>(kCols));
-        if (row >= 1 && row <= kRows && textLines_[static_cast<std::size_t>(row - 1)].defined)
+        if (row >= 1 && row <= kRows && textLines_[static_cast<std::size_t>(row - 1)].defined) {
+            // Read Immediate: the program does not have them yet.
+            if (record[2] == 0) textLines_[static_cast<std::size_t>(row - 1)].f1 |= record[h] & kLineChanged;
             for (std::size_t n = 0; n < static_cast<std::size_t>(kCols); ++n)
                 poke(row, static_cast<int>(n) + 1, n < cells ? record[h + kLineFields + n] : static_cast<uint8_t>(0x00));
+        }
         p += length;
     }
-    clearPending();
+    if (record[2] != 0) clearPending();
 }
 
 void ConsoleDisplay::takeTyped(const std::vector<uint8_t>& cells, int row, int col)

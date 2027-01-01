@@ -140,6 +140,7 @@ void DisplayTerminal::receive(const Record& record)
         switch (record.opcode) {
         case Opcode::SaveScreen: saveScreen(); break;
         case Opcode::ReadScreen: outgoing_.emplace_back(Opcode::ReadScreen, Flags::None, screen_.cells()); break;
+        case Opcode::ReadImmediate: readImmediate(); break;
         case Opcode::RestoreScreen: restoreScreen(record.data); break;
         case Opcode::CancelInvite: screen_.cancelRead(); break;
         case Opcode::TurnOnMessageLight: screen_.setMessageWaiting(true); break;
@@ -186,6 +187,18 @@ void DisplayTerminal::saveScreen()
     if (saved_.size() >= kSaved) saved_.erase(saved_.begin());
     saved_.push_back({body, text_.captureState()});
     outgoing_.emplace_back(Opcode::SaveScreen, Flags::None, std::move(body));
+}
+
+// The read outstanding stays, and so do the marks of changed text.
+void DisplayTerminal::readImmediate()
+{
+    const auto now = screen_.inputNow();
+    std::vector<uint8_t> body = now.hasFields() ? now.all : std::vector<uint8_t>{now.row, now.col, now.aid};
+    if (text_.textMode()) {
+        text_.setCursor(now.row, now.col);
+        body = text_.buildInput(now.aid);
+    }
+    outgoing_.emplace_back(Opcode::PutGet, Flags::None, std::move(body));
 }
 
 void DisplayTerminal::restoreScreen(const std::vector<uint8_t>& data)

@@ -247,6 +247,16 @@ int As36ControlStorageProcessor::resolveScanTubByUnit(int unitAddress)
     return 0;
 }
 
+// The Attention menu has a unit block of its own, in place of the interrupted
+// job's on the shared queue.  Option 0 puts the job's back without a new
+// request: its response wait is the one from before the key.
+void As36ControlStorageProcessor::followStationUnitBlock(int unitAddress, int current)
+{
+    if (current == 0 || devices_.awaitsInput(current)) return;
+    const int tub = resolveScanTubByUnit(unitAddress);
+    if (tub != 0 && tub != current && devices_.awaitsInput(tub)) devices_.recordUnitBlock(unitAddress, tub);
+}
+
 // ---- the M36 display transfer -------------------------------------------------------------
 
 bool As36ControlStorageProcessor::flushDeferredConfigurePowerOnAid()

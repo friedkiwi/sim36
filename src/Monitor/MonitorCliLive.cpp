@@ -655,6 +655,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
         // not AID/field responses and not device-present edges.  The guest's
         // #CPTC classifier consumes F2 as request 8202 (#CPT2 Attention-key
         // processor) and F0 as request 8000 (#CPT3 System Request).
+        if (!s.isPrinter() && s.attentionPending()) csp.followStationUnitBlock((s.port() << 4) | s.address(), s.tubAddress);
         const int requestTub = s.tubAddress != 0
                                    ? s.tubAddress
                                    : csp.resolveConfiguredTubByUnit((s.port() << 4) | s.address());
@@ -922,6 +923,7 @@ bool MonitorCli::deliverPendingInputStatuses(As36ControlStorageProcessor& csp)
     for (auto& sp : m_.stations()) {
         devices::VirtualWorkstation& s = *sp;
         if (s.isPrinter() || s.tubAddress == 0 || !s.attentionPending()) continue;
+        csp.followStationUnitBlock((s.port() << 4) | s.address(), s.tubAddress);
         if (csp.deliverWorkStationInputStatus(s.tubAddress)) {
             s.takeAttentionPending();
             posted = true;

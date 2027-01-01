@@ -271,6 +271,7 @@ public:
         SaveResponse,       // opcode 04
         ReadScreenResponse, // the regen buffer answering an outstanding Read Screen
         TypedScreen,        // the same, from the console's terminal for a Save Screen
+        Immediate,          // and its answer to a Read Immediate
         NegativeResponse,   // ERR flag: sense data for rejected output
         TestRequest,        // TRQ flag
         HelpInError,        // HLP flag
@@ -379,6 +380,8 @@ public:
     // a position, and the cursor.  No cells when it was not asked.
     struct TypedScreen {
         std::vector<uint8_t> cells;
+        // The answer to a Read Immediate: the cursor, and a text screen's changed lines.
+        std::vector<uint8_t> now;
         int row = 0, col = 0;
         // Into a decoded copy of the same screen.
         void into(ConsoleDisplay& display) const;
@@ -442,8 +445,8 @@ private:
     // Read Screens the console's terminal has not answered, whether it ever
     // did, and the Save Screen that waits for an answer.  gate_ held.
     int asked_ = 0;
-    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false;
-    std::vector<uint8_t> clientCells_;
+    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false, askedNow_ = false;
+    std::vector<uint8_t> clientCells_, clientNow_;
     std::chrono::steady_clock::time_point saveDeadline_;
     // Where the last input left the cursor, until the next output.
     // consoleGate_ held.

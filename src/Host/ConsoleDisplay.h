@@ -257,7 +257,8 @@ public:
     // a display does when it transmits.
     void clearPending();
     // The changed lines a display sent from its text screen: they stay on it,
-    // and a Save Screen that follows has them.
+    // and a Save Screen that follows has them.  In the answer to a Read
+    // Immediate (no key) they stay marked as changed.
     void takeTextInput(const std::vector<uint8_t>& record);
     // What the operator typed, from the terminal's answer to Read Screen: an
     // input field that is different there is modified.  Not for a text screen.

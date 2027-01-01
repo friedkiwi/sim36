@@ -688,6 +688,9 @@ TEST_CASE("station backend: the console asks a TN5250 client that answers, and d
     const auto asked = [&] {
         r.records.clear();
         r.feed(p, 200);
+        // It would lock the client's keyboard.
+        for (const std::vector<uint8_t>& b : r.records)
+            CHECK(b[9] != static_cast<uint8_t>(WorkstationOpcode::ReadImmediate));
         return std::count_if(r.records.begin(), r.records.end(), [](const std::vector<uint8_t>& b) {
             return b[9] == static_cast<uint8_t>(WorkstationOpcode::ReadScreen);
         });
