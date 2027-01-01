@@ -96,9 +96,11 @@ bool LocalTerminalSession::send(WorkstationOpcode opcode, WorkstationRecordFlags
 }
 
 // A Clear Unit, of either size, makes what was written before it invisible.
-// Requests the terminal must answer, and the message light, stay.
+// Requests the terminal must answer, and the message light, stay.  Not a Read
+// Immediate: its answer is for now only, and later it would pass for input.
 void LocalTerminalSession::hold(WorkstationRecord record)
 {
+    if (record.opcode == WorkstationOpcode::ReadImmediate) return;
     const bool writes = record.opcode == WorkstationOpcode::OutputOnly || record.opcode == WorkstationOpcode::PutGet;
     if (writes && record.data.size() >= 2 && record.data[0] == 0x04 &&
         (record.data[1] == 0x40 || record.data[1] == 0x20)) {

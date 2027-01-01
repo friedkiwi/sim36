@@ -432,6 +432,20 @@ TEST_CASE("local terminal: the terminal answers from inside the callback")
     session->detachTerminal();
 }
 
+TEST_CASE("local terminal: a Read Immediate is not kept for the next terminal")
+{
+    monitor::Tracer trace;
+    auto session = std::make_shared<LocalTerminalSession>("station 0.2", &trace);
+    const uint8_t immediate[] = {0x04, 0x72}, screen[] = {0x04, 0x62};
+    REQUIRE(session->send(WorkstationOpcode::ReadImmediate, WorkstationRecordFlags::None, immediate, 0, 2));
+    REQUIRE(session->send(WorkstationOpcode::ReadScreen, WorkstationRecordFlags::None, screen, 0, 2));
+    std::vector<WorkstationRecord> seen;
+    session->attachTerminal({[&](const WorkstationRecord& r) { seen.push_back(r); }, nullptr});
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0].opcode == WorkstationOpcode::ReadScreen);
+    session->detachTerminal();
+}
+
 TEST_CASE("local terminal: no callback runs after a terminal or a station has gone")
 {
     monitor::Tracer trace;
