@@ -10,12 +10,15 @@
 
 #include <zlib.h>
 
+#include "Devices/DeviceSet.h"
+#include "Devices/WorkStationIob.h"
 #include "Machine/GuestClock.h"
 #include "Machine/Machine.h"
 #include "Machine/MachineState.h"
 #include "Monitor/SimulatorSession.h"
 #include "Machine/MspRegisters.h"
 #include "Machine/Scheduler.h"
+#include "Processors/ControlStorage/ProgramBlock.h"
 #include "Storage/TapeBackendFactory.h"
 #include "TempPath.h"
 
@@ -346,6 +349,37 @@ sim36::configuration::EmulatorConfig overlayConfig(const SnapshotScratch& s)
 }
 
 }  // namespace
+
+// The console may be waiting for its terminal's characters: the request is
+// pending then, and a snapshot would lose the answer.
+TEST_CASE("snapshot: refused while a Save Screen is outstanding, whoever is to answer it")
+{
+    using sim36::monitor::MachineSnapshot;
+    SnapshotScratch scratch;
+    auto config = overlayConfig(scratch);
+    config.stations.push_back(sim36::configuration::StationConfig{});   // the console
+    Machine m(config);
+    constexpr int kTub = 0x32000, kRb = 0x33000;
+    auto& state = m.state;
+    state.writeHalf(kTub, sim36::devices::WorkStationIob::kUnitBlockEyecatcher);
+    state.writeByte(kTub + sim36::devices::WorkStationIob::kOffClass, sim36::devices::WorkStationIob::kClassWorkStation);
+    state.writeByte(kTub + sim36::devices::WorkStationIob::kOffCommand, 0x02);   // Save Screen
+    state.writeAddr24(kTub + sim36::devices::WorkStationIob::kOffDataBuffer, 0x34000);
+    state.writeHalf(kTub + sim36::devices::WorkStationIob::kOffLength, 4096);
+    sim36::processors::controlstorage::RequestBlock::writeXr1(state, kRb, kTub);
+    sim36::processors::controlstorage::SvcRequest r;
+    r.r = 0x43;
+    r.requestBlock = kRb;
+    m.stations().front()->backend().attachConsole();
+    REQUIRE(m.devices().deviceSvc(r));
+    REQUIRE(m.devices().pendingScreenSaveCount() == 1);
+    CHECK_THROWS_WITH(MachineSnapshot::save(scratch.checkpoint.string(), config, &m, 0),
+                      "save snapshot must wait: a terminal Save Screen is outstanding");
+    int iob = 0;
+    REQUIRE(m.devices().tryCompletePendingInput(iob));
+    CHECK(iob == kTub);
+    CHECK_NOTHROW(MachineSnapshot::save(scratch.checkpoint.string(), config, &m, 0));
+}
 
 TEST_CASE("snapshot: an overlay volume is saved with the guest's writes and restored as overlay")
 {

@@ -1,6 +1,6 @@
 // The autoinstall pieces: SHA-256, the ImageDisk reader, the ZIP entry-name
-// guard, the media cache, the release definitions and the step engine
-// against a scripted console.  Everything here is synthetic: no IBM media.
+// guard, the media cache and the release definitions (the step engine is in
+// InstallEngineTests.cpp).  Everything here is synthetic: no IBM media.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -465,6 +465,20 @@ TEST_CASE("autoinstall --check uses the licensed programs Releases 1-4 install")
     }
 }
 
+TEST_CASE("autoinstall presses Enter for each message before the reload")
+{
+    for (const char* id : {"r1", "r2", "r3", "r4", "r5", "r5.1"}) {
+        INFO(id);
+        const std::vector<Step>& s = findRelease(id)->steps;
+        const auto messages = std::find_if(s.begin(), s.end(), [](const Step& x) {
+            return x.kind == StepKind::WaitScreen && x.text == "SSP GENERATION AND RELOAD - MESSAGES";
+        });
+        REQUIRE(messages != s.end());
+        CHECK((messages + 1)->kind == StepKind::Send);
+        CHECK((messages + 1)->text == "Enter");
+    }
+}
+
 TEST_CASE("autoinstall --check on R5 and 5.1 compiles COBOL and opens DisplayWrite/36")
 {
     auto typed = [](const ReleaseDefinition& d) {
@@ -497,6 +511,332 @@ TEST_CASE("the consistency check finds a step naming a volume with no source")
     CHECK(problems.size() == 3);
 }
 
+namespace {
+
+// cacheRelease() as a consistent microcode-CSP definition.
+ReleaseDefinition microcodeRelease()
+{
+    ReleaseDefinition d = cacheRelease(std::string(64, 'a'), 1);
+    d.model = "5362";
+    d.cspType = "microcode";
+    d.diskSizes = {60LL << 20, 120LL << 20};
+    d.firmware = {"5362"};
+    d.volumes.push_back({"DSKT01", "T.zip", "T/D1.IMD", ""});
+    d.setup = {"DSKT01", "1000", {{StepKind::WaitSrc, "00AB", "", 60, ""}, {StepKind::PanelLoad, "2", "0000", 0, ""}}};
+    return d;
+}
+
+bool hasProblem(const ReleaseDefinition& d, const std::string& text)
+{
+    const std::vector<std::string> problems = checkDefinition(d);
+    return std::any_of(problems.begin(), problems.end(),
+                       [&](const std::string& p) { return p.find(text) != std::string::npos; });
+}
+
+}  // namespace
+
+TEST_CASE("the consistency check covers the CSP, disk sizes, firmware and setup")
+{
+    for (const std::string& p : checkDefinition(microcodeRelease())) MESSAGE(p);
+    REQUIRE(checkDefinition(microcodeRelease()).empty());
+    const auto broken = [](const std::function<void(ReleaseDefinition&)>& change, const std::string& text) {
+        ReleaseDefinition d = microcodeRelease();
+        change(d);
+        INFO(text);
+        CHECK(hasProblem(d, text));
+    };
+    using R = ReleaseDefinition;
+    broken([](R& d) { d.cspType = "nonesuch"; }, "unknown csp-type 'nonesuch'");
+    broken([](R& d) { d.model = "5364"; }, "csp-type microcode does not run model 5364");
+    broken([](R& d) { d.diskSizes.clear(); }, "needs exact disk sizes");
+    broken([](R& d) { d.diskSizes.push_back(0); }, "disk size 0 is below the minimum");
+    broken([](R& d) { d.diskSizes.push_back(60LL << 20); }, "is listed twice");
+    broken([](R& d) { d.diskSizes.push_back(200LL << 20); }, "is not 30M, 60M or 120M");
+    broken([](R& d) { d.firmware.clear(); }, "needs a firmware item");
+    broken([](R& d) { d.firmware = {"9999"}; }, "unknown firmware item '9999'");
+    broken([](R& d) { d.firmware = {"5362", "5362"}; }, "firmware item 5362 is listed twice");
+    broken([](R& d) { d.setup = {}; }, "needs a setup");
+    broken([](R& d) { d.setup.volume = "DSKT09"; }, "the setup volume 'DSKT09' has no source");
+    broken([](R& d) { d.setup.volume.clear(); }, "the setup volume '' has no source");
+    broken([](R& d) { d.setup.option = "100"; }, "the setup option needs four");
+    broken([](R& d) { d.setup.steps.clear(); }, "the setup has no steps");
+    broken([](R& d) { d.setup.steps[0].timeoutSeconds = 0; }, "the setup waits without a timeout");
+    broken([](R& d) { d.setup.steps[0].text = "00ab"; }, "the setup needs four upper-case hex digits");
+    broken([](R& d) { d.setup.steps[1].text = "4"; }, "function '4'");
+    broken([](R& d) { d.setup.steps[1].value = ""; }, "the setup needs four upper-case hex digits");
+
+    // A blocked release may have no setup yet, but not half of one.
+    ReleaseDefinition blocked = microcodeRelease();
+    blocked.status = ReleaseStatus::Blocked;
+    blocked.blockedBy = "not confirmed";
+    blocked.setup = {};
+    CHECK(checkDefinition(blocked).empty());
+    blocked.setup.volume = "DSKT01";
+    CHECK(hasProblem(blocked, "the setup has no steps"));
+
+    // The microcode-only parts are refused on a native CSP.
+    ReleaseDefinition d = microcodeRelease();
+    d.cspType = "advanced36";
+    CHECK(hasProblem(d, "firmware is for the microcode CSP only"));
+    CHECK(hasProblem(d, "a setup is for the microcode CSP only"));
+    CHECK(hasProblem(d, "the setup needs the microcode CSP"));
+}
+
+namespace {
+
+// A route onto the microcode CSP for cacheRelease().
+CspRoute testRoute()
+{
+    CspRoute r;
+    r.volumes = {{"DSKT01", "T.zip", "T/D1.IMD", ""}};
+    r.setup = microcodeRelease().setup;
+    r.diskSizes = {60LL << 20, 30LL << 20};
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("withCsp makes the microcode variant and leaves its base as it was")
+{
+    ReleaseDefinition base = cacheRelease(std::string(64, 'a'), 1);
+    base.steps.push_back({StepKind::WaitScreen, "SIGN ON", "", 100, ""});
+    base.steps.push_back({StepKind::Answer, "functional microcode", "Y", 0, ""});
+    base.steps.push_back({StepKind::SelectPrograms, "MENU", "", 0, ""});
+    // Steps the native CSP needs and the microcode one doesn't.
+    base.expectedMessages.push_back("SYS-3922");
+    const std::vector<Step> native = {{StepKind::WaitScreen, "SYS-3922", "", 60, ""},
+                                      {StepKind::Send, "Enter", "", 0, ""},
+                                      {StepKind::WaitStopped, "IPL from disk", "", 60, ""},
+                                      {StepKind::EjectDiskette, "", "", 0, ""},
+                                      {StepKind::IplFromDisk, "", "", 0, ""}};
+    LicensedProgram kept, dropped;
+    kept.name = "RPG II";
+    kept.items = {"RPG II"};
+    dropped.name = "COBOL";
+    dropped.items = {"COBOL"};
+    base.programs = {kept, dropped};
+    CspRoute route = testRoute();
+    route.microcodeAnswer = "N";
+    route.skips = {{"COBOL", "not on this route"}, {"BASIC", "no diskette"}};
+
+    const std::size_t steps = base.steps.size();
+    base.steps.insert(base.steps.end(), native.begin(), native.end());
+    const std::size_t volumes = base.volumes.size();
+    const std::string id = base.id, title = base.title, model = base.model;
+    const long long minimum = base.minimumDiskBytes;
+    const ReleaseDefinition d = withCsp(base, route);
+    for (const std::string& p : checkDefinition(d)) MESSAGE(p);
+    CHECK(checkDefinition(d).empty());
+    CHECK(d.id == id + "-csp");
+    CHECK(d.title.find("microcode 5362") != std::string::npos);
+    CHECK(d.model == "5362");
+    CHECK(d.cspType == "microcode");
+    CHECK(d.firmware == std::vector<std::string>{"5362"});
+    CHECK(d.minimumDiskBytes == 30LL << 20);
+    CHECK(d.setup.volume == "DSKT01");
+    REQUIRE(d.steps.size() == steps + 1);
+    CHECK(d.steps.back().kind == StepKind::EjectDiskette);
+    CHECK(d.steps[steps - 3].timeoutSeconds == 300);
+    CHECK(d.steps[steps - 2].value == "N");
+    REQUIRE(d.programs.size() == 3);
+    CHECK(d.programs[0].skipped.empty());
+    CHECK(d.programs[1].skipped == "not on this route");
+    CHECK(d.programs[2].name == "BASIC");
+
+    CHECK(base.id == id);
+    CHECK(base.title == title);
+    CHECK(base.model == model);
+    CHECK(base.cspType == "advanced36");
+    CHECK(base.minimumDiskBytes == minimum);
+    CHECK(base.diskSizes.empty());
+    CHECK(base.firmware.empty());
+    CHECK(base.setup.empty());
+    CHECK(base.volumes.size() == volumes);
+    CHECK(base.steps.size() == steps + native.size());
+    CHECK(base.steps[steps - 3].timeoutSeconds == 100);
+    CHECK(base.steps[steps - 2].value == "Y");
+    CHECK(base.programs[1].skipped.empty());
+
+    route.microcodeAnswer.clear();
+    CHECK(withCsp(base, route).steps[steps - 2].value == "Y");
+}
+
+TEST_CASE("withCsp shares a volume or file the base has and refuses another source for its key")
+{
+    ReleaseDefinition base = cacheRelease(std::string(64, 'a'), 1);
+    base.volumes.push_back({"DSKT01", "T.zip", "T/D1.IMD", ""});
+    CspRoute route = testRoute();
+    route.files = {base.files[0]};
+    const ReleaseDefinition shared = withCsp(base, route);
+    CHECK(shared.files.size() == base.files.size());
+    CHECK(shared.volumes.size() == base.volumes.size());
+    CHECK(checkDefinition(shared).empty());
+
+    CspRoute other = route;
+    other.volumes[0].member = "T/D9.IMD";
+    CHECK(hasProblem(withCsp(base, other), "volume DSKT01 is listed twice"));
+    other = route;
+    other.files[0].sha256 = std::string(64, 'b');
+    CHECK(hasProblem(withCsp(base, other), "file T.zip is listed twice"));
+}
+
+TEST_CASE("the native releases have no microcode-CSP part")
+{
+    std::vector<std::string> native;
+    for (const ReleaseDefinition& d : releases()) {
+        if (d.cspType != "advanced36") continue;
+        INFO(d.id);
+        native.push_back(d.id);
+        CHECK(d.minimumDiskBytes == 200LL << 20);
+        CHECK(d.diskSizes.empty());
+        CHECK(d.firmware.empty());
+        CHECK(d.setup.empty());
+        CHECK(requiredFiles(d).size() == d.files.size());
+        for (const Step& s : d.steps) {
+            CHECK(s.kind != StepKind::PanelLoad);
+            CHECK(s.kind != StepKind::WaitSrc);
+        }
+    }
+    CHECK(native == std::vector<std::string>{"r1", "r2", "r3", "r4", "r5", "r5.1"});
+}
+
+TEST_CASE("the microcode releases need the 5362 ROS and a disk a 5362 has")
+{
+    int found = 0;
+    for (const ReleaseDefinition& d : releases()) {
+        if (d.cspType != "microcode") continue;
+        INFO(d.id);
+        ++found;
+        CHECK(d.id.substr(d.id.size() - 4) == "-csp");
+        CHECK(d.title.find("microcode 5362") != std::string::npos);
+        CHECK(d.model == "5362");
+        const std::vector<MediaFile> files = requiredFiles(d);
+        REQUIRE(files.size() == d.files.size() + 1);
+        CHECK(files.back().name == "8264791.bin");
+        // Only the 5362's 8-inch media.
+        for (const MediaFile& f : d.files) CHECK(f.url.find("5_inch") == std::string::npos);
+    }
+    CHECK(found == 5);
+
+    // r5.1-csp is the 8-inch SSP 5.1, not the 5.25-inch set of r5.1.
+    const ReleaseDefinition* d = findRelease("r5.1-csp");
+    REQUIRE(d != nullptr);
+    CHECK(d->title.find("5727-SS1 R5 M1, 8-inch") != std::string::npos);
+    CHECK(d->setup.option == "1000");
+    REQUIRE(d->volume("01") != nullptr);
+    CHECK(d->volume("01")->member == "S36_R05/S36_144.IMD");
+    // Its programs are at R5 M1 where the 8-inch set has them, else declared
+    // substitutions.
+    for (const auto& v : std::map<std::string, std::string>{{"5727-UT1, 1", "234"}, {"5727-RG1, 1", "236"},
+                                                            {"5727-WS1, 1", "239"}, {"5727-WS1, 3", "237"},
+                                                            {"5727-SS1/FEAT-6001, 2", "241"}, {"5727-CB1, 1", "183"}}) {
+        INFO(v.first);
+        REQUIRE(d->volume(v.first) != nullptr);
+        CHECK(d->volume(v.first)->member == "S36_R05/S36_" + v.second + ".IMD");
+    }
+    for (const LicensedProgram& p : d->programs) {
+        INFO(p.name);
+        if (p.name.rfind("COBOL", 0) == 0) CHECK_FALSE(p.substitution.empty());
+        if (p.name.rfind("RPG II", 0) == 0) CHECK(p.substitution.empty());
+    }
+    // The setup's answers and diskettes, in order.
+    std::vector<std::string> operatorDid;
+    for (const Step& s : d->setup.steps)
+        if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+    CHECK(operatorDid == std::vector<std::string>{"18", "23", "3", "1", "1", "1", "DSKT02", "DSKT03", "DSKT02",
+                                                  "DSKT03", "DSKT01", "2"});
+}
+
+TEST_CASE("r4-csp runs Release 4's own customer setup and installs the programs of r4")
+{
+    const ReleaseDefinition* d = findRelease("r4-csp");
+    const ReleaseDefinition* native = findRelease("r4");
+    REQUIRE(d != nullptr);
+    REQUIRE(native != nullptr);
+    CHECK(d->mainStorageKb == 1024);
+    REQUIRE_FALSE(d->diskSizes.empty());
+    CHECK(d->diskSizes.front() == 60LL << 20);
+    for (const auto& v : std::map<std::string, std::string>{{"DSKT01", "094"}, {"DSKT02", "095"}, {"DSKT03", "096"}}) {
+        INFO(v.first);
+        REQUIRE(d->volume(v.first) != nullptr);
+        CHECK(d->volume(v.first)->member == "S36_R04/S36_" + v.second + ".IMD");
+    }
+    std::vector<std::string> operatorDid;
+    for (const Step& s : d->setup.steps)
+        if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+    CHECK(operatorDid == std::vector<std::string>{"18", "21", "2", "3", "1", "1", "1", "1", "DSKT02", "DSKT03",
+                                                  "DSKT02", "DSKT03", "DSKT01", "2"});
+    // Its Reload does not ask about the microcode; the native one does.
+    auto asks = [](const ReleaseDefinition& r) {
+        return std::any_of(r.steps.begin(), r.steps.end(), [](const Step& s) { return s.text == "functional microcode"; });
+    };
+    CHECK_FALSE(asks(*d));
+    CHECK(asks(*native));
+    CHECK(native->mainStorageKb == 0);
+    // The same programs, skips and damaged sectors.
+    REQUIRE(d->programs.size() == native->programs.size());
+    for (std::size_t i = 0; i < d->programs.size(); ++i) {
+        CHECK(d->programs[i].name == native->programs[i].name);
+        CHECK(d->programs[i].skipped == native->programs[i].skipped);
+    }
+    REQUIRE(d->volume("5727-SS1, 13") != nullptr);
+    CHECK(d->volume("5727-SS1, 13")->allowBadReason == native->volume("5727-SS1, 13")->allowBadReason);
+    CHECK(d->knownDamage.size() == native->knownDamage.size());
+}
+
+TEST_CASE("r3-csp and r2-csp run Release 3's customer setup and install the programs of r3 and r2")
+{
+    auto has = [](const ReleaseDefinition& r, const std::string& text) {
+        return std::any_of(r.steps.begin(), r.steps.end(), [&](const Step& s) { return s.text == text; });
+    };
+    for (const std::string id : {"r3", "r2"}) {
+        INFO(id);
+        const ReleaseDefinition* d = findRelease(id + "-csp");
+        const ReleaseDefinition* native = findRelease(id);
+        REQUIRE(d != nullptr);
+        REQUIRE(native != nullptr);
+        CHECK(d->status == ReleaseStatus::Works);
+        CHECK(d->mainStorageKb == 1024);
+        CHECK(native->mainStorageKb == 0);
+        REQUIRE_FALSE(d->diskSizes.empty());
+        CHECK(d->diskSizes.front() == 60LL << 20);
+        // Release 2 has a DSKT02 of its own.
+        const std::string prefix = id == "r2" ? "setup " : "";
+        CHECK(d->setup.volume == prefix + "DSKT01");
+        for (const auto& v : std::map<std::string, std::string>{{"DSKT01", "028"}, {"DSKT02", "029"}, {"DSKT03", "030"}}) {
+            INFO(v.first);
+            REQUIRE(d->volume(prefix + v.first) != nullptr);
+            CHECK(d->volume(prefix + v.first)->member == "S36_R03/S36_" + v.second + ".IMD");
+        }
+        std::vector<std::string> operatorDid;
+        for (const Step& s : d->setup.steps)
+            if (s.kind == StepKind::TypeAtCursor || s.kind == StepKind::InsertVolume) operatorDid.push_back(s.text);
+        CHECK(operatorDid == std::vector<std::string>{"18", "21", "2", "3", "1", "1", prefix + "DSKT02",
+                                                      prefix + "DSKT03", prefix + "DSKT02", prefix + "DSKT03",
+                                                      prefix + "DSKT01", "2"});
+        // Their Reload does not ask about the microcode; the native ones do.
+        CHECK_FALSE(has(*d, "functional microcode"));
+        CHECK(has(*native, "functional microcode"));
+        // SSP IPLs by itself after CNFIGSSP: one IPL from disk, not two.
+        auto ipls = [](const ReleaseDefinition& r) {
+            return std::count_if(r.steps.begin(), r.steps.end(), [](const Step& s) { return s.kind == StepKind::IplFromDisk; });
+        };
+        CHECK(ipls(*d) == 1);
+        CHECK(ipls(*native) == 2);
+        REQUIRE(d->programs.size() == native->programs.size());
+        for (std::size_t i = 0; i < d->programs.size(); ++i) {
+            CHECK(d->programs[i].name == native->programs[i].name);
+            CHECK(d->programs[i].skipped == native->programs[i].skipped);
+        }
+    }
+    // Only Release 2 finds another release's microcode on the disk.
+    CHECK_FALSE(has(*findRelease("r3-csp"), "SYS-3922"));
+    CHECK(has(*findRelease("r2-csp"), "SYS-3922"));
+    CHECK(findRelease("r3-csp")->volume("DSKT24") == nullptr);
+    CHECK(findRelease("r2-csp")->volume("DSKT02")->file == "S36_1016.IMD");
+    CHECK(findRelease("r2")->volume("DSKT02")->file == "S36_1013.IMD");
+}
+
 TEST_CASE("volume keys and requests")
 {
     CHECK(sameVolumeKey("2", "02"));
@@ -512,254 +852,6 @@ TEST_CASE("volume keys and requests")
     CHECK(InstallEngine::sysMessages("SYS-3908 x\nSYS-3922 y SYS-3908") == std::vector<std::string>{"SYS-3908", "SYS-3922"});
 }
 
-// ---------------------------------------------------------------- step engine
-
-namespace {
-
-// A console that plays a scripted SSP installation: each panel says what
-// it shows, its input fields, and what happens on Enter.
-class FakeConsole : public InstallTarget {
-public:
-    struct Panel {
-        std::vector<std::string> rows;            // row text, from row 1
-        std::vector<ScreenField> fields;
-        std::function<void(FakeConsole&)> enter;  // what Enter does
-        int cursorRow = 1, cursorCol = 1;
-    };
-
-    std::map<std::string, Panel> panels;
-    std::string current;
-    bool running = true;
-    int checks = 0;
-    double clock = 0;
-    double busyUntil = 0;                          // the keyboard is locked until then
-    double lightAt = -1;                           // the message-waiting light comes on then; negative: never
-    std::vector<std::string> log;                  // keys, inserts, typing, IPLs
-    std::map<std::pair<int, int>, std::string> typed;
-    std::string inserted;
-
-    void show(const std::string& name)
-    {
-        current = name;
-        typed.clear();
-    }
-
-    ScreenSnapshot screen() override
-    {
-        ScreenSnapshot s;
-        const Panel& p = panels.at(current);
-        for (int r = 0; r < 24; ++r) {
-            std::string row = r < static_cast<int>(p.rows.size()) ? p.rows[static_cast<std::size_t>(r)] : "";
-            row.resize(80, ' ');
-            s.visible.push_back(row);
-            s.all.push_back(row);
-        }
-        s.inputFields = p.fields;
-        s.cursorRow = p.cursorRow;
-        s.cursorCol = p.cursorCol;
-        return s;
-    }
-    bool typeInto(int row, int col, const std::string& text) override
-    {
-        for (const ScreenField& f : panels.at(current).fields)
-            if (f.row == row && col >= f.col && col < f.col + f.length) {
-                typed[{f.row, f.col}] = text;
-                log.push_back("type " + text);
-                return true;
-            }
-        return false;
-    }
-    bool inputInvited() override { return clock >= busyUntil; }
-    bool messageWaiting() override { return lightAt >= 0 && clock >= lightAt; }
-    void sendKey(const std::string& key) override
-    {
-        log.push_back("key " + key);
-        if (key == "Enter" && panels.at(current).enter) panels.at(current).enter(*this);
-    }
-    void insertDiskette(const std::string& path) override
-    {
-        inserted = path;
-        log.push_back("insert " + path);
-    }
-    void ejectDiskette() override { log.push_back("eject"); }
-    void iplFromDisk() override
-    {
-        log.push_back("ipl disk");
-        running = true;
-        show("signon");
-    }
-    void powerOff() override
-    {
-        log.push_back("power off");
-        running = false;
-    }
-    MachineCondition condition() override
-    {
-        MachineCondition c;
-        c.constructed = true;
-        c.running = running;
-        c.checks = checks;
-        c.lastCheck = "SVC not serviced";
-        return c;
-    }
-    double now() override { return clock; }
-    void pause(int milliseconds) override { clock += milliseconds / 1000.0; }
-    void progress(const std::string&) override {}
-};
-
-ReleaseDefinition engineRelease()
-{
-    ReleaseDefinition d;
-    d.id = "fake";
-    d.title = "fake";
-    d.model = "5364";
-    d.minimumDiskBytes = 1;
-    d.iplDate = "121687";
-    d.files = {{"F.zip", "https://example.invalid/F.zip", std::string(64, 'a'), 1}};
-    d.volumes = {{"01", "F.zip", "a.IMD", ""}, {"02", "F.zip", "b.IMD", ""}, {"05", "F.zip", "c.IMD", ""}};
-    d.iplVolume = "01";
-    d.expectedMessages = {"SYS-3908", "SYS-5518", "SYS-5590"};
-    d.responders = {{"SYS-5518", "Enter"}};
-    d.steps = {
-        {StepKind::WaitScreen, "GENERATION - SIGN ON", "", 60, ""},
-        {StepKind::Answer, "functional microcode", "N", 0, ""},
-        {StepKind::Send, "Enter", "", 0, ""},
-        {StepKind::WaitScreen, "SYS-3908", "", 60, ""},
-        {StepKind::Send, "Enter", "", 0, ""},
-        {StepKind::WaitStopped, "", "", 600, ""},
-        {StepKind::EjectDiskette, "", "", 0, ""},
-        {StepKind::IplFromDisk, "", "", 0, ""},
-        {StepKind::WaitScreen, "IPL SIGN ON", "", 60, ""},
-        {StepKind::Answer, "User ID", "OPER", 0, ""},
-        {StepKind::Answer, "Date", "{date}", 0, ""},
-        {StepKind::Send, "Enter", "", 0, ""},
-        {StepKind::WaitScreen, "Ready for option number or command", "", 60, ""},
-    };
-    d.successCheck = {{StepKind::TypeAtCursor, "STATUS USERS", "", 0, ""},
-                      {StepKind::Send, "Enter", "", 0, ""},
-                      {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
-    return d;
-}
-
-void scriptInstallation(FakeConsole& c)
-{
-    c.panels["gen"] = {{"SSP GENERATION - SIGN ON", "", "  Load functional microcode? . . . Y"},
-                       {{3, 38, 1}},
-                       [](FakeConsole& f) { f.show("messages"); }};
-    c.panels["messages"] = {{"MESSAGES", "", "SYS-3908 System error--an invalid SSP was found"},
-                            {},
-                            [](FakeConsole& f) { f.show("ask02"); }};
-    c.panels["ask02"] = {{"INPUT/OUTPUT", "Insert diskette: 02 of 11"}, {}, [](FakeConsole& f) {
-                             if (f.inserted == "/m/02.img") f.show("ask05");
-                         }};
-    c.panels["ask05"] = {{"INPUT/OUTPUT", "Insert diskette: 05 of 11"}, {}, [](FakeConsole& f) {
-                             if (f.inserted == "/m/05.img") {
-                                 f.show("done");
-                                 f.running = false;   // SSP stops the machine for the IPL from disk
-                             }
-                         }};
-    c.panels["done"] = {{"SSP generation complete"}, {}, nullptr};
-    c.panels["signon"] = {{"IPL SIGN ON", "", "  User ID . . .", "  Date  . . . ."},
-                          {{3, 20, 8}, {4, 20, 6}},
-                          [](FakeConsole& f) {
-                              if (f.typed[{3, 20}] == "OPER" && f.typed[{4, 20}] == "121687") f.show("warning");
-                          }};
-    c.panels["warning"] = {{"SYS-5518 Earlier date entered"}, {}, [](FakeConsole& f) { f.show("main"); }};
-    c.panels["main"] = {{"MAIN  Main System/36 help menu", "", "Ready for option number or command"},
-                        {{20, 2, 70}},
-                        [](FakeConsole& f) {
-                            if (f.typed[{20, 2}] == "STATUS USERS") f.show("status");
-                        },
-                        20,
-                        2};
-    c.panels["status"] = {{"SYS-5590 No user jobs currently active"}, {}, nullptr};
-    c.show("gen");
-}
-
-const std::map<std::string, std::string> kVolumes = {{"01", "/m/01.img"}, {"02", "/m/02.img"}, {"05", "/m/05.img"}};
-
-}  // namespace
-
-TEST_CASE("step engine: a scripted installation from the sign-on to the success check")
-{
-    FakeConsole c;
-    scriptInstallation(c);
-    const ReleaseDefinition d = engineRelease();
-    InstallEngine engine(d, c, kVolumes);
-    const InstallFailure f = engine.run();
-    INFO(f.step << ": " << f.reason << "\n" << f.screen);
-    CHECK_FALSE(f.failed);
-    const std::vector<std::string> want = {
-        "type N",        "key Enter", "key Enter", "insert /m/02.img", "key Enter", "insert /m/05.img",
-        "key Enter",     "eject",     "ipl disk",  "type OPER",        "type 121687", "key Enter",
-        "key Enter",     "type STATUS USERS",      "key Enter"};
-    CHECK(c.log == want);
-    CHECK(c.current == "status");
-}
-
-TEST_CASE("step engine: autoinstall check signs an installed system on and runs only the checks")
-{
-    FakeConsole c;
-    scriptInstallation(c);
-    c.show("signon");
-    ReleaseDefinition d = engineRelease();
-    // The sign-on is the end of the steps, after the IPL from disk.
-    d.signOn.assign(d.steps.end() - 5, d.steps.end());
-    d.programChecks = {{StepKind::TypeAtCursor, "STATUS USERS", "", 0, ""},
-                       {StepKind::Send, "Enter", "", 0, ""},
-                       {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
-    d.successCheck.clear();
-    InstallEngine engine(d, c, {});
-    const InstallFailure f = engine.runChecks();
-    INFO(f.step << ": " << f.reason << "\n" << f.screen);
-    CHECK_FALSE(f.failed);
-    // No generation, diskette or IPL: the sign-on, then the program check.
-    const std::vector<std::string> want = {"type OPER", "type 121687", "key Enter", "key Enter", "type STATUS USERS",
-                                           "key Enter"};
-    CHECK(c.log == want);
-    CHECK(c.current == "status");
-}
-
-TEST_CASE("step engine: a step types only once W1 invites input, not when the screen is merely quiet")
-{
-    // RPGC shows its panel with the keyboard locked for minutes; the next
-    // command typed then is type-ahead that the compile's own read can take.
-    ReleaseDefinition d = engineRelease();
-    d.signOn.assign(d.steps.end() - 5, d.steps.end());
-    d.successCheck.clear();
-    d.programChecks = {{StepKind::TypeAtCursor, "RPGC HELLO", "", 0, ""},
-                       {StepKind::Send, "Enter", "", 0, ""},
-                       {StepKind::TypeAtCursor, "// LOAD HELLO", "", 0, ""},
-                       {StepKind::Send, "Enter", "", 0, ""},
-                       {StepKind::WaitScreen, "SYS-5590", "", 60, ""}};
-    for (const double compile : {300.0, 1e9}) {
-        FakeConsole c;
-        scriptInstallation(c);
-        double loadTypedAt = -1;
-        c.panels["main"].enter = [compile, &loadTypedAt](FakeConsole& f) {
-            if (f.typed[{20, 2}] == "RPGC HELLO") {
-                f.busyUntil = f.clock + compile;
-                f.typed.clear();
-            } else if (f.typed[{20, 2}] == "// LOAD HELLO") {
-                loadTypedAt = f.clock;
-                f.show("status");
-            }
-        };
-        c.show("signon");
-        const InstallFailure f = InstallEngine(d, c, {}).runChecks();
-        INFO(f.step << ": " << f.reason << "\n" << f.screen);
-        if (compile < 1e6) {
-            CHECK_FALSE(f.failed);
-            CHECK(loadTypedAt >= c.busyUntil);
-        } else {
-            REQUIRE(f.failed);
-            CHECK(f.reason == "W1 never invited input in 900 s");
-            CHECK(f.step.find("type '// LOAD HELLO'") != std::string::npos);
-            CHECK(loadTypedAt < 0);
-        }
-    }
-}
-
 TEST_CASE("release definitions: every release can sign its installed system on")
 {
     for (const ReleaseDefinition& d : releases()) {
@@ -773,87 +865,6 @@ TEST_CASE("release definitions: every release can sign its installed system on")
                               return a.kind == b.kind && a.text == b.text && a.value == b.value;
                           }) != d.steps.end());
     }
-}
-
-TEST_CASE("step engine: an unexpected SYS message stops with the step and the screen")
-{
-    FakeConsole c;
-    scriptInstallation(c);
-    c.panels["messages"].rows[2] = "SYS-1234 Something unexpected";
-    const ReleaseDefinition d = engineRelease();
-    const InstallFailure f = InstallEngine(d, c, kVolumes).run();
-    REQUIRE(f.failed);
-    CHECK(f.reason == "SSP reported SYS-1234, which this installation does not expect");
-    CHECK(f.step.find("step 4 of 16") == 0);
-    CHECK(f.screen.find("SYS-1234 Something unexpected") != std::string::npos);
-}
-
-TEST_CASE("step engine: a volume the definition cannot supply, a check, a stop and a timeout")
-{
-    {
-        FakeConsole c;
-        scriptInstallation(c);
-        c.panels["ask05"].rows[1] = "Insert diskette: 06 of 11";
-        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.reason == "SSP asks for volume 06, which the definition has no source for");
-    }
-    {
-        FakeConsole c;
-        scriptInstallation(c);
-        c.panels["ask02"].enter = [](FakeConsole& f) { f.checks = 1; };
-        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.reason == "machine check: SVC not serviced");
-    }
-    {
-        FakeConsole c;
-        scriptInstallation(c);
-        c.panels["messages"].enter = [](FakeConsole& f) { f.running = false; };
-        c.panels["signon"].enter = [](FakeConsole& f) { f.running = false; };
-        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.step.find("wait up to 60s for W1 to show 'Ready for option number or command'") != std::string::npos);
-        CHECK(f.reason == "the machine stopped");
-    }
-    {
-        FakeConsole c;
-        scriptInstallation(c);
-        c.panels["gen"].enter = nullptr;   // the panel never answers
-        const InstallFailure f = InstallEngine(engineRelease(), c, kVolumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.reason == "timed out after 60s");
-        CHECK(f.step.find("SYS-3908") != std::string::npos);
-    }
-}
-
-TEST_CASE("step engine: a generation that ends waiting at its last panel instead of stopping")
-{
-    FakeConsole c;
-    scriptInstallation(c);
-    // SSP leaves the machine running at "MSIPL from disk required".
-    c.panels["ask05"].enter = [](FakeConsole& f) {
-        if (f.inserted == "/m/05.img") f.show("done");
-    };
-    c.panels["done"].rows = {"SSP generation complete, MSIPL from disk required."};
-    ReleaseDefinition d = engineRelease();
-    {
-        // Without the panel text the step waits for a stop that never comes.
-        const InstallFailure f = InstallEngine(d, c, kVolumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.reason == "timed out after 600s");
-    }
-    FakeConsole c2;
-    scriptInstallation(c2);
-    c2.panels["ask05"].enter = c.panels["ask05"].enter;
-    c2.panels["done"].rows = c.panels["done"].rows;
-    d.steps[5].text = "MSIPL from disk required";
-    const double before = c2.clock;
-    const InstallFailure f = InstallEngine(d, c2, kVolumes).run();
-    INFO(f.step << ": " << f.reason);
-    CHECK_FALSE(f.failed);
-    CHECK(c2.current == "status");
-    CHECK(c2.clock - before >= InstallEngine::kQuietSeconds);
 }
 
 TEST_CASE("licensed-program volume keys, requests and pending messages")
@@ -878,64 +889,22 @@ TEST_CASE("licensed-program volume keys, requests and pending messages")
     CHECK(InstallEngine::requestedVolumes(screen).empty());
 }
 
-namespace {
-
-// After the base installation: CNFIGSSP's programming support panels, then
-// the apply asking for diskettes.
-void scriptPrograms(FakeConsole& c, ReleaseDefinition& d)
-{
-    d.volumes.push_back({"5727-UT6, 1", "F.zip", "u1.IMD", ""});
-    d.volumes.push_back({"5727-UT6, 2", "F.zip", "u2.IMD", ""});
-    d.expectedMessages.insert(d.expectedMessages.end(), {"SYS-3725", "SYS-1485", "SYS-2176", "SYS-5677"});
-    d.responders.push_back({"SYS-2176  Options", "Enter", "1"});
-    d.programs = {{"Utilities", {"Source entry utility"}, {"SEU has been installed"}, "", ""},
-                  {"FORTRAN", {}, {}, "no diskette", ""}};
-    d.steps = {{StepKind::WaitScreen, "19.0", "", 60, ""},
-               {StepKind::SelectPrograms, "MEMBER MENU", "", 0, ""},
-               {StepKind::WaitScreen, "Do you want a printout", "", 600, ""}};
-    d.successCheck.clear();
-    d.shutdown = {{StepKind::TypeAtCursor, "STOP SYSTEM", "", 0, ""},
-                  {StepKind::Send, "Enter", "", 0, ""},
-                  {StepKind::WaitScreen, "SYS-5677", "", 60, ""},
-                  {StepKind::PowerOff, "", "", 0, ""}};
-    // The indicator columns are bypass fields; the '+' goes in the last one.
-    c.panels["19.0"] = {{"19.0  PROGRAMMING SUPPORT", "  3. Source entry utility (SEU) . . .", "  6. FORTRAN . . . ."},
-                        {{2, 50, 1, true}, {2, 60, 1, false}, {3, 50, 1, true}, {3, 60, 1, false}},
-                        [](FakeConsole& f) {
-                            if (f.typed[{2, 60}] == "+" && f.typed.count({3, 60}) == 0) f.show("menu");
-                        }};
-    c.panels["menu"] = {{"CONFIGURATION MEMBER MENU"}, {}, nullptr};
-    // The apply: volume 1 by label, its end of volume, a not-ready, done.
-    const std::vector<std::string> ask = {"DFU --Insert the diskette containing this file.",
-                                          "Diskette label and volume number are ..... 5727-UT6, 1"};
-    c.panels["ask1"] = {{ask[0], ask[1], "SYS-3725  Options (0    )"}, {{20, 3, 60}}, [](FakeConsole& f) {
-                            if (f.inserted == "/m/u1.img" && f.typed[{20, 3}] == "0") f.show("eov");
-                        }, 20, 3};
-    c.panels["eov"] = {{ask[0], ask[1], "SEU has been installed", "SYS-1485  Options (0123 )"}, {{20, 3, 60}},
-                       [](FakeConsole& f) {
-                           if (f.inserted == "/m/u2.img" && f.typed[{20, 3}] == "0") f.show("notready");
-                       }, 20, 3};
-    c.panels["notready"] = {{ask[0], ask[1], "SYS-2176  Options ( 12  )"}, {{20, 3, 60}}, [](FakeConsole& f) {
-                                if (f.typed[{20, 3}] == "1") f.show("printout");
-                            }, 20, 3};
-    // (The shutdown types STOP SYSTEM on the panel the last step waited for.)
-    c.panels["printout"] = {{"Do you want a printout of this configuration?"}, {{20, 3, 60}},
-                            [](FakeConsole& f) {
-                                if (f.typed[{20, 3}] == "STOP SYSTEM") f.show("stopped");
-                            }, 20, 3};
-    c.panels["stopped"] = {{"SYS-5677 STOP SYSTEM command has completed."}, {}, nullptr};
-    c.panels.at("menu").enter = nullptr;
-    c.show("19.0");
-}
-
-}  // namespace
-
 TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
 {
     // Sys Req and console mode before the command is typed, then SYS-5677
     // from the console's message log.
     for (const ReleaseDefinition& d : releases()) {
         CAPTURE(d.id);
+        if (d.cspType == "microcode") {
+            // Sys Req takes effect at Enter, and STOP SYSTEM is typed in console mode.
+            std::vector<std::string> texts;
+            for (const Step& s : d.shutdown) texts.push_back(s.text);
+            CHECK(texts == std::vector<std::string>{"SysReq", "Enter", "CONSOLE", "STOP SYSTEM", "Enter", "5676",
+                                                    "5677", ""});
+            CHECK(d.shutdown[6].kind == StepKind::ReadMessages);
+            CHECK(d.shutdown.back().kind == StepKind::PowerOff);
+            continue;
+        }
         REQUIRE(d.shutdown.size() == 7);
         CHECK(d.shutdown[0].kind == StepKind::Send);
         CHECK(d.shutdown[0].text == "SysReq");
@@ -948,298 +917,5 @@ TEST_CASE("release definitions: the shutdown reads SYS-5677 in console mode")
         CHECK(d.shutdown[5].kind == StepKind::ReadMessages);
         CHECK(d.shutdown[5].text == "5677");
         CHECK(d.shutdown[6].kind == StepKind::PowerOff);
-    }
-}
-
-TEST_CASE("step engine: the shutdown presses Enter when the message light is on, not before")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    d.expectedMessages = {"SYS-5676", "SYS-5677"};
-    d.steps.clear();
-    d.successCheck.clear();
-    d.shutdown = findRelease("r5")->shutdown;
-    d.shutdown.erase(d.shutdown.begin());   // the fake is in console mode
-    int presses = 0;
-    c.panels["console"] = {{"SYSTEM    CONSOLE"}, {{23, 6, 60}}, [](FakeConsole& f) {
-                               // A job still has to end: the light comes on late.
-                               f.lightAt = f.clock + 40;
-                               f.show("stopping");
-                           }, 23, 6};
-    c.panels["stopping"] = {{"SYSTEM    CONSOLE", "SYS-5676 STOP SYSTEM command in progress"}, {{23, 6, 60}},
-                            [&presses](FakeConsole& f) {
-                                ++presses;
-                                if (!f.messageWaiting()) return;
-                                f.lightAt = -1;
-                                f.show("stopped");
-                            }, 23, 6};
-    c.panels["stopped"] = {{"SYSTEM    CONSOLE", "SYS-5677 STOP SYSTEM command has completed"}, {}, nullptr};
-    c.show("console");
-    SUBCASE("the message arrives after 40 s")
-    {
-        InstallEngine engine(d, c, {});
-        const InstallFailure f = engine.run();
-        CHECK_MESSAGE(!f.failed, f.step << ": " << f.reason);
-        CHECK(presses == 1);
-        CHECK(c.log.back() == "power off");
-    }
-    SUBCASE("it never arrives: the step gives up")
-    {
-        c.panels["console"].enter = [](FakeConsole& f) { f.show("stopping"); };
-        InstallEngine engine(d, c, {});
-        const InstallFailure f = engine.run();
-        CHECK(f.failed);
-        CHECK(f.reason == "timed out after 300s");
-        CHECK(presses == 0);
-    }
-}
-
-TEST_CASE("step engine: licensed programs are marked, their diskettes inserted, and the machine powered off")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    // Leaving the member menu starts the apply.
-    c.panels["menu"].rows.push_back("x");
-    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    InstallEngine engine(d, c, volumes);
-    const InstallFailure f = engine.run();
-    INFO(f.step << ": " << f.reason << "\n" << f.screen);
-    CHECK_FALSE(f.failed);
-    const std::vector<std::string> want = {"type +",          "key Enter", "key Enter", "insert /m/u1.img",
-                                           "type 0",          "key Enter", "insert /m/u2.img", "type 0",
-                                           "key Enter",       "type 1",    "key Enter", "type STOP SYSTEM",
-                                           "key Enter",       "power off"};
-    CHECK(c.log == want);
-    CHECK(engine.installedPrograms() == std::vector<std::string>{"Utilities"});
-}
-
-TEST_CASE("step engine: a licensed program SSP never reports installed fails the installation")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-    c.panels["eov"].rows[2] = "";
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    const InstallFailure f = InstallEngine(d, c, volumes).run();
-    REQUIRE(f.failed);
-    CHECK(f.reason == "Utilities: SSP never reported 'SEU has been installed'");
-}
-
-TEST_CASE("step engine: SSP trying the wrong diskette first (SYS-1493) gets the requested one and option 0")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    d.expectedMessages.push_back("SYS-1493");
-    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-    c.panels["ask1"].rows[2] = "SYS-1493  Options (0123 )";
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    const InstallFailure f = InstallEngine(d, c, volumes).run();
-    INFO(f.step << ": " << f.reason);
-    CHECK_FALSE(f.failed);
-    REQUIRE(c.log.size() > 4);
-    CHECK(c.log[3] == "insert /m/u1.img");
-    CHECK(c.log[4] == "type 0");
-}
-
-TEST_CASE("step engine: a diskette SSP keeps refusing stops the installation")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    d.expectedMessages.push_back("SYS-1494");
-    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-    // Every answer brings the same refusal back, on a fresh screen.
-    c.panels["ask1"].rows[2] = "SYS-1494  Options ( 123 )";
-    c.panels["ask1"].enter = [](FakeConsole& f) {
-        f.panels["ask1"].rows.push_back("again");
-        f.show("ask1");
-    };
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    const InstallFailure f = InstallEngine(d, c, volumes).run();
-    REQUIRE(f.failed);
-    CHECK(f.reason == "SSP still refuses volume 5727-UT6, 1 after 4 answers (SYS-1494)");
-}
-
-TEST_CASE("step engine: a release's licensed program CNFIGSSP never offers stops the installation")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    d.programs.push_back({"Query", {"Query/36 ."}, {}, "", ""});
-    const std::map<std::string, std::string> volumes = {{"01", "/m/01.img"}};
-    const InstallFailure f = InstallEngine(d, c, volumes).run();
-    REQUIRE(f.failed);
-    CHECK(f.reason == "CNFIGSSP never offered Query");
-}
-
-TEST_CASE("step engine: SSP sitting on an answered diskette request stops the installation")
-{
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    scriptPrograms(c, d);
-    d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-    c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-    c.panels["ask1"].enter = nullptr;   // the answer changes nothing
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    const InstallFailure f = InstallEngine(d, c, volumes).run();
-    REQUIRE(f.failed);
-    CHECK(f.reason == "SSP did not go on after SYS-3725 was answered for volume 5727-UT6, 1 (300 s)");
-}
-
-TEST_CASE("step engine: only a declared damage symptom is gone past, and it is reported")
-{
-    auto build = [](FakeConsole& c, ReleaseDefinition& d) {
-        d = engineRelease();
-        scriptPrograms(c, d);
-        d.steps.insert(d.steps.begin() + 2, {StepKind::Send, "Enter", "", 0, ""});
-        c.panels["menu"].enter = [](FakeConsole& f) { f.show("ask1"); };
-        c.panels["ask1"].rows.push_back("SYS-5542 #CPML--MIC number 5676 not found in MSG1");
-    };
-    const std::map<std::string, std::string> volumes = {
-        {"01", "/m/01.img"}, {"5727-UT6, 1", "/m/u1.img"}, {"5727-UT6, 2", "/m/u2.img"}};
-    {
-        FakeConsole c;
-        ReleaseDefinition d;
-        build(c, d);
-        const InstallFailure f = InstallEngine(d, c, volumes).run();
-        REQUIRE(f.failed);
-        CHECK(f.reason == "SSP reported SYS-5542, which this installation does not expect");
-    }
-    {
-        FakeConsole c;
-        ReleaseDefinition d;
-        build(c, d);
-        d.knownDamage = {{"01", "SYS-5542", "MIC number 5676 not found", "its text is lost"}};
-        InstallEngine engine(d, c, volumes);
-        const InstallFailure f = engine.run();
-        INFO(f.reason);
-        CHECK_FALSE(f.failed);
-        REQUIRE(engine.workarounds().size() == 1);
-        CHECK(engine.workarounds()[0] ==
-              "SYS-5542 (MIC number 5676 not found) went past: volume 01 is damaged; its text is lost");
-    }
-    {
-        // The same message with another text is still an error.
-        FakeConsole c;
-        ReleaseDefinition d;
-        build(c, d);
-        d.knownDamage = {{"01", "SYS-5542", "MIC number 1234 not found", "its text is lost"}};
-        const InstallFailure f = InstallEngine(d, c, volumes).run();
-        CHECK(f.failed);
-    }
-}
-
-TEST_CASE("step engine: a question in the rolling display is answered once, while it is the last line written")
-{
-    // Release 1 and 2 BLDLIBR ask "Do you wish to install the SEU format
-    // source members?" in the Input-Output display.  The answered line stays
-    // on the screen as later output rolls it up; it must not be answered
-    // again.
-    FakeConsole c;
-    ReleaseDefinition d = engineRelease();
-    d.steps = {{StepKind::WaitScreen, "BLDLIBR", "", 60, ""}, {StepKind::WaitScreen, "RPG --Insert", "", 60, ""}};
-    d.successCheck.clear();
-    d.responders = {{"install the SEU format source members", "Enter", "Y", true}};
-    const std::string q = " Do you wish to install the SEU format source members? Enter 'Y' or 'N'.";
-    c.panels["q"] = {{" BLDLIBR procedure is running", q}, {{23, 3, 60}}, [](FakeConsole& f) {
-                         if (f.typed[{23, 3}] == "Y") f.show("rolled");
-                     }, 23, 3};
-    c.panels["rolled"] = {{" BLDLIBR procedure is running", q, " BLDLIBR procedure is running",
-                           "RPG --Insert diskette containing this program product."},
-                          {{23, 3, 60}},
-                          nullptr,
-                          23,
-                          3};
-    c.show("q");
-    const InstallFailure f = InstallEngine(d, c, kVolumes).run();
-    INFO(f.step << ": " << f.reason << "\n" << f.screen);
-    CHECK_FALSE(f.failed);
-    CHECK(std::count(c.log.begin(), c.log.end(), "type Y") == 1);
-    CHECK(c.current == "rolled");
-}
-
-TEST_CASE("step engine: cancelled in every kind of wait, it ends at once and is no failure")
-{
-    // Cancel when the engine first pauses while the named panel shows.
-    struct Cancelling : FakeConsole {
-        host::CancellationToken token;
-        std::string at;
-        double cancelledAt = -1;
-        std::vector<std::string> steps;
-        void pause(int milliseconds) override
-        {
-            if (cancelledAt < 0 && current == at) {
-                cancelledAt = clock;
-                token.cancel();
-            }
-            FakeConsole::pause(milliseconds);
-        }
-        void step(int number, int count, const std::string& text) override
-        {
-            steps.push_back(std::to_string(number) + "/" + std::to_string(count) + " " + text);
-        }
-    };
-    ReleaseDefinition d = engineRelease();
-    d.steps[0].what = "generation";
-    auto run = [&d](Cancelling& c) {
-        InstallEngine engine(d, c, kVolumes);
-        engine.setCancellation(&c.token);
-        const InstallFailure f = engine.run();
-        CHECK(f.cancelled);
-        CHECK_FALSE(f.failed);
-        CHECK(f.reason.empty());
-        CHECK(c.clock - c.cancelledAt <= InstallEngine::kPollMilliseconds / 1000.0);
-        return f;
-    };
-    for (const char* panel : {"gen", "messages", "ask02", "ask05", "signon", "warning", "main", "status"}) {
-        CAPTURE(panel);
-        Cancelling c;
-        scriptInstallation(c);
-        c.at = panel;
-        run(c);
-        CHECK(c.current == panel);   // no key after the cancellation
-    }
-    {
-        // WaitStopped, with SSP running on for ever.
-        Cancelling c;
-        scriptInstallation(c);
-        c.panels["ask05"].enter = [](FakeConsole& f) { f.show("done"); };
-        c.at = "done";
-        CHECK(run(c).step.find("step 6 of 16") == 0);
-        CHECK(c.steps.front() == "1/16 generation");
-        CHECK(c.steps.back() == "6/16 ");
-    }
-    {
-        // Waiting for W1 to invite input.
-        Cancelling c;
-        scriptInstallation(c);
-        c.busyUntil = 1e9;
-        c.at = "gen";
-        run(c);
-    }
-    {
-        // Set before the first step: nothing is pressed or inserted.
-        FakeConsole c;
-        scriptInstallation(c);
-        host::CancellationToken token;
-        token.cancel();
-        InstallEngine engine(d, c, kVolumes);
-        engine.setCancellation(&token);
-        const InstallFailure f = engine.run();
-        CHECK(f.cancelled);
-        CHECK(c.log.empty());
     }
 }

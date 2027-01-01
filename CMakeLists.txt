@@ -425,7 +425,9 @@ endif()
 add_executable(sim36_tests
     tests/Advanced36OnlyTests.cpp
     tests/AssistTests.cpp
+    tests/AutoInstallCspTests.cpp
     tests/AutoInstallTests.cpp
+    tests/InstallEngineTests.cpp
     tests/BasicNumberTests.cpp
     tests/main.cpp
     tests/GuiListTests.cpp
@@ -621,6 +623,13 @@ if(Python3_Interpreter_FOUND)
                    COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
     set_tests_properties(autoinstall_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 3600 LABELS media
         ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>")
+    # The same on the microcode CSP, then a plain IPL of the saved
+    # configuration in a new process.  Also needs the 5362 ROS, 8264791.bin, in
+    # that folder; the base SSP takes some 12 minutes.
+    sim36_add_test(NAME autoinstall_csp_offline BINDS_PORTS
+                   COMMAND sh ${CMAKE_SOURCE_DIR}/test/autoinstall-offline.sh)
+    set_tests_properties(autoinstall_csp_offline PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 7200 LABELS "firmware;slow"
+        ENVIRONMENT "SIM36=$<TARGET_FILE:sim36>;SIM36_AUTOINSTALL_RELEASE=r5.1-csp")
     # The IPL ROS files extracted from a local copy of the bitsavers files;
     # skipped without SIM36_FIRMWARE_MEDIA.
     add_test(NAME firmware_local COMMAND sh ${CMAKE_SOURCE_DIR}/test/firmware-local.sh)

@@ -63,7 +63,7 @@ bool As36ControlStorageProcessor::ownershipCheck(const std::string& what, const 
         if (pendingMachineCheck_.empty()) pendingMachineCheck_ = reason;
     } else {
         ownerCheckStopped_ = true;
-        if (msp_ != nullptr) msp_->halt(reason);
+        if (msp_ != nullptr) msp_->haltAtCheck(reason);
     }
     return false;
 }
@@ -245,7 +245,7 @@ bool As36ControlStorageProcessor::dispatchAtHostBoundary(const std::string& call
         check.swap(pendingMachineCheck_);
         abandonSupervisorContext(call);
         trace_.csp("{}", check);
-        if (msp_ != nullptr) msp_->halt(check);
+        if (msp_ != nullptr) msp_->haltAtCheck(check);
         ownerCheckStopped_ = true;
         return false;
     }
@@ -274,7 +274,7 @@ bool As36ControlStorageProcessor::prepareResumeFromIdle(const std::string& call)
     if (!pendingMachineCheck_.empty()) {
         std::string check;
         check.swap(pendingMachineCheck_);
-        if (msp_ != nullptr) msp_->halt(check);
+        if (msp_ != nullptr) msp_->haltAtCheck(check);
         ownerCheckStopped_ = true;
         return false;
     }

@@ -181,6 +181,9 @@ public:
     // other commands do not.  So a display reset itself 2.6 to 2.8 s after
     // the last poll.
     void lineTime(uint64_t now) override;
+    // The polls answered busy after a Write Activate's data: one with
+    // status bit 20 on and one with it off, in either order.
+    static constexpr int kStoreBusyPolls = 2;
     // The check period, guest time in tenths of a nanosecond: 200 ms.
     static constexpr uint64_t kLineCheckPeriod = 2000000000ULL;
     // Quiet checks allowed after a poll.
@@ -327,8 +330,8 @@ private:
     uint8_t mode_ = 0;
     // Set Mode received since power-on or Reset: polls get two frames.
     bool modeSet_ = false;
-    // A Write Activate's data is being stored: the next poll sees busy.
-    bool busyNext_ = false;
+    // The polls still to be answered busy after a Write Activate's data.
+    int busyPolls_ = 0;
     // The last write command, whose data a Write Activate brings.
     uint8_t lastWrite_ = 0;
     uint8_t exception_ = kExceptionPowerOn;

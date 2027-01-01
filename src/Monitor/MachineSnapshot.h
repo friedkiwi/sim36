@@ -81,7 +81,9 @@ public:
     //     keeps them (storage::DisketteBackend::Memory).
     // 56: the communications line card's record, on a machine that has one.
     // 57: the block of a text screen's copy, move or delete.
-    static constexpr int kVersion = 57;
+    // 58: the diskette card's stopped latch.
+    // 59: the twinax display station's busy polls after a Write Activate.
+    static constexpr int kVersion = 59;
     static constexpr int kFirstIndexedVersion = 44;
 
     // The sections, in the order a save writes them.  `runtime.native` or

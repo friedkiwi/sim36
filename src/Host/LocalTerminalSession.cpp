@@ -24,6 +24,7 @@ void LocalTerminalSession::attachTerminal(Terminal terminal)
 {
     std::lock_guard<std::recursive_mutex> lock(terminalGate_);
     terminal_ = std::move(terminal);
+    attached_ = terminal_.record != nullptr;
     const Terminal now = terminal_;
     std::deque<WorkstationRecord> held;
     held.swap(held_);
@@ -35,6 +36,7 @@ void LocalTerminalSession::attachTerminal(Terminal terminal)
 void LocalTerminalSession::detachTerminal()
 {
     std::lock_guard<std::recursive_mutex> lock(terminalGate_);
+    attached_ = false;
     terminal_ = {};
 }
 
@@ -42,12 +44,6 @@ void LocalTerminalSession::dropHeld()
 {
     std::lock_guard<std::recursive_mutex> lock(terminalGate_);
     held_.clear();
-}
-
-bool LocalTerminalSession::answersInSend() const
-{
-    std::lock_guard<std::recursive_mutex> lock(terminalGate_);
-    return !closed_ && terminal_.record != nullptr;
 }
 
 bool LocalTerminalSession::submit(const WorkstationRecord& record)

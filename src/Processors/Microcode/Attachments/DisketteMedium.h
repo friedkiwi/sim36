@@ -11,7 +11,8 @@
 // own layout on the image, and holds any other in memory until the whole
 // diskette is in the new layout and the image can be rewritten.  The data
 // mark of a sector is the medium's too (deletedMark): a flat image file has
-// none, so its marks last while the diskette is in the drive.
+// none, so its deleted labels get theirs at insertion and a mark written
+// lasts while the diskette is in the drive.
 //
 // In the card's diagnostic wrap (CA 80) the drive is not used: the data
 // loop back through the card, so what the diagnostics format, write and
@@ -53,6 +54,10 @@ public:
     bool present() const;
     bool writeProtected() const;
     bool twoSided() const;
+
+    // The controller asks the drive for something (not in the wrap, which
+    // never reaches it).
+    void noteRequest();
 
     // The first ID on physical track (cylinder, head) in rotation order,
     // the one a read ID finds.  False on a track with none.

@@ -145,7 +145,7 @@ jobs:
           else
             skip='e2e-nightly'
           fi
-          ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE "$skip"
+          ctest --preset linux --timeout 120 -E '^autoinstall_(csp_)?offline$' -LE "$skip"
       - name: Remove the volume-gate media and volumes
         if: always()
         run: rm -rf "$RUNNER_TEMP/autoinstall-cache" build/linux/autoinstall-volumes
@@ -207,7 +207,7 @@ jobs:
       - name: Test
         # No media are fetched and no volume is attached: the gates that need
         # them skip (exit 77); the autoinstall fixtures and e2e tiers are left out.
-        run: ctest --preset linux --timeout 120 -E '^autoinstall_offline$' -LE 'autoinstall|e2e'
+        run: ctest --preset linux --timeout 120 -E '^autoinstall_(csp_)?offline$' -LE 'autoinstall|e2e'
 
   linux-sanitizers:
     # AddressSanitizer and UndefinedBehaviorSanitizer over the unit tests and

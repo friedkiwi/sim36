@@ -14,7 +14,10 @@
 #include <string>
 #include <vector>
 
+#include "Devices/MediaSet.h"
 #include "Devices/VirtualDiskette.h"
+#include "Install/ImageDisk.h"
+#include "Processors/Microcode/Attachments/DisketteMedium.h"
 #include "Storage/DisketteBackend.h"
 
 using namespace sim36;
@@ -125,10 +128,12 @@ TEST_CASE("diskette D1: a deleted label on head 0 ends the read 44 with the addr
     ImageFile file(releaseTwoLabels(128, kEightInch2d1024));
     Drive drive(file);
 
+    CHECK(drive.diskette.drive().requests() == 0);
     // The live labels read as before.
     CHECK(drive.read(DisketteIoBlock::kCommandReadData, 0, 15, 0, 0) == 0x40);
     CHECK(drive.at(0) == 0xC8);
     CHECK(drive.next() == std::vector<int>{0, 0, 16});
+    CHECK(drive.diskette.drive().requests() == 1);
 
     // Record 16 carries the mark: nothing is read, completion 44, the next
     // address is the first record of head 1 and the residual is X less the
@@ -182,4 +187,114 @@ TEST_CASE("diskette D1: 5 1/4-inch media record their deleted labels without the
     CHECK(drive.read(DisketteIoBlock::kCommandReadData, 0, 16, 0, 0) == 0x40);
     CHECK(drive.at(0) == kD);
     CHECK(drive.next() == std::vector<int>{0, 0, 17});
+}
+
+// ---- The same rule for the microcode CSP's diskette card
+
+namespace {
+
+using processors::microcode::DisketteMedium;
+
+// The drive as the card's controller sees it.
+struct CardDrive
+{
+    devices::DisketteDrive drive;
+    DisketteMedium medium{&drive};
+
+    explicit CardDrive(const ImageFile& image)
+    {
+        std::string why;
+        auto d = DisketteBackend::open(image.path.string(), false, why);
+        REQUIRE_MESSAGE(d != nullptr, why);
+        drive.insert(std::move(d));
+    }
+    static DisketteMedium::SectorId id(int c, int h, int r, int bytes)
+    {
+        return {static_cast<uint8_t>(c), static_cast<uint8_t>(h), static_cast<uint8_t>(r), DisketteMedium::sizeCode(bytes)};
+    }
+    bool deleted(int c, int h, int r, int bytes)
+    {
+        std::vector<uint8_t> out;
+        bool mark = false;
+        REQUIRE(medium.read(c, h, id(c, h, r, bytes), out, mark));
+        return mark;
+    }
+    void write(int h, int r, int bytes, uint8_t fill, bool mark)
+    {
+        const std::vector<uint8_t> data(static_cast<std::size_t>(bytes), fill);
+        REQUIRE(medium.write(0, h, id(0, h, r, bytes), data.data(), data.size(), mark) ==
+                DisketteMedium::WriteResult::Written);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("diskette card: the deleted labels of a flat 8-inch image have the deleted-data mark")
+{
+    std::vector<uint8_t> img = releaseTwoLabels(128, kEightInch2d1024);
+    img[26 * 128 + 26 * 256] = kD;   // a data sector that starts with 'D'
+    ImageFile file(img);
+    CardDrive d(file);
+    CHECK_FALSE(d.deleted(0, 0, 7, 128));    // VOL1
+    CHECK_FALSE(d.deleted(0, 0, 15, 128));   // HDR1
+    CHECK(d.deleted(0, 0, 16, 128));
+    CHECK(d.deleted(0, 1, 1, 256));
+    CHECK(d.deleted(0, 1, 26, 256));
+    CHECK_FALSE(d.deleted(1, 0, 1, 1024));
+
+    // 5 1/4-inch media record them without it.
+    ImageFile five(releaseTwoLabels(256, kFiveInch2d1024));
+    CardDrive f(five);
+    CHECK_FALSE(f.deleted(0, 0, 16, 256));
+    CHECK_FALSE(f.deleted(0, 1, 1, 256));
+}
+
+TEST_CASE("diskette card: an ImageDisk capture has its own marks, whatever its labels start with")
+{
+    const std::vector<uint8_t> img = releaseTwoLabels(128, kEightInch2d1024);
+    std::vector<install::ImageDiskTrack> tracks;
+    std::size_t at = 0;
+    for (int c = 0; c < 77; ++c)
+        for (int h = 0; h < 2; ++h) {
+            install::ImageDiskTrack t;
+            t.cylinder = c;
+            t.head = h;
+            t.mfm = c != 0 || h != 0;
+            const std::size_t bytes = c == 0 ? (h == 0 ? 128 : 256) : 1024;
+            for (int r = 1; r <= (c == 0 ? 26 : 8); ++r, at += bytes) {
+                // Only record 17 of head 0, and an HDR1, carry the mark.
+                const bool mark = c == 0 && h == 0 && (r == 17 || r == 9);
+                const auto from = img.begin() + static_cast<std::ptrdiff_t>(at);
+                t.sectors.push_back({c, h, r, mark, {from, from + static_cast<std::ptrdiff_t>(bytes)}});
+            }
+            tracks.push_back(std::move(t));
+        }
+    ImageFile file(install::ImageDisk::fromTracks("IMD 1.18: test\r\n", tracks));
+    CardDrive d(file);
+    REQUIRE(d.drive.medium()->isCapture());
+    CHECK_FALSE(d.deleted(0, 0, 16, 128));
+    CHECK(d.deleted(0, 0, 17, 128));
+    CHECK(d.deleted(0, 0, 9, 128));
+    CHECK_FALSE(d.deleted(0, 1, 1, 256));
+}
+
+TEST_CASE("diskette card: a label the guest writes keeps the mark it was written with, also over a checkpoint")
+{
+    ImageFile file(releaseTwoLabels(128, kEightInch2d1024));
+    processors::microcode::CspArchive w;
+    {
+        CardDrive d(file);
+        d.write(0, 16, 128, kD, false);     // 'D' recorded as normal data
+        d.write(0, 15, 128, 0x40, true);    // a deleted record with no 'D'
+        CHECK_FALSE(d.deleted(0, 0, 16, 128));
+        CHECK(d.deleted(0, 0, 15, 128));
+        d.medium.checkpoint(w);
+    }
+    CardDrive d(file);
+    CHECK(d.deleted(0, 0, 16, 128));        // the image alone has no marks
+    processors::microcode::CspArchive r(w.bytes());
+    d.medium.checkpoint(r);
+    CHECK_FALSE(d.deleted(0, 0, 16, 128));
+    CHECK(d.deleted(0, 0, 15, 128));
+    CHECK(d.deleted(0, 0, 17, 128));
 }

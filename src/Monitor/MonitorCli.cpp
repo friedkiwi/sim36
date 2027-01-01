@@ -1475,8 +1475,13 @@ std::optional<PanelState> MonitorCli::panelState()
         state.function = panel.function();
         state.key = panel.key() == Key::Normal ? "normal" : panel.key() == Key::Service ? "service" : "manual";
         state.display = panel.shown(static_cast<uint16_t>(m_.config.iplOption));
-        state.lights = {lights.programCheckLight(), lights.systemInUseLight(), lights.consoleCheckLight(),
-                        lights.powerOffRequested()};
+        // As the card's program lights them: a check with its code on the
+        // display, which a processor wait shows as well.
+        using processors::microcode::CspStop;
+        const CspStop stop = mc->state().stop;
+        const bool program = stop == CspStop::ProgramCheckLight;
+        const bool processor = stop == CspStop::ProcessorCheckHalt || stop == CspStop::NestedMachineCheck;
+        state.lights = {lights.consoleCheckLight(), program, processor, program || processor || stop == CspStop::Wait};
     }
     return state;
 }

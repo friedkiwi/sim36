@@ -3,7 +3,9 @@ name: autoinstall
 # Installs every SSP release whose definition (src/Install/Releases.cpp) says
 # `works`, from a fresh `create`d disk to its success check.  A release whose
 # status is `blocked` is listed as skipped in the job summary; flipping it to
-# `works` adds it to the matrix with no change here.
+# `works` adds it to the matrix with no change here.  A pull request installs
+# only the latest release, on both CSPs (PR_RELEASES); the weekly run and a
+# manual one install all.
 #
 # The media come from bitsavers.  They are licensed IBM software: this
 # workflow never uploads a disk, diskette or downloaded file, as an artifact or
@@ -13,7 +15,8 @@ on:
   schedule:
     # Weekly, Monday 04:17 UTC.  A full run is one build plus, per release,
     # about a minute for SSP and up to about ten for the licensed programs
-    # (5.1 with all of them takes ~6 minutes); weekly keeps the load on
+    # (5.1 with all of them takes ~6 minutes).  A `-csp` release takes some
+    # 12 minutes for SSP alone on the development machine.  Weekly keeps the load on
     # bitsavers to one download of each file a week.
     - cron: '17 4 * * 1'
   workflow_dispatch:
@@ -23,7 +26,9 @@ on:
       - 'src/Devices/**'
       - 'src/Monitor/**'
       - 'src/Install/**'
+      - 'src/Firmware/**'
       - 'src/Host/HttpDownload.*'
+      - 'test/autoinstall-saved-ipl.sh'
       - '.github/workflows/autoinstall.yml'
 
 permissions:
@@ -35,6 +40,7 @@ concurrency:
 
 env:
   VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-bincache,readwrite"
+  PR_RELEASES: r5.1 r5.1-csp
 
 jobs:
   build:
@@ -78,16 +84,22 @@ jobs:
         run: |
           echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
           printf 'autoinstall list\nquit\n' | ./build/linux/sim36 -c "$RUNNER_TEMP/quiet.sim" > "$RUNNER_TEMP/list.txt"
-          # Rows look like "r5.1 | <title> | works" or "... | blocked: <item>".
-          awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); gsub(/ +$/, "", $3); print $1 "\t" $3 }' \
-            "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.tsv"
-          works=$(awk -F'\t' '$2 == "works" { print $1 }' "$RUNNER_TEMP/releases.tsv")
+          # Rows look like "r5.1 | <title> | 16 installed, 8 skipped".
+          awk -F' [|] ' 'NF >= 3 && $1 !~ /^(sim36> )?id *$/ { sub(/^sim36> /, "", $1); gsub(/ +$/, "", $1); print $1 }' \
+            "$RUNNER_TEMP/list.txt" > "$RUNNER_TEMP/releases.txt"
+          works=$(cat "$RUNNER_TEMP/releases.txt")
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            works=$(printf '%s\n' $works | awk -v keep=" $PR_RELEASES " 'index(keep, " " $1 " ")')
+          fi
           {
             echo '### Releases'
             echo
             echo '| id | status |'
             echo '|---|---|'
-            awk -F'\t' '{ s = ($2 == "works") ? "installed below" : "skipped: " $2; print "| `" $1 "` | " s " |" }' "$RUNNER_TEMP/releases.tsv"
+            awk -v run=" $(echo $works) " '{
+              s = index(run, " " $1 " ") ? "installed below" : "not on pull requests"
+              print "| `" $1 "` | " s " |"
+            }' "$RUNNER_TEMP/releases.txt"
           } >> "$GITHUB_STEP_SUMMARY"
           # The cache key is the SHA-256 pins of every file the matrix needs,
           # plus the ISO week: the media are fetched afresh once a week, so
@@ -137,12 +149,19 @@ jobs:
     needs: build
     if: needs.build.outputs.count != '0'
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    # A `-csp` release: 12 minutes for the base SSP on the development
+    # machine, twice that assumed here, and the rest for licensed programs.
+    timeout-minutes: ${{ endsWith(matrix.release, '-csp') && 150 || 60 }}
     strategy:
       fail-fast: false
       matrix:
         release: ${{ fromJSON(needs.build.outputs.releases) }}
+    env:
+      INSTALL_SECONDS: ${{ endsWith(matrix.release, '-csp') && 7200 || 3000 }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: autoinstall-sim36
@@ -157,15 +176,23 @@ jobs:
       - name: autoinstall ${{ matrix.release }}
         run: |
           chmod +x bin/sim36
+          # The 5362 ROS goes from the cache to a folder removed below.
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/data" >> "$GITHUB_ENV"
+          export XDG_DATA_HOME="$RUNNER_TEMP/data"
+          echo 'set terminal multiplex off' > "$RUNNER_TEMP/quiet.sim"
+          size=$(printf 'autoinstall media %s\nquit\n' '${{ matrix.release }}' | bin/sim36 -c "$RUNNER_TEMP/quiet.sim" |
+            sed -n 's/^disk size: \([0-9]*M\).*/\1/p')
+          test -n "$size"
           cat > "$RUNNER_TEMP/run.sim" <<EOF
           set autoinstall cache $RUNNER_TEMP/autoinstall-cache
-          create disk0 $RUNNER_TEMP/disk.img 200M
+          create disk0 $RUNNER_TEMP/disk.img $size
           autoinstall ${{ matrix.release }} --yes --offline --verbose --check
+          save config $RUNNER_TEMP/saved.sim
           quit
           EOF
           start=$(date +%s)
           set +e
-          timeout 3000 bin/sim36 -s "$RUNNER_TEMP/run.sim" > "$RUNNER_TEMP/autoinstall.txt" 2>&1
+          timeout "$INSTALL_SECONDS" bin/sim36 -s "$RUNNER_TEMP/run.sim" > "$RUNNER_TEMP/autoinstall.txt" 2>&1
           rc=$?
           set -e
           seconds=$(( $(date +%s) - start ))
@@ -178,7 +205,13 @@ jobs:
           fi
           echo "| \`${{ matrix.release }}\` | FAILED (exit $rc) | ${seconds} s |" >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: A plain IPL of the saved configuration reaches the sign-on
+        # A disk does not record its CSP, and the microcode never parks for
+        # `wait idle`.  The script prints no guest screen.
+        if: endsWith(matrix.release, '-csp')
+        run: SIM36=bin/sim36 sh test/autoinstall-saved-ipl.sh "$RUNNER_TEMP/saved.sim"
       - name: A plain IPL of the disk runs as the model it was installed on
+        if: ${{ !endsWith(matrix.release, '-csp') }}
         run: |
           model=$(sed -n 's/^autoinstall: IPL from volume .* (model \(.*\))$/\1/p' "$RUNNER_TEMP/autoinstall.txt" | head -1)
           cat > "$RUNNER_TEMP/ipl.sim" <<EOF
@@ -194,7 +227,7 @@ jobs:
           grep -q "machine model $model:" "$RUNNER_TEMP/ipl.txt" && grep -q 'chosen by *disk:' "$RUNNER_TEMP/ipl.txt"
       - name: Remove the media and the disk
         if: always()
-        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/disk.img"
+        run: rm -rf "$RUNNER_TEMP/autoinstall-cache" "$RUNNER_TEMP/data" "$RUNNER_TEMP/disk.img"
       - name: Upload SIM/36's text output
         # Text only: the failed step, W1's screen and the console log.  No
         # disk, diskette, media or panic dump (which holds main storage).

@@ -77,7 +77,8 @@ void TwinaxDisplayHost::takeInput()
         if (r.data.size() >= 3 && Station::aidCodes(r.data[2], codes)) {
             std::vector<uint8_t> keys;
             if (operatorError(station_)) Station::keyCodes("reset", keys);
-            const std::vector<uint8_t> typed = keysForInput(station_, shownFields_, contents(station_, r.data), r.data[2]);
+            const std::vector<uint8_t> typed =
+                keysForInput(station_, shownFields_, contents(station_, r.data, shownFields_), r.data[2]);
             keys.insert(keys.end(), typed.begin(), typed.end());
             station_.pressKeys(keys);
             inputRecords_++;
@@ -219,10 +220,21 @@ TwinaxDisplayHost::Fields TwinaxDisplayHost::currentFields()
     return field.length > 0 ? Fields{field} : Fields{};
 }
 
-std::vector<TwinaxDisplayHost::Content> TwinaxDisplayHost::contents(const Station& station, const std::vector<uint8_t>& record)
+std::vector<TwinaxDisplayHost::Content> TwinaxDisplayHost::contents(const Station& station, const std::vector<uint8_t>& record,
+                                                                    const Fields& fields)
 {
     std::vector<Content> out;
     std::size_t i = 3;
+    if (record.size() > i && record[i] != ds::kSetBufferAddress) {
+        for (const InputField& f : fields) {
+            const std::size_t end = i + static_cast<std::size_t>(f.length);
+            if (end > record.size()) break;
+            out.push_back({f.start, {record.begin() + static_cast<std::ptrdiff_t>(i),
+                                     record.begin() + static_cast<std::ptrdiff_t>(end)}});
+            i = end;
+        }
+        return out;
+    }
     while (i + 2 < record.size() && record[i] == ds::kSetBufferAddress) {
         Content c;
         c.start = (record[i + 1] - 1) * station.rowLength() + record[i + 2] - 1;
