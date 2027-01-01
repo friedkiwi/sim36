@@ -9,6 +9,7 @@
 // those parts to them ("needs <part>").  No IBM code.
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <set>
@@ -1274,7 +1275,7 @@ TEST_CASE("csp: word forms ignore the BAR (I-28)")
 
 // ==== levels and interrupts (02 §3, §5.1, §6.4) ===================================================
 
-TEST_CASE("csp: an interrupt enters the highest requesting level at its MAR (P-08, P-09, P-20)")
+TEST_CASE("csp: an interrupt enters the requesting level of the highest priority, 1 before 5, at its MAR (P-08, P-09, P-20)")
 {
     Rig rig;
     rig.state.interruptsEnabled = true;
@@ -1287,10 +1288,63 @@ TEST_CASE("csp: an interrupt enters the highest requesting level at its MAR (P-0
     rig.state.request[4] = true;
     rig.regs().setMarValue(0x0100);
     REQUIRE(rig.core.step());
-    CHECK(rig.state.level == CspLevel::L4);
-    CHECK(rig.regs().lsr(0x2C) == 0x0501);
+    CHECK(rig.state.level == CspLevel::L1);
+    CHECK(rig.regs().lsr(0x0C) == 0x0401);
+    CHECK(rig.regs().lsr(0x2C) == 0x0500);   // level 4 waits
     CHECK(rig.regs().lsr(0x08) == 0x0100);   // main did not run
-    CHECK(rig.regs().lsr(0x31) == 0x0002);   // level 4's r1 is LSR 31
+    CHECK(rig.regs().lsr(0x11) == 0x0001);   // level 1's r1 is LSR 11
+}
+
+TEST_CASE("csp: of every two levels the lower number interrupts the other, and never the reverse (P-08)")
+{
+    const uint8_t mar[] = {0x08, 0x0C, 0x0E, 0x28, 0x2C, 0x2E};
+    for (int running = 1; running <= 5; ++running) {
+        for (int asking = 1; asking <= 5; ++asking) {
+            if (asking == running) continue;
+            CAPTURE(running);
+            CAPTURE(asking);
+            Rig rig;
+            rig.state.interruptsEnabled = true;
+            rig.setLevel(static_cast<CspLevel>(running));
+            rig.state.request[running] = true;
+            rig.state.request[asking] = true;
+            rig.regs().setLsr(mar[running], 0x0100);
+            rig.regs().setLsr(mar[asking], 0x0200);
+            rig.load(0x0100, {0xA000});
+            rig.load(0x0200, {0xA000});
+            REQUIRE(rig.core.step());
+            CHECK(rig.state.level == static_cast<CspLevel>(std::min(running, asking)));
+        }
+    }
+}
+
+TEST_CASE("csp: a supervisor call waits for the timer's handler, which reads a pointer in two steps (P-08)")
+{
+    // Level 2 loads two words that level 5 rewrites.  It must get both old
+    // or both new.
+    Rig rig;
+    rig.state.interruptsEnabled = true;
+    rig.regs().setLsr(0x0E, 0x0300);                       // level 2
+    rig.regs().setLsr(0x2E, 0x0400);                       // level 5
+    rig.cs.setWord(0x0015, 0x1111);
+    rig.cs.setWord(0x0016, 0x2222);
+    rig.load(0x0100, {0xA000, 0xA000, 0xA000});
+    rig.load(0x0300, {0xE215, 0xE316, 0xA000});            // L r2,[15]; L r3,[16]
+    rig.load(0x0400, {0xE815, 0xE816, 0xB200});            // ST r0,[15]; ST r0,[16]; reset level 5
+    rig.regs().setMarValue(0x0100);
+    rig.state.request[2] = true;
+    REQUIRE(rig.core.step());
+    REQUIRE(rig.state.level == CspLevel::L2);
+    rig.state.request[5] = true;                           // the supervisor call, between the two loads
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L2);
+    CHECK(rig.regs().lsr(0x1A) == 0x1111);
+    CHECK(rig.regs().lsr(0x1B) == 0x2222);
+    rig.state.request[2] = false;                          // as level 2's own reset would
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::Main);
+    REQUIRE(rig.core.step());                              // now level 5
+    CHECK(rig.state.level == CspLevel::L5);
 }
 
 TEST_CASE("csp: the timer's interrupt raised by the clock tick is seen at that sample (P-26, P-30)")
@@ -1319,7 +1373,7 @@ TEST_CASE("csp: no interrupt between a prefix and its instruction, nor from a lo
     rig.state.interruptsEnabled = true;
     rig.setLevel(CspLevel::L3);
     rig.state.request[3] = true;
-    rig.state.request[2] = true;   // lower: waits
+    rig.state.request[4] = true;   // lower priority: waits
     rig.regs().setLsr(0x28, 0x0100);
     rig.load(0x0100, {0x3A05, 0xE6EA});
     rig.regs().setWr(2, 0x0100);
@@ -1355,16 +1409,19 @@ TEST_CASE("csp: a nested level returns to the level it interrupted (P-08, P-10)"
     rig.regs().setLsr(0x2E, 0x0400);   // level 5
     rig.load(0x0100, {0xA000});
     rig.load(0x0300, {0xA000, 0xA000});
-    rig.load(0x0400, {0xB200});
+    rig.load(0x0400, {0xA000, 0xA000});
     rig.regs().setMarValue(0x0100);
-    rig.state.request[2] = true;
-    REQUIRE(rig.core.step());
-    CHECK(rig.state.level == CspLevel::L2);
     rig.state.request[5] = true;
-    REQUIRE(rig.core.step());   // level 5 preempts level 2 and runs its reset
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L5);
+    rig.state.request[2] = true;
+    REQUIRE(rig.core.step());   // level 2 interrupts level 5
     CHECK(rig.state.level == CspLevel::L2);
-    CHECK(rig.regs().lsr(0x0E) == 0x0301);
+    CHECK(rig.regs().lsr(0x2E) == 0x0401);
     rig.state.request[2] = false;   // as level 2's own reset would
+    REQUIRE(rig.core.step());
+    CHECK(rig.state.level == CspLevel::L5);
+    rig.state.request[5] = false;
     REQUIRE(rig.core.step());
     CHECK(rig.state.level == CspLevel::Main);
 }

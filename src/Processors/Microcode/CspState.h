@@ -16,8 +16,9 @@
 
 namespace sim36::processors::microcode {
 
-// The operation levels.  A higher interrupt level preempts a lower one and
-// the main level; the machine-check level preempts everything.
+// The operation levels, in the order of their priority: the machine-check
+// level, interrupt levels 1 to 5, the main level.  Level 5, the MSP's
+// supervisor calls, waits for the devices' and the timer's levels.
 enum class CspLevel : uint8_t { Main = 0, L1 = 1, L2 = 2, L3 = 3, L4 = 4, L5 = 5, MachineCheck = 6 };
 constexpr int kCspLevels = 7;
 

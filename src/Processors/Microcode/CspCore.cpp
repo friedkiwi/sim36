@@ -347,9 +347,11 @@ void CspCore::sampleInterrupts()
         s_.enablePending = false;
         return;
     }
-    for (int k = 5; k >= 1; --k) {
+    // Level 1 has the highest priority and level 5, the MSP's, the lowest
+    // (P-08).  A level is interrupted only by one of higher priority.
+    for (int k = 1; k <= 5; ++k) {
         const auto level = static_cast<CspLevel>(k);
-        if (level <= s_.level) return;   // only a higher level preempts (P-08)
+        if (isInterruptLevel(s_.level) && level >= s_.level) return;
         if (s_.levelRequest(k)) {
             s_.returnLevel[k] = s_.level;
             enterLevel(level);
@@ -376,8 +378,8 @@ void CspCore::endLevels()
 {
     // A level ends right after the instruction that reset its own request
     // and the CPU returns to the level it interrupted; a level on the way
-    // back whose request is gone ends too (P-10).  A higher request still
-    // pending is taken at the next sampling.
+    // back whose request is gone ends too (P-10).  A request of higher
+    // priority still pending is taken at the next sampling.
     while (isInterruptLevel(s_.level) && !s_.levelRequest(levelIndex(s_.level)))
         enterLevel(s_.returnLevel[levelIndex(s_.level)]);
 }
