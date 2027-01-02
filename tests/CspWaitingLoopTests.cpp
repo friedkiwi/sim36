@@ -61,6 +61,7 @@ uint16_t addWord(int r) { return static_cast<uint16_t>(0x7000 | (r << 8)); }   /
 uint16_t loadControl(int r, int at, bool up) { return static_cast<uint16_t>(0x40A0 | (r << 8) | (up ? 8 : 0) | at); }
 uint16_t storeControl(int r, int at, bool up) { return static_cast<uint16_t>(0x40E0 | (r << 8) | (up ? 8 : 0) | at); }
 uint16_t opB(int m, int f, int r) { return static_cast<uint16_t>(0xB000 | (m << 8) | (f << 4) | r); }
+uint16_t moveOut(int from, int lsr) { return static_cast<uint16_t>(0xE080 | (from << 8) | lsr); }   // MVR
 uint16_t branch(uint16_t a) { return static_cast<uint16_t>(a & 0x0FFF); }
 uint16_t jumpZero(uint16_t a) { return static_cast<uint16_t>(0x2600 | (a & 0xFF)); }
 constexpr uint16_t kEnable = 0xBEA5;
@@ -479,16 +480,63 @@ TEST_CASE("waiting loop: whatever reaches the processor reaches it at the same i
 
 TEST_CASE("waiting loop: a register changed from outside while a loop is being found")
 {
-    // Register 2 decides the way through the loop, which sets it back.
-    const Words program = {testMask(2, false, 1), jumpZero(kMain + 5), addByte(5), li(2, false, 0), branch(kMain + 6),
-                           li(6, false, 0), branch(kMain)};
-    for (uint64_t at = 1; at < 200; ++at) {
-        CAPTURE(at);
-        Pair p(program);
-        p.steps(at);
-        p.both([](Rig& r) { byCard([](EventCard& c) { c.host->setLsr(2, 1); })(r); });
-        p.steps(300);
-        REQUIRE_MESSAGE(p.same(), p.difference());
+    // Register 2 decides the way through the loop, which sets it back: either
+    // way ends with everything as it was, but one is longer.
+    const Words program = {testMask(2, false, 1), jumpZero(kMain + 5), li(5, false, 0), li(2, false, 0),
+                           branch(kMain + 6), li(6, false, 0), branch(kMain)};
+    for (const bool byHandler : {false, true}) {
+        for (uint64_t at = 1; at < 200; ++at) {
+            CAPTURE(byHandler);
+            CAPTURE(at);
+            Pair p(program);
+            // Level 3 sets the main level's register 2 from its own 3.
+            p.both([](Rig& r) {
+                r.cs.load(0x0430, {li(0, false, kCardAddress), li(3, true, 0), li(3, false, 1), moveOut(3, 2),
+                                   opB(0, 0x0, 1), branch(0x0430)});
+            });
+            p.steps(at);
+            p.both([byHandler](Rig& r) {
+                if (byHandler)
+                    byCard([](EventCard& c) { c.up = 0x08; })(r);
+                else
+                    byCard([](EventCard& c) { c.host->setLsr(2, 1); })(r);
+            });
+            for (int i = 0; i < 30; ++i) {
+                p.steps(10 + i % 3);
+                REQUIRE_MESSAGE(p.same(), p.difference());
+            }
+        }
+    }
+}
+
+TEST_CASE("waiting loop: what happens in the middle of a pass meets the values of that place")
+{
+    struct Case {
+        std::string name;
+        Words program;
+        std::function<void(Rig&)> happen;
+    };
+    const Case cases[] = {
+        // The sleeping machine's word still has the value of the loop's home.
+        {"the word's last value, while another is in it", waitingLoops()[1].program,
+         [](Rig& r) { r.cs.setWord(kScratch, 6); }},
+        // Checks are off, so the error only shows in the byte the loop reads.
+        {"an error after the loop read the error byte", waitingLoops()[6].program,
+         [](Rig& r) { r.core.machineCheck(0x10); }},
+    };
+    for (const Case& c : cases) {
+        for (int position = 0; position < 15; ++position) {
+            CAPTURE(c.name);
+            CAPTURE(position);
+            Pair p(c.program);
+            p.both([](Rig& r) { r.s.checksEnabled = false; });
+            p.steps(static_cast<uint64_t>(600 + position));
+            REQUIRE(p.asleep.core.asleep());
+            p.both(c.happen);
+            REQUIRE_MESSAGE(p.same(), p.difference());
+            p.steps(1);
+            REQUIRE_MESSAGE(p.same(), p.difference());
+        }
     }
 }
 
@@ -511,6 +559,25 @@ TEST_CASE("waiting loop: events during steps passed in one")
             REQUIRE_MESSAGE(p.sameTime(), p.difference());
             REQUIRE_MESSAGE(p.same(), p.difference());
             CHECK(p.asleep.cs.word(kCount) >= 1);
+        }
+    }
+}
+
+TEST_CASE("waiting loop: whatever happens, steps passed in one stop for it")
+{
+    for (const NamedLoop& l : waitingLoops()) {
+        for (const NamedEvent& e : events()) {
+            CAPTURE(l.name);
+            CAPTURE(e.name);
+            Pair p(l.program);
+            p.steps(605);
+            REQUIRE(p.asleep.core.asleep());
+            p.both(e.happen);
+            for (int i = 0; i < 30; ++i) {
+                p.steps(9);
+                REQUIRE_MESSAGE(p.sameTime(), p.difference());
+            }
+            REQUIRE_MESSAGE(p.same(), p.difference());
         }
     }
 }
@@ -709,6 +776,72 @@ TEST_CASE("waiting loop: a CSP/I that ran ahead at its start is caught up with")
         p.steps(3000);
         REQUIRE_MESSAGE(p.sameTime(), p.difference());
         REQUIRE_MESSAGE(p.same(), p.difference());
+    }
+}
+
+TEST_CASE("waiting loop: what an awake CSP/I does reaches a sleeping CSP/S at the same instruction")
+{
+    for (int position = 0; position < 24; ++position) {
+        CAPTURE(position);
+        const std::unique_ptr<Pair> pair = couplerPair();
+        Pair& p = *pair;
+        p.both([](Rig& r) {
+            // On a command the CSP/I takes four words of the CSP/S's control
+            // storage, one of them the word its loop stores into, and then
+            // raises a condition, which interrupts the CSP/S.
+            ControlStore& cs = r.coupler->controller().controlStore();
+            CspState& s = r.coupler->controller().state();
+            cs.load(kMain + 9, {opB(6, 0x8, 4), li(5, false, 0x08), opB(0, 0x0, 5), li(5, false, 0), opB(5, 0x0, 5),
+                                li(5, false, 8), opB(2, 0x8, 5), li(4, false, 0x1F), opB(5, 0x8, 4), branch(kMain)});
+            s.lsr[ControllerProcessor::kLoadAddressLsr] = 0x0060;
+            r.s.lsr[0x34] = kFlag;
+            r.cs.load(0x0440, {li(0, false, kCoupler), li(1, false, 0x8C), loadDirect(2, 0x34), addWord(2),
+                               storeDirect(2, 0x34), opB(6, 0x8, 1), opB(3, 0x0, 1), branch(0x0440)});
+            r.channel.ioLoad(kCoupler, 6, 0xFF);   // every enable
+        });
+        p.steps(static_cast<uint64_t>(3000 + position));
+        REQUIRE(p.asleep.core.asleep());
+        REQUIRE(p.asleep.coupler->controller().core().asleep());
+        const uint16_t before = p.awake.cs.word(0x34);
+        p.both([](Rig& r) { r.channel.ioControlLoad(kCoupler, 7, 0x02); });
+        for (int i = 0; i < 60; ++i) {
+            p.steps(20);
+            REQUIRE_MESSAGE(p.sameTime(), p.difference());
+        }
+        REQUIRE_MESSAGE(p.same(), p.difference());
+        CHECK(p.awake.cs.word(0x34) > before);
+        CHECK(p.awake.coupler->controller().controlStore().word(0x61) != 0);
+    }
+}
+
+TEST_CASE("waiting loop: a request that waited for the level 5 enable comes when that is on")
+{
+    // The two machines share the code that asks the cards again, so this one
+    // counts steps instead of comparing.
+    const std::unique_ptr<Pair> pair = couplerPair();
+    for (Rig* r : {&pair->asleep, &pair->awake}) {
+        ControllerProcessor& c = r->coupler->controller();
+        CspState& s = c.state();
+        ControlStore& cs = c.controlStore();
+        r->steps(3000);
+        r->channel.bringUpCards();
+        c.core().settle();
+        // The CSP/I: request a level 5 while external ones are off, wait a
+        // while, enable them, and stay in a loop.
+        cs.load(0x0200, {li(0, false, 0xF0), li(1, false, 0x01), opB(6, 0x0, 1), li(1, false, 0x20), opB(7, 0x8, 1),
+                         opB(0xA, 0x6, 2), opB(0xA, 0x6, 2), opB(0xA, 0x6, 2), 0xBDA5, branch(0x0209)});
+        cs.load(0x0450, {li(0, false, 0xF0), loadDirect(2, 0x35), addWord(2), storeDirect(2, 0x35), opB(3, 0x0, 4),
+                         li(0, false, 0), opB(2, 0x0, 4), branch(0x0450)});
+        s.externalIl5Enabled = false;
+        s.lsr[0x08] = 0x0200;
+        r->channel.askAll();
+        const uint16_t before = cs.word(0x35);
+        r->steps(8);
+        CHECK_FALSE(s.externalIl5Enabled);
+        CHECK(cs.word(0x35) == before);
+        r->steps(8);
+        CHECK(s.externalIl5Enabled);
+        CHECK(cs.word(0x35) == before + 1);
     }
 }
 
