@@ -450,6 +450,7 @@ bool As36ControlStorageProcessor::waitAndDispatch(int tb, const std::string& cal
 bool As36ControlStorageProcessor::raiseStorageProtection(uint16_t logical, bool forWrite,
                                                          StorageExceptionCause cause)
 {
+    enteredSinceHostLook_ = true;
     // The reference's SignonExperiment auto-map arm is off by default and is
     // not ported.
     int tb = currentTaskBlock_, rb = currentRequestBlock_;

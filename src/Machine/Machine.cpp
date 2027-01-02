@@ -545,6 +545,7 @@ void Machine::signalNativeEvent()
     {
         std::lock_guard<std::mutex> lock(nativeEventGate_);
         nativeEventSet_ = true;
+        hostWork_.raise();
     }
     nativeEvent_.notify_one();
 }
@@ -619,6 +620,7 @@ void Machine::reset()
     // Then the processors' own power-on sequence, whose order is the control
     // processor's.
     csp_->powerOnReset([this] { scheduler.clear(); });
+    hostWork_.raise();
 }
 
 }  // namespace sim36::machine
@@ -741,6 +743,8 @@ bool Machine::restoreCheckpoint(const monitor::MachineSnapshot::RuntimeState& s,
             return false;
         }
     }
+    // What the terminals hold is not the checkpoint's: look at them afresh.
+    hostWork_.raise();
     failure.clear();
     return true;
 }

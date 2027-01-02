@@ -30,14 +30,11 @@ const char* putWithInviteReadModeName(PutWithInviteReadMode mode)
 
 VirtualWorkstation::VirtualWorkstation(const configuration::StationConfig& cfg, host::WorkstationBackend& backend,
                                        monitor::Tracer& trace)
-    : cfg_(cfg), backend_(&backend), trace_(trace)
+    : cfg_(cfg), printer_(monitor::equalsIgnoreCase(cfg.role, "printer")), backend_(&backend), trace_(trace)
 {
 }
 
 VirtualWorkstation::~VirtualWorkstation() = default;
-
-// Record byte 1's 0x30 bits, as the device's printer test reads them.
-bool VirtualWorkstation::isPrinter() const { return monitor::equalsIgnoreCase(cfg_.role, "printer"); }
 
 // The output adapter is runtime monitor state, not a process option.
 // Pass-through is the ordinary PUT byte flow; the other modes remain
@@ -68,6 +65,10 @@ bool VirtualWorkstation::attentionPending() const { return backend_->attentionPe
 bool VirtualWorkstation::takePowerOffPending() { return backend_->takePowerOffPending(); }
 bool VirtualWorkstation::powerOffPending() const { return backend_->powerOffPending(); }
 bool VirtualWorkstation::powerCyclePending() const { return backend_->powerCyclePending(); }
+bool VirtualWorkstation::hostEventPending() const
+{
+    return backend_->attentionPending() || backend_->powerOffPending() || backend_->unsolicitedRequestPending();
+}
 
 void VirtualWorkstation::powerOn()
 {

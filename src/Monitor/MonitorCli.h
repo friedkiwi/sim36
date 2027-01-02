@@ -289,6 +289,12 @@ private:
     bool refuseWithoutNativeSvc(const char* verb);
     static std::string exceptionMessage(const std::exception_ptr& e);
     bool deliverPendingAttentions(processors::controlstorage::As36ControlStorageProcessor& csp);
+    // Whether the native run loop has to look for host events at this
+    // preemption point, and after a look whether it has to at the next.
+    bool hostLookDue(const processors::controlstorage::As36ControlStorageProcessor& csp) const;
+    bool hostEventsRemain(const processors::controlstorage::As36ControlStorageProcessor& csp) const;
+    // The console's sign-on statement is posted without a new event.
+    bool consoleStatementDue() const;
     bool deliverPendingInputStatuses(processors::controlstorage::As36ControlStorageProcessor& csp);
     bool powerOffStation(processors::controlstorage::As36ControlStorageProcessor& csp, devices::VirtualWorkstation& s);
     // A display client is attached at an address the guest's own work-station
@@ -300,9 +306,8 @@ private:
 
     mutable std::mutex liveLock_;
     std::deque<std::shared_ptr<LiveWork>> liveQueue_;
-    // Read once per MSP preemption point, so both are deliberately plain
-    // atomic loads: no lock is taken on the hot path when nothing is queued
-    // and no stop has been asked for.
+    // Whoever sets one of these rings the machine's doorbell afterwards: that
+    // is what makes the run loop read them.
     std::atomic<int> livePending_{0};
     std::atomic<bool> liveStopRequested_{false};
     std::atomic<bool> stepping_{false};      // `step` runs the machine on the monitor thread
@@ -321,8 +326,11 @@ private:
     long long liveInstructions_ = 0;
     std::exception_ptr liveFault_;
     // When the native run loop last yielded to a station's Telnet
-    // negotiation (driveNativeMachine).
+    // negotiation (driveNativeMachine), and whether one may be in progress.
     std::chrono::steady_clock::time_point lastNegotiationYield_{};
+    bool negotiationOpen_ = true;
+    // The last look for host events left something for the next one.
+    bool hostEventsOpen_ = true;
 
     // Console sign-on wake progress: 0 = none, 1 = device-present delivered,
     // 2 = completion delivered.  Reset on boot.
