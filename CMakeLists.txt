@@ -234,6 +234,7 @@ add_library(sim36core STATIC
     src/Processors/Microcode/CspRegisterFile.cpp
     src/Processors/Microcode/CspInstructionSet.cpp
     src/Processors/Microcode/CspCore.cpp
+    src/Processors/Microcode/CspWaitingLoop.cpp
     src/Processors/Microcode/CspDebug.cpp
     src/Processors/Microcode/MspBridge.cpp
     src/Processors/Microcode/Channel.cpp
@@ -481,6 +482,7 @@ add_executable(sim36_tests
     tests/MspBridgeTests.cpp
     tests/CspControlTests.cpp
     tests/ChannelDueTimesTests.cpp
+    tests/CspWaitingLoopTests.cpp
     tests/MicrocodeDebugTests.cpp
     tests/Mcs51Tests.cpp
     tests/PanelCardTests.cpp

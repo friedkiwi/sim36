@@ -84,6 +84,8 @@ public:
     // Then the channel's attachments run what has fallen due and raise
     // their lines (Channel::advance), so the core's sample sees them.
     void advance(uint64_t instructions) override;
+    uint64_t quietSteps() const override;
+    void passSteps(uint64_t steps) override;
     void setChannel(Channel* channel) { channel_ = channel; }
 
 private:

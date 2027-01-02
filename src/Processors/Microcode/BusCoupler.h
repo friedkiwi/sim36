@@ -62,6 +62,9 @@ struct BusCouplerHost {
     // A machine check on the CSP/S (an adapter command in transparent mode
     // to an adapter that does not answer).
     std::function<void(uint8_t pebBits)> machineCheck;
+    // CspCore::settle on the CSP/S: a block is about to use its registers and
+    // storage.
+    std::function<void()> settle;
 };
 
 class BusCoupler final : public CspAttachment {
@@ -92,9 +95,11 @@ public:
     // longer ahead), the adapter and a paced op end catch up with the
     // clock.
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
-    // Always while the CSP/I runs or is ahead; else the adapter's next event
-    // or the paced op end.
+    // Always while the CSP/I runs or is ahead; else, as when it sleeps in a
+    // waiting loop, the next event: the CSP/I's, the adapter's or the paced
+    // op end.
     uint64_t nextDue() const override;
+    void passSteps(uint64_t steps) override;
     void noteTime(uint64_t clockTime) override;
     uint8_t interruptLines() const override;
     // Look at everything again at the next advance (Channel::askAll), on the

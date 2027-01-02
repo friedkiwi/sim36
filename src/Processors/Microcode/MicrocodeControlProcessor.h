@@ -147,6 +147,10 @@ public:
     static constexpr int kCspPerMspInstruction = 4;
     // How far stage B runs the CSP looking for the MSP's first start.
     static constexpr uint64_t kIplInstructionCap = 32'000'000;
+    // Whether the processors sleep through the loops in which they only wait
+    // (CspCore::startSkipping).  The guest cannot tell; off is for comparing
+    // the two.
+    void setSkipWaiting(bool on);
     // How many MSP instructions the last run() executed.
     uint64_t mspInstructionsLastRun() const { return mspLastRun_; }
 
@@ -190,6 +194,8 @@ public:
 
 private:
     uint64_t runLoop(uint64_t limit, bool untilMspStarts);
+    // How many of the next steps the run loop can pass in one.
+    uint64_t quietSteps(uint64_t instructionsLeft, bool mspRuns) const;
     void traceReferenceCode(bool stopped);
     void checkpoint(CspArchive& a);
     // The configured machine's cards on the channel and the panel's IPL
@@ -270,6 +276,7 @@ private:
     // Ask every card at the next step: between runs the host may have
     // changed what they see (media, a line's far end, a monitor command).
     void askCards();
+    bool skipWaiting_ = true;
     uint64_t mspLastRun_ = 0;
     std::vector<MspCondition> mspConditions_;
     void checkMspConditions(MspStopCause cause);
