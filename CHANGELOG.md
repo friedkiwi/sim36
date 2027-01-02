@@ -9,6 +9,42 @@ fragments in `changelog.d/` by `scripts/changelog.sh`; see
 Changes merged since the last release live as fragments in `changelog.d/`
 until the next release gathers them here.
 
+## 0.6.1 (2027-01-02)
+
+Fixes for Attn on the console and for the 5362's microcode, and a faster
+`autoinstall`. Checkpoints from 0.6.0 load.
+
+Known problem:
+
+- `STOP SYSTEM`: SSP can miss its own "STOP SYSTEM command has completed"
+  message (SYS-5677) when the system stops a few seconds after the console
+  changes to console mode. Press Attn, then Enter, to see it.
+
+### Fixes
+
+- Attn and option 0 (Resume): the interrupted job gets the keys again. The
+  display stayed at X System at the next key.
+- DisplayWrite/36 on the console, in a terminal of the Windows GUI: text typed
+  since the last key stays over Attn. It was lost.
+- Console, in a terminal of the Windows GUI: the cursor stays where it was over
+  Attn.
+- Microcode CSP: the interrupt levels have IBM's order, level 1 first and
+  level 5, the supervisor calls, last. It was the reverse. A supervisor call
+  that came in the middle of the timer's handler could make the handler change
+  a byte of an unrelated program. On r3-csp the COBOL compiler could then stop
+  with SRC 0083.
+
+### Changes
+
+- `autoinstall` waits 0.3 seconds instead of 1.5 for a screen to settle before
+  it types, which shortens an installation: release 5.1 took under 4 minutes
+  instead of 12. The `-csp` releases keep 1.5 seconds.
+
+### Testing
+
+- The order of all pairs of the microcode CSP's interrupt levels, and a
+  supervisor call that comes while the timer's handler reads a pointer.
+
 ## 0.6.0 (2026-12-31)
 
 SIM/36 has a Windows program, imports Advanced/36 machines from OS/400 save
