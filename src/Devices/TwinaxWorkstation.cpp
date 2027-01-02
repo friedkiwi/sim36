@@ -139,6 +139,12 @@ bool TwinaxWorkstation::powerOffPending() const
     return powerOffPending_;
 }
 
+bool TwinaxWorkstation::hostEventPending() const
+{
+    std::lock_guard<std::mutex> lock(gate_);
+    return attention_ || powerOffPending_ || screen_.requestPending();
+}
+
 void TwinaxWorkstation::forgetInput()
 {
     setInvite(0);

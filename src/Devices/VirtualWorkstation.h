@@ -110,7 +110,8 @@ public:
     // SC21-9052 page 2-16: "The system console must be placed at work
     // station address 0."
     bool isConsole() const { return cfg_.port == 0 && cfg_.address == 0; }
-    bool isPrinter() const;
+    // Record byte 1's 0x30 bits, as the device's printer test reads them.
+    bool isPrinter() const { return printer_; }
 
     WorkstationOutputMode outputMode() const { return outputMode_; }
     PutWithInviteReadMode inviteReadMode() const { return inviteReadMode_; }
@@ -140,6 +141,10 @@ public:
     virtual bool powerOffPending() const;
     // The pending power-off is a reset's: the client is still there.
     virtual bool powerCyclePending() const;
+    // An attention, a power-off or an Attention or System Request key that
+    // the guest thread has not taken.  Whatever makes this true rings the
+    // machine's doorbell afterwards.
+    virtual bool hostEventPending() const;
     // The device-model half of a display power-off: every piece of state
     // that belonged to the switched-off terminal dies; the transport is not
     // touched because a new client may already own the socket.
@@ -237,7 +242,9 @@ private:
     static bool containsWriteToDisplay(const uint8_t* data, int offset, int length);
     static std::vector<uint8_t> wrapWsdmTextAs5250(const uint8_t* data, int offset, int length);
 
-    configuration::StationConfig cfg_;
+    // Fixed for the station: a changed definition builds new ones.
+    const configuration::StationConfig cfg_;
+    const bool printer_;
     host::WorkstationBackend* backend_;
     monitor::Tracer& trace_;
     // The operator's setting, which outlives a power-on.

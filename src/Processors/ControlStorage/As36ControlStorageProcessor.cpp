@@ -804,6 +804,7 @@ bool As36ControlStorageProcessor::privilegeRefused(SvcRequest& req, bool& ok)
 
 bool As36ControlStorageProcessor::svc(SvcRequest& req)
 {
+    enteredSinceHostLook_ = true;
     // Each call starts with no refusal recorded, so whatever the stop
     // reports belongs to THIS call.
     lastRefusal_.clear();
@@ -903,6 +904,7 @@ void As36ControlStorageProcessor::stampRequest(int rb, const SvcRequest& req)
 // treating every such escape as a check stops in BLGTE's generated code.
 bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
 {
+    enteredSinceHostLook_ = true;
     if (currentRequestBlock_ == 0) return true;
     // The interpreter's common escape stores the opcode-advanced IAR and
     // the complete register image before returning.  Publishing only the
@@ -925,6 +927,7 @@ bool As36ControlStorageProcessor::consumeInvalidOpcodeCheck(uint16_t resumeIar)
 // application a few instructions later.
 bool As36ControlStorageProcessor::extendedControlStore(uint8_t q, uint8_t r, uint16_t sourceIar)
 {
+    enteredSinceHostLook_ = true;
     lastRefusal_.clear();
     if (!enterSupervisorContext("XFER entry"))
         return refuse("XFER {:02X},{:02X} at {:04X}: machine check: register ownership at the entry spill", q, r,

@@ -160,6 +160,11 @@ class Emulator(object):
         with self.changed:
             return "".join(self.transcript[after:])
 
+    def lines(self, after=0):
+        """The transcript's lines since `after`, without the prompt: what the
+        guest thread prints can follow it on the same line."""
+        return [re.sub(r"^(?:sim36> )+", "", line) for line in self.text(after).splitlines()]
+
     def wait_monitor(self, text, timeout=90, after=0):
         deadline = time.time() + timeout
         with self.changed:
@@ -210,7 +215,7 @@ class Emulator(object):
         The CLI console decodes every write into `console: PUT r,c '...'`
         lines; the last CLEAR starts the current screen.
         """
-        lines = self.text(after).splitlines()
+        lines = self.lines(after)
         start = max((n for n, line in enumerate(lines) if line.startswith("console: CLEAR")), default=0)
         puts = {}
         for line in lines[start:]:

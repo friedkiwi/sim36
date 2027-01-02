@@ -442,6 +442,9 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
 {
     using clock = std::chrono::steady_clock;
     long long total = 0;
+    processors::MainStorageProcessor& msp = m_.msp();
+    // Commands may have changed anything while the loop was not running.
+    negotiationOpen_ = true;
     const bool hasDeadline = pollSeconds > 0;
     const clock::time_point deadline = hasDeadline ? clock::now() + std::chrono::seconds(pollSeconds) : clock::time_point::max();
     // Host work restarts the MSP only when a task is dispatched to run on it;
@@ -454,18 +457,20 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
         return true;
     };
     while (total < cap) {
+        hostEventsOpen_ = true;
         // A monitor command (a post, a wake) may have readied a task while
         // the machine was stopped: switch to it before the guest runs again.
         if (csp != nullptr && csp->hostDispatchPending()) {
             const bool parked = m_.msp().stopped() && csp->idleEventWait();
             if (csp->dispatchAtHostBoundary("monitor resume") && parked) m_.msp().start();
         }
-        while (total < cap && m_.msp().step()) {
+        while (total < cap && msp.step()) {
             total++;
             // SSP cannot remove power from the host. Its completed POWER OFF
             // path enters #CCPW's final hardware wait; the native CSP turns
-            // that boundary into a clean stopped machine.
-            if (csp != nullptr && csp->detectSystemPowerOff()) {
+            // that boundary into a clean stopped machine.  The wait is a jump
+            // to itself, so only such a jump is worth the member lookup.
+            if (csp != nullptr && (msp.atSelfLoop() || csp->systemPowerOffRequested()) && csp->detectSystemPowerOff()) {
                 // The system is gone: no display may keep showing (and
                 // accepting keys on) the last panel SSP wrote.  A twinax
                 // display on a powered-off system goes blank with its
@@ -478,17 +483,20 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 break;
             }
             // The native-to-SSP scheduler is asynchronous, not an "only after
-            // every guest task is idle" service.  Poll socket-side latches
+            // every guest task is idle" service.  Look at socket-side latches
             // only at the MSP's architected preemption points, on this guest
             // thread.  This lets a 5250 negotiation completed during IPL
             // enter the controller scheduler before unrelated background
             // teardown reaches a later stop, without mutating guest state
-            // mid-instruction.
-            if (csp != nullptr && m_.msp().atPreemptionPoint()) {
-                // Live monitor.  Two atomic loads when nothing is queued and
-                // no stop is pending, which is every existing script: no
-                // guest instruction, no scheduler event and no device state
-                // is touched.  Draining sits BEFORE the host event chain
+            // mid-instruction.  Most points have nothing to look at, and
+            // hostLookDue() says so.
+            if (csp != nullptr && msp.atPreemptionPoint() && hostLookDue(*csp)) {
+                // Cleared before the look: an event that arrives during it
+                // brings the next one.
+                if (m_.takeHostWork()) negotiationOpen_ = true;
+                csp->noteHostLook();
+                hostEventsOpen_ = true;
+                // Live monitor.  Draining sits BEFORE the host event chain
                 // below so an operator keystroke arriving here occupies the
                 // same position a slightly earlier real one would, rather
                 // than reordering that chain against itself.
@@ -502,8 +510,6 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 recordWorkstationNativeState("preemption");
                 const bool inputStatusWork = deliverPendingInputStatuses(*csp);
                 const bool inputCompletionWork = csp->completePendingWorkStationInput();
-                // Communications lines: one atomic load when no link rang
-                // and no IOP timer is due.
                 const bool commWork = csp->commLineWorkPending() && csp->serviceCommLines("preemption point");
                 if (inputStatusWork || inputCompletionWork || commWork || deliverPendingAttentions(*csp)) {
                     // Every enqueue raises the new-work flag.
@@ -535,14 +541,16 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
                 // the session drops such a client after its negotiation
                 // timeout anyway).
                 static constexpr auto kNegotiationYieldInterval = std::chrono::milliseconds(5);
-                const auto now = std::chrono::steady_clock::now();
-                if (now - lastNegotiationYield_ >= kNegotiationYieldInterval) {
-                    lastNegotiationYield_ = now;
-                    bool negotiating = false;
-                    for (auto& s : m_.stations())
-                        if (s->attached() && !s->ready()) { negotiating = true; break; }
-                    if (negotiating) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (negotiationOpen_) {
+                    negotiationOpen_ = std::any_of(m_.stations().begin(), m_.stations().end(),
+                                                   [](const auto& s) { return s->attached() && !s->ready(); });
+                    const auto now = clock::now();
+                    if (negotiationOpen_ && now - lastNegotiationYield_ >= kNegotiationYieldInterval) {
+                        lastNegotiationYield_ = now;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
                 }
+                hostEventsOpen_ = hostEventsRemain(*csp);
             }
         }
         if (stopAsked()) break;
@@ -625,6 +633,33 @@ long long MonitorCli::driveNativeMachine(As36ControlStorageProcessor* csp, long 
 
 // ---- the host event chain -----------------------------------------------
 
+// Everything the look reads changes in one of three ways.  Another thread
+// publishes it and then rings the machine's doorbell (signalNativeEvent); the
+// guest changes it by a call to the control processor; or a time passes,
+// which hostEventsRemain() watches for.
+bool MonitorCli::hostLookDue(const As36ControlStorageProcessor& csp) const
+{
+    return hostEventsOpen_ || m_.hostWorkPending() || csp.enteredSinceHostLook() || csp.hostDispatchPending();
+}
+
+// An event the guest was not ready for keeps its latch, and is offered again
+// at every point until it is taken.
+bool MonitorCli::hostEventsRemain(const As36ControlStorageProcessor& csp) const
+{
+    // A cancelled `step` rings no doorbell, and the debugging aids follow
+    // the guest's own storage.
+    if (stepping_.load() || !pendingMemberBreaks_.empty() || !workstationTraces_.empty()) return true;
+    if (negotiationOpen_ || consoleStatementDue() || csp.commLineTimerRunning()) return true;
+    return std::any_of(m_.stations().begin(), m_.stations().end(),
+                       [](const auto& s) { return s->hostEventPending() || s->backend().saveAnswerAwaited(); });
+}
+
+bool MonitorCli::consoleStatementDue() const
+{
+    return consoleSignOnStage_ == 1 && !consoleSignOnStatementPosted_ && m_.config.listenerAutoSignOn &&
+           m_.config.consoleSignOnStatement;
+}
+
 // Drain each station's I/O-attention latch into the producer.  Returns true
 // if any attention was delivered (so the caller resumes).  Only the console
 // has a wired owner task today (the IPL/command-processor task at guest
@@ -634,6 +669,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
     bool any = false;
     for (auto& sp : m_.stations()) {
         devices::VirtualWorkstation& s = *sp;
+        if (!s.hostEventPending() && !(s.isConsole() && consoleStatementDue())) continue;
         // A station can power on at any moment, also between the checks below;
         // one that does is the next pass's, which its doorbell brings.
         const bool attention = s.attentionPending();
@@ -851,8 +887,7 @@ bool MonitorCli::deliverPendingAttentions(As36ControlStorageProcessor& csp)
                 } else {
                     host::print("station {}: prompt session ready on TU {:06X}\n", s.id(), s.tubAddress);
                 }
-            } else if (consoleSignOnStage_ == 1 && automaticTransfer && m_.config.consoleSignOnStatement &&
-                       !consoleSignOnStatementPosted_) {
+            } else if (consoleStatementDue()) {
                 // Phase 1 (opt-in): the SIGN-ON STATEMENT element, which
                 // drives the JCB-build half of the command processor
                 // unforced (routing key = the console TUB address).  Posted
@@ -922,7 +957,7 @@ bool MonitorCli::deliverPendingInputStatuses(As36ControlStorageProcessor& csp)
     bool posted = false;
     for (auto& sp : m_.stations()) {
         devices::VirtualWorkstation& s = *sp;
-        if (s.isPrinter() || s.tubAddress == 0 || !s.attentionPending()) continue;
+        if (!s.attentionPending() || s.isPrinter() || s.tubAddress == 0) continue;
         csp.followStationUnitBlock((s.port() << 4) | s.address(), s.tubAddress);
         if (csp.deliverWorkStationInputStatus(s.tubAddress)) {
             s.takeAttentionPending();

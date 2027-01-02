@@ -72,6 +72,7 @@ public:
     bool attentionPending() const override;
     bool takePowerOffPending() override;
     bool powerOffPending() const override;
+    bool hostEventPending() const override;
     void powerOff() override;
     void powerOn() override;
     int listenPort() const override { return 0; }

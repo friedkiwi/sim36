@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <utility>
@@ -144,6 +145,8 @@ public:
     void write(int addr, const uint8_t* src, int len);
 
     // ---- observers --------------------------------------------------------
+    // Whether a write has to be reported to somebody.
+    bool writesObserved() const { return static_cast<bool>(onObservedWrite) || !watches_.empty(); }
     // A read-only monitor observer (address, length, before, after).
     std::function<void(int, int, const std::vector<uint8_t>&, const std::vector<uint8_t>&)> onObservedWrite;
     // Storage watchpoints: every write to a watched range reports before/after.
@@ -226,6 +229,20 @@ public:
     std::function<std::string()> checkStateDescriber;
 
 private:
+    // False, with the fault recorded, when the access leaves main storage.
+    bool accessible(int addr, int len)
+    {
+        if (inRange(addr, len)) return true;
+        faulted_ = true;
+        faultAddr_ = addr;
+        faultLen_ = len;
+        return false;
+    }
+    void store(int addr, const uint8_t* src, int len)
+    {
+        if (writesObserved()) write(addr, src, len);
+        else std::memcpy(mainStorage_.data() + addr, src, static_cast<std::size_t>(len));
+    }
     void watched(int addr, int len);
     void watchDone();
     void captureCheck(const std::string& kind, int classCode, const std::string& detail);
@@ -254,5 +271,71 @@ private:
     std::vector<std::string> checkHistory_;
     static constexpr int kCheckHistoryLimit = 16;
 };
+
+// The accesses every instruction makes, here so they are inlined.
+
+inline uint8_t MachineState::readByte(int addr)
+{
+    return accessible(addr, 1) ? mainStorage_[static_cast<std::size_t>(addr)] : uint8_t{0};
+}
+
+inline void MachineState::writeByte(int addr, uint8_t v)
+{
+    if (accessible(addr, 1)) store(addr, &v, 1);
+}
+
+inline uint16_t MachineState::readHalf(int addr)
+{
+    if (!accessible(addr, 2)) return 0;
+    const uint8_t* p = mainStorage_.data() + addr;
+    return static_cast<uint16_t>((p[0] << 8) | p[1]);
+}
+
+inline void MachineState::writeHalf(int addr, uint16_t v)
+{
+    const uint8_t b[2] = {static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+    if (accessible(addr, 2)) store(addr, b, 2);
+}
+
+inline int MachineState::readAddr24(int addr)
+{
+    if (!accessible(addr, 3)) return 0;
+    const uint8_t* p = mainStorage_.data() + addr;
+    return (p[0] << 16) | (p[1] << 8) | p[2];
+}
+
+inline void MachineState::writeAddr24(int addr, int v)
+{
+    const uint8_t b[3] = {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
+    if (accessible(addr, 3)) store(addr, b, 3);
+}
+
+inline bool MachineState::resolve(uint16_t logical, uint8_t pact, int atrBase, bool forWrite, int& real,
+                                  StorageProtection* fault) const
+{
+    if ((pact & MspRegisters::kPactPmrBit) == 0) {
+        real = ((pact & kPactAddressBits) << 16) | logical;
+        return true;
+    }
+    return translate(logical, atrBase, forWrite, real, fault);
+}
+
+inline bool MachineState::translate(uint16_t logical, int atrBase, bool forWrite, int& real,
+                                    StorageProtection* fault) const
+{
+    const int page = (logical >> 11) & 0x1F;
+    const uint16_t a = atr[atrBase + page];
+    // Extended format: bits 0-2 (0xE000) are the invalid/protect field; an
+    // equality check against 0x01FF would miss every other invalid encoding.
+    // Nine-bit format: 1FF protects.  See AtrFormat.
+    if ((a & atrInvalidBits_) != 0 || (a & atrProtectBits_) == atrProtectBits_) {
+        if (fault != nullptr) { fault->address = logical; fault->forWrite = forWrite; }
+        return false;
+    }
+    // Extended: the page frame is bits 3-15, a strict superset of the
+    // architected nine.
+    real = static_cast<int>((a & atrFrameMask_) << 11) | (logical & 0x7FF);
+    return true;
+}
 
 }  // namespace sim36::machine

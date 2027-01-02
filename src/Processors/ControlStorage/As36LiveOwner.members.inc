@@ -24,6 +24,11 @@ public:
     // A post outside a supervisor call readied a task and asked for the
     // dispatcher; the host driver honours it at its next boundary.
     bool hostDispatchPending() const { return hostDispatchPending_; }
+    // A call can make an event that waits deliverable: a read for a key that
+    // is already there, an owner that now waits.  So the run loop looks again
+    // after every one.
+    bool enteredSinceHostLook() const { return enteredSinceHostLook_; }
+    void noteHostLook() { enteredSinceHostLook_ = false; }
     // The host boundaries.  prepareResumeFromIdle is the idle park's: it
     // dispatches whatever host work readied and loads its registers, and
     // answers false when nothing can run.  dispatchAtHostBoundary is the

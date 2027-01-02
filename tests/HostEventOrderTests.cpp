@@ -13,20 +13,29 @@
 // survives every pass until its status reaches the unit block.
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Devices/TwinaxWorkstation.h"
 #include "Devices/UnitBlock.h"
 #include "Devices/VirtualWorkstation.h"
 #include "Devices/WorkStationIob.h"
 #include "Host/LocalTerminalSession.h"
 #include "Host/StationBackend.h"
+#include "Machine/HostWorkFlag.h"
 #include "Machine/Machine.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
@@ -51,6 +60,25 @@ struct HostEventTestAccess {
     static void attentions(MonitorCli& cli, Csp& csp) { cli.deliverPendingAttentions(csp); }
     // ws_interactive: this station's one device-present has been delivered.
     static void markPresented(MonitorCli& cli, const std::string& id) { cli.wsPresented_.insert(id); }
+    // One look of the run loop, as it ends when nothing was delivered.
+    static void look(MonitorCli& cli, Csp& csp, const std::function<void()>& during = {})
+    {
+        begin(cli, csp);
+        pass(cli, csp);
+        if (during) during();
+        cli.hostEventsOpen_ = cli.hostEventsRemain(csp);
+    }
+    static void begin(MonitorCli& cli, Csp& csp)
+    {
+        cli.negotiationOpen_ = false;
+        cli.m_.takeHostWork();
+        csp.noteHostLook();
+    }
+    static bool due(const MonitorCli& cli, const Csp& csp) { return cli.hostLookDue(csp); }
+    static void signOnStage(MonitorCli& cli, int stage) { cli.consoleSignOnStage_ = stage; }
+    static void step(MonitorCli& cli, bool on) { cli.stepping_ = on; }
+    static void start(MonitorCli& cli) { cli.startExecution({"start"}); }
+    static void stop(MonitorCli& cli) { cli.stopExecution({"stop"}); }
 };
 
 }  // namespace sim36::monitor
@@ -104,13 +132,15 @@ struct StationMachine {
             cfg.stations.push_back(displayStation);
         }
 
-        auto noDoorbell = [] { /* the test runs each pass itself */ };
-        auto console = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, noDoorbell);
+        auto doorbell = [this] {
+            if (m) m->signalNativeEvent();
+        };
+        auto console = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.0", &trace, doorbell);
         console->attachConsole();
         terminal = console.get();
         backends["0.0"] = std::move(console);
         if (display) {
-            auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.1", &trace, noDoorbell);
+            auto backend = std::make_unique<WorkstationBackend>("127.0.0.1", 0, "station 0.1", &trace, doorbell);
             terminal = backend.get();
             backends["0.1"] = std::move(backend);
         }
@@ -347,4 +377,268 @@ TEST_CASE("host events: a rung doorbell stays pending until the driver loop cons
     CHECK(c.m->waitForNativeEvent(0));
     CHECK_FALSE(c.m->nativeEventPending());
     CHECK_FALSE(c.m->waitForNativeEvent(0));
+}
+
+// ---- the run loop looks only when there is something to see --------------
+
+TEST_CASE("host work flag: raised at first, cleared by the look, raised again during it")
+{
+    machine::HostWorkFlag flag;
+    CHECK(flag.pending());
+    CHECK(flag.take());
+    CHECK_FALSE(flag.pending());
+    CHECK_FALSE(flag.take());
+    flag.raise();
+    CHECK(flag.take());
+    flag.raise();   // the look is under way
+    CHECK(flag.pending());
+}
+
+TEST_CASE("host work flag: no event of two threads is left behind")
+{
+    constexpr int kEach = 20000;
+    machine::HostWorkFlag flag;
+    std::mutex gate;
+    std::deque<int> queue;
+    const auto produce = [&] {
+        for (int n = 0; n < kEach; n++) {
+            {
+                std::lock_guard<std::mutex> lock(gate);
+                queue.push_back(n);
+            }
+            flag.raise();
+        }
+    };
+    std::thread a(produce), b(produce);
+    int seen = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (seen < 2 * kEach && std::chrono::steady_clock::now() < deadline) {
+        if (!flag.pending()) continue;
+        flag.take();
+        std::lock_guard<std::mutex> lock(gate);
+        seen += static_cast<int>(queue.size());
+        queue.clear();
+    }
+    a.join();
+    b.join();
+    CHECK(seen == 2 * kEach);
+}
+
+TEST_CASE("host work: an event during the look brings another look")
+{
+    StationMachine c;
+    monitor::MonitorCli cli(*c.m);
+    auto& csp = c.m->nativeControlStorage();
+    using Access = monitor::HostEventTestAccess;
+    c.setOwnerWaiting(true);
+
+    CHECK(Access::due(cli, csp));   // a new machine
+    Access::look(cli, csp);
+    CHECK_FALSE(Access::due(cli, csp));
+
+    // The key comes when the look has passed its station.
+    Access::look(cli, csp, [&] { c.terminal->injectInput(enter()); });
+    CHECK(Access::due(cli, csp));
+    Access::look(cli, csp);
+    checkReported(c);
+    Access::look(cli, csp);
+    CHECK_FALSE(Access::due(cli, csp));
+}
+
+TEST_CASE("host work: a key held as type-ahead is offered at every point")
+{
+    StationMachine c;
+    monitor::MonitorCli cli(*c.m);
+    auto& csp = c.m->nativeControlStorage();
+    using Access = monitor::HostEventTestAccess;
+
+    c.terminal->injectInput(enter());
+    for (int n = 0; n < 3; n++) {
+        Access::look(cli, csp);
+        checkParked(c);
+        CHECK(Access::due(cli, csp));
+    }
+    c.setOwnerWaiting(true);
+    Access::look(cli, csp);
+    checkReported(c);
+}
+
+TEST_CASE("host work: what makes a look due without a doorbell")
+{
+    StationMachine c;
+    monitor::MonitorCli cli(*c.m);
+    auto& csp = c.m->nativeControlStorage();
+    using Access = monitor::HostEventTestAccess;
+    Access::look(cli, csp);
+    REQUIRE_FALSE(Access::due(cli, csp));
+
+    SUBCASE("a supervisor call")
+    {
+        processors::controlstorage::SvcRequest request;
+        request.r = 0xFF;
+        (void)csp.svc(request);
+        CHECK(Access::due(cli, csp));
+    }
+    SUBCASE("a step, which is cancelled without a doorbell")
+    {
+        Access::step(cli, true);
+        Access::look(cli, csp);
+        CHECK(Access::due(cli, csp));
+        Access::step(cli, false);
+        Access::look(cli, csp);
+        CHECK_FALSE(Access::due(cli, csp));
+    }
+    SUBCASE("the console's sign-on statement")
+    {
+        c.m->config.listenerAutoSignOn = c.m->config.consoleSignOnStatement = true;
+        c.station->tubAddress = 0;
+        Access::signOnStage(cli, 1);
+        Access::look(cli, csp);
+        CHECK(Access::due(cli, csp));
+    }
+    SUBCASE("a machine that is reset")
+    {
+        c.m->takeHostWork();
+        c.m->reset();
+        CHECK(c.m->hostWorkPending());
+    }
+    SUBCASE("a checkpoint load")
+    {
+        const std::string file = c.volume.string() + ".s36";
+        monitor::MachineSnapshot::save(file, c.m->config, c.m.get(), 0);
+        monitor::MachineSnapshot::Loaded loaded = monitor::MachineSnapshot::load(file);
+        REQUIRE(loaded.runtime != nullptr);
+        c.m->takeHostWork();
+        std::string failure;
+        CHECK_MESSAGE(c.m->restoreCheckpoint(*loaded.runtime, failure), failure);
+        CHECK(c.m->hostWorkPending());
+        std::error_code ec;
+        std::filesystem::remove_all(loaded.mediaDirectory, ec);
+        std::filesystem::remove(file, ec);
+    }
+    SUBCASE("the doorbell, and the parked loop leaves it raised")
+    {
+        c.m->signalNativeEvent();
+        CHECK(c.m->waitForNativeEvent(0));
+        CHECK(Access::due(cli, csp));
+    }
+}
+
+// Each producer makes its event visible before it rings, or the look the
+// bell brings would find nothing.
+TEST_CASE("host work: a display's event is there when its bell rings")
+{
+    monitor::Tracer trace;
+    WorkstationBackend* ringing = nullptr;
+    int rings = 0, seen = 0;
+    const auto bell = [&] {
+        rings++;
+        if (ringing->attentionPending() || ringing->powerOffPending() || ringing->unsolicitedRequestPending()) seen++;
+    };
+    WorkstationBackend display("127.0.0.1", 0, "display", &trace, bell);
+    WorkstationBackend console("127.0.0.1", 0, "console", &trace, bell);
+    console.attachConsole();
+    const auto settle = [&](WorkstationBackend& b) {
+        WorkstationRecordFlags flags;
+        b.takeAttentionPending();
+        b.takePowerOffPending();
+        b.tryTakeUnsolicitedRequest(flags);
+        ringing = &b;
+        rings = seen = 0;
+    };
+    const auto rang = [&] { return rings > 0 && seen == rings; };
+
+    settle(display);
+    auto client = std::make_shared<host::LocalTerminalSession>("display", &trace);
+    REQUIRE(display.adoptSession(client));
+    CHECK(rang());
+    settle(display);
+    display.injectInput(enter());
+    CHECK(rang());
+    settle(display);
+    display.injectInput(WorkstationRecord(WorkstationOpcode::NoOperation, WorkstationRecordFlags::SystemRequest, {}));
+    CHECK(rang());
+    CHECK(display.unsolicitedRequestPending());
+    settle(display);
+    REQUIRE(display.powerCycle());
+    CHECK(rang());
+    settle(display);
+    display.clearForPowerOff();   // present again
+    CHECK(rang());
+    settle(display);
+    client->dispose();
+    CHECK(rang());
+
+    settle(console);
+    REQUIRE(console.injectConsoleInput(0xF1));
+    CHECK(rang());
+    settle(console);
+    REQUIRE(console.injectConsoleControl(WorkstationRecordFlags::Attention));
+    CHECK(rang());
+    settle(console);
+    REQUIRE(console.sendSaveScreen());
+    CHECK(rings > 0);
+    CHECK(console.pendingSaveScreens() == 1);
+    CHECK_FALSE(console.saveAnswerAwaited());
+    settle(console);
+    REQUIRE(console.sendReadScreen());
+    CHECK(rings > 0);
+    CHECK(console.pendingReadScreens() == 1);
+}
+
+TEST_CASE("host work: a twinax display's event is there when its bell rings")
+{
+    monitor::Tracer trace;
+    WorkstationBackend idle("127.0.0.1", 0, "idle", &trace, [] {});
+    configuration::StationConfig cfg;
+    cfg.address = 1;
+    devices::TwinaxWorkstation* ringing = nullptr;
+    int rings = 0, seen = 0;
+    devices::TwinaxWorkstation display(cfg, true, idle, trace, [&] {
+        rings++;
+        if (ringing->hostEventPending()) seen++;
+    });
+    ringing = &display;
+    CHECK_FALSE(display.hostEventPending());
+    display.found(0x00);
+    CHECK(rings == 1);
+    CHECK(seen == 1);
+    CHECK(display.takeAttentionPending());
+    CHECK_FALSE(display.hostEventPending());
+    display.lost();
+    CHECK(rings == 2);
+    CHECK(seen == 2);
+    CHECK(display.takePowerOffPending());
+    CHECK_FALSE(display.hostEventPending());
+}
+
+TEST_CASE("host work: a guest that only computes is reached by commands, keys and stop")
+{
+    constexpr int kLoop = 0x9400;
+    StationMachine c;
+    c.setOwnerWaiting(true);
+    machine::MachineState& g = c.m->state;
+    // Jump to the next instruction, and back: no supervisor call.
+    const uint8_t code[] = {0xF2, 0x87, 0x00, 0xF1, 0x87, 0x06};
+    for (int n = 0; n < 6; n++) g.writeByte(kLoop + n, code[n]);
+    g.msp.iar = kLoop;
+    monitor::MonitorCli cli(*c.m);
+    using Access = monitor::HostEventTestAccess;
+    Access::start(cli);
+
+    for (int n = 0; n < 200; n++) {
+        long long at = -1;
+        cli.runOnGuestThread([&] { at = c.m->msp().instructionsExecuted(); });
+        CHECK(at >= 0);
+    }
+    bool reported = false;
+    c.terminal->injectInput(enter());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (!reported && std::chrono::steady_clock::now() < deadline)
+        cli.runOnGuestThread([&] { reported = c.reportedAid() == 0xF1; });
+    CHECK(reported);
+    const auto before = std::chrono::steady_clock::now();
+    Access::stop(cli);
+    CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(10));
+    CHECK_FALSE(c.m->msp().stopped());
 }

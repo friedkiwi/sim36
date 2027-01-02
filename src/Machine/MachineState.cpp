@@ -30,46 +30,6 @@ std::string MachineState::faultMessage() const
                        faultAddr_, faultLen_, mainStorage_.size());
 }
 
-uint8_t MachineState::readByte(int addr)
-{
-    if (!inRange(addr, 1)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 1; return 0; }
-    return mainStorage_[static_cast<std::size_t>(addr)];
-}
-
-void MachineState::writeByte(int addr, uint8_t v)
-{
-    if (!inRange(addr, 1)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 1; return; }
-    write(addr, &v, 1);
-}
-
-uint16_t MachineState::readHalf(int addr)
-{
-    if (!inRange(addr, 2)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 2; return 0; }
-    const uint8_t* p = mainStorage_.data() + addr;
-    return static_cast<uint16_t>((p[0] << 8) | p[1]);
-}
-
-void MachineState::writeHalf(int addr, uint16_t v)
-{
-    uint8_t b[2] = {static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
-    if (!inRange(addr, 2)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 2; return; }
-    write(addr, b, 2);
-}
-
-int MachineState::readAddr24(int addr)
-{
-    if (!inRange(addr, 3)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 3; return 0; }
-    const uint8_t* p = mainStorage_.data() + addr;
-    return (p[0] << 16) | (p[1] << 8) | p[2];
-}
-
-void MachineState::writeAddr24(int addr, int v)
-{
-    uint8_t b[3] = {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v)};
-    if (!inRange(addr, 3)) { faulted_ = true; faultAddr_ = addr; faultLen_ = 3; return; }
-    write(addr, b, 3);
-}
-
 void MachineState::read(int addr, uint8_t* dst, int len)
 {
     if (!inRange(addr, len)) { faulted_ = true; faultAddr_ = addr; faultLen_ = len; return; }
@@ -79,6 +39,10 @@ void MachineState::read(int addr, uint8_t* dst, int len)
 void MachineState::write(int addr, const uint8_t* src, int len)
 {
     if (!inRange(addr, len)) { faulted_ = true; faultAddr_ = addr; faultLen_ = len; return; }
+    if (!writesObserved()) {
+        std::memcpy(mainStorage_.data() + addr, src, static_cast<std::size_t>(len));
+        return;
+    }
     std::vector<uint8_t> observed;
     if (onObservedWrite) observed.assign(mainStorage_.begin() + addr, mainStorage_.begin() + addr + len);
     watched(addr, len);
@@ -114,34 +78,6 @@ void MachineState::watchDone()
     std::vector<uint8_t> before = std::move(pendingBefore_);
     pendingBefore_.clear();
     onWatchWrite(pendingLo_, static_cast<int>(before.size()), before, after);
-}
-
-bool MachineState::resolve(uint16_t logical, uint8_t pact, int atrBase, bool forWrite, int& real,
-                           StorageProtection* fault) const
-{
-    if ((pact & MspRegisters::kPactPmrBit) == 0) {
-        real = ((pact & kPactAddressBits) << 16) | logical;
-        return true;
-    }
-    return translate(logical, atrBase, forWrite, real, fault);
-}
-
-bool MachineState::translate(uint16_t logical, int atrBase, bool forWrite, int& real,
-                             StorageProtection* fault) const
-{
-    const int page = (logical >> 11) & 0x1F;
-    const uint16_t a = atr[atrBase + page];
-    // Extended format: bits 0-2 (0xE000) are the invalid/protect field; an
-    // equality check against 0x01FF would miss every other invalid encoding.
-    // Nine-bit format: 1FF protects.  See AtrFormat.
-    if ((a & atrInvalidBits_) != 0 || (a & atrProtectBits_) == atrProtectBits_) {
-        if (fault != nullptr) { fault->address = logical; fault->forWrite = forWrite; }
-        return false;
-    }
-    // Extended: the page frame is bits 3-15, a strict superset of the
-    // architected nine.
-    real = static_cast<int>((a & atrFrameMask_) << 11) | (logical & 0x7FF);
-    return true;
 }
 
 void MachineState::powerOn()
