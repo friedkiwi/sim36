@@ -156,6 +156,7 @@ int As36ControlStorageProcessor::attachNewTask(int pb, int callerTb, int callerR
             m_.writeByte(cursor + ActionControlElement::kOffFlags,
                          static_cast<uint8_t>(m_.readByte(cursor + ActionControlElement::kOffFlags) | 0x40));
         m_.writeAddr24(tb + TaskBlock::kOffReturnAce, cursor);
+        aces_.adopt(cursor);
         trace_.csp("{}: Q bit 7: task creation built an action control element at {:04X} (tb+17..19)",
                    call, cursor);
         cursor += ActionControlElement::kSize;
@@ -667,10 +668,13 @@ bool As36ControlStorageProcessor::takeTaskWorkArea(int sectors, int& relative, s
     relative = (m_.readByte(best + TaskWorkAreaElement::kOffBaseIdentifier) << 16) |
                ((m_.readHalf(best + TaskWorkAreaElement::kOffDisplacement) + remaining) & 0xFFFF);
 
-    if (remaining == 0)
+    if (remaining == 0) {
+        // The element describes nothing now: back to the system queue space.
         m_.writeAddr24(bestLink + TaskWorkAreaElement::kOffNext, m_.readAddr24(best + TaskWorkAreaElement::kOffNext));
-    else
+        heap_.free(best, TaskWorkAreaElement::kBytes, "task work area element");
+    } else {
         m_.writeHalf(best + TaskWorkAreaElement::kOffSectors, static_cast<uint16_t>(remaining));
+    }
 
     return true;
 }

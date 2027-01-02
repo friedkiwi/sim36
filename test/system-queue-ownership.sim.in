@@ -23,8 +23,8 @@ set xr1 0100
 set iar 1000
 step 1
 
-# Free only the 272-byte RB tail at F970+0xC0.  The native system queue free
-# returns FA30..FB3F.
+# Free only the 272-byte RB tail at F970+0xC0.  The free returns FA30..FB6F:
+# the tail and what assign rounded the 432 bytes up by.
 # The old GuestHeap.RoundedSize(272) returned 512 bytes, ending at FC2F and
 # crossing 192 bytes into the still-live FB70..FC6F neighbor.
 set pxr1 00

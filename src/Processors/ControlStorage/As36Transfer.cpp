@@ -620,34 +620,82 @@ void As36ControlStorageProcessor::freeChainedRequestBlock(int pointerField, int,
         deactivateControlBlock(deadPb, call);
 }
 
-// The termination routine frees the task block itself: 160 bytes, the task
-// block's share of the one composite allocation.  MEASURED DEAD END on
-// this host, kept as a record and not wired in: the machine keeps the
-// terminating task block in a native register across the free, while this
-// emulator re-reads it from guest storage after termination returns, so a
-// reused allocation overwrites it under a live task.
-void As36ControlStorageProcessor::freeTerminatedTaskBlock(int tb, const std::string& call)
+// What a terminated task still holds goes back to the system queue space: the
+// elements left on its complete event queue, the areas assigned with SVC 06
+// queued to its task block, its request blocks and the task block itself
+// (160 bytes at the head of the allocation its first request block and
+// return element share).  The machine frees them inside task termination,
+// where native registers keep what it still needs.  Here the rest of
+// termination and the dispatch after it read the blocks from guest storage,
+// so the free waits for the next entry to the supervisor with another task
+// current.
+void As36ControlStorageProcessor::freeTerminatedTasks()
 {
-    if (!heap_.contains(tb)) {
-        trace_.csp("{}: task block {:04X} is outside the system queue space (IPL's own); not freed",
-                   call, tb);
-        return;
+    std::vector<TerminatedTask> kept;
+    for (const TerminatedTask& t : terminatedTasks_) {
+        if (t.taskBlock == currentTaskBlock_)
+            kept.push_back(t);
+        else
+            freeTerminatedTask(t);
     }
-    heap_.free(tb, kTaskBlockBytes, call + " terminated task block");
-    trace_.csp("{}: task block {:04X} freed, {} bytes - task termination", call, tb, kTaskBlockBytes);
+    terminatedTasks_ = std::move(kept);
 }
 
-// The termination routine's repeated frame releases, restricted to the
-// independently allocated state this emulator can safely return.  The
-// request block bytes themselves are part of the one composite task
-// allocation and remain as the documented bounded leak.
+void As36ControlStorageProcessor::freeTerminatedTask(const TerminatedTask& t)
+{
+    constexpr int kFreeEyecatcher = 0xC6D8;   // EBCDIC "FQ", what a free area begins with
+    const int tb = t.taskBlock;
+    const int usedBefore = heap_.used();
+    const auto live = [&](int at, int bytes) { return heap_.contains(at) && heap_.liveAllocationAt(at, bytes) != 0; };
+
+    int element = m_.readAddr24(tb + TaskBlock::kOffCompleteQueue);
+    for (int guard = 0; guard < 4096 && live(element, ActionControlElement::kSize); guard++) {
+        const int next = m_.readAddr24(element + ActionControlElement::kOffChainLink);
+        aces_.discard(element);
+        element = next;
+    }
+    // A return element that was never posted.
+    const int ace = m_.readAddr24(tb + TaskBlock::kOffReturnAce);
+    if (aces_.owns(ace)) aces_.release(ace);
+
+    // The queue at tb+49..51 names the last byte of each area's link; the
+    // area's length follows and its end is two bytes on.
+    int link = m_.readAddr24(tb + TaskBlock::kOffMeasurementBlock);
+    for (int guard = 0; guard < 4096 && heap_.contains(link); guard++) {
+        const int next = m_.readAddr24(link - 2);
+        const int length = m_.readHalf(link + 1);
+        const int area = link + 3 - length;
+        if (length == 0 || !live(area, length)) break;
+        heap_.free(area, length, "area queued to a terminated task");
+        link = next;
+    }
+
+    for (int rb : t.requestBlocks) {
+        const int bytes = m_.readByte(rb + RequestBlock::kOffLengthUnits) * GuestHeap::kGranularity;
+        if (bytes > 0 && live(rb, bytes)) heap_.free(rb, bytes, "terminated task's request block");
+    }
+    if (live(tb, kTaskBlockBytes)) {
+        m_.writeHalf(tb, kFreeEyecatcher);
+        heap_.free(tb, kTaskBlockBytes, "terminated task block");
+    }
+    nativeTransferContinuations_.erase(tb);
+    deferredWsInput_.erase(tb);
+    trace_.csp("task termination: task {:04X} gave {} bytes back to the system queue space", tb, usedBefore - heap_.used());
+}
+
+// The termination routine's repeated frame releases: the state the request
+// blocks own goes now, the blocks themselves with freeTerminatedTasks.
 int As36ControlStorageProcessor::releaseTerminatingTaskProgramState(int tb, const std::string& call)
 {
     int rb = m_.readAddr24(tb + TaskBlock::kOffRequestBlock);
+    TerminatedTask task;
+    task.taskBlock = tb;
+    for (int at = rb; at != 0 && task.requestBlocks.size() < 256; at = m_.readAddr24(at + RequestBlock::kOffPrevious))
+        task.requestBlocks.push_back(at);
     int released = releaseRequestChainProgramState(rb, call);
     m_.writeAddr24(tb + TaskBlock::kOffRequestBlock, 0);
-    trace_.csp("{}: task termination released translation and program state for {} request blocks on task {:04X}; "
-               "allocation bytes kept",
+    terminatedTasks_.push_back(std::move(task));
+    trace_.csp("{}: task termination released translation and program state for {} request blocks on task {:04X}",
                call, released, tb);
     return released;
 }
@@ -747,9 +795,9 @@ int As36ControlStorageProcessor::releaseTaskWorkSpaces(int tb, const std::string
 // (chain 27), queue 40 (chain 35), and the created-task chain rooted at the
 // IPL task's +29..31.  The last one is not a scheduler queue, but SSP walks
 // it while entering restricted procedures such as CNFIGSSP option 12 and
-// rejects an element which has already disappeared from queue 39.  Retaining
-// a terminated task's composite allocation therefore must not retain its
-// link on this live directory.
+// rejects an element which has already disappeared from queue 39.  A
+// terminated task leaves this directory at once; its storage is freed later
+// (freeTerminatedTasks).
 void As36ControlStorageProcessor::retireTerminatingTaskFromScheduler(int tb, const std::string& call)
 {
     constexpr uint8_t kDequeueSystem = 0x60;

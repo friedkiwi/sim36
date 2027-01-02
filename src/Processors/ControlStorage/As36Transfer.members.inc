@@ -74,7 +74,8 @@
     std::string entryTag(int entry);
     void freeChainedRequestBlock(int pointerField, const std::string& call, const std::string& why);
     void freeChainedRequestBlock(int pointerField, int taskBlock, const std::string& call, const std::string& why);
-    void freeTerminatedTaskBlock(int tb, const std::string& call);
+    void freeTerminatedTasks();
+    void freeTerminatedTask(const TerminatedTask& t);
     int releaseTerminatingTaskProgramState(int tb, const std::string& call);
     int releaseRequestChainProgramState(int rb, const std::string& call);
     void releaseRequestMappedBlocks(int rb, int pb, const std::string& call);
