@@ -3568,7 +3568,9 @@ chance; `SIM36_WAITING_LOOPS=100000` runs that many of them.
 Once the guest has only waited for 30 seconds of guest time, `start` and `ipl`
 hold it to real time and the host rests in between. Waiting means: the MSP
 stands still, the CSP sleeps but for its timer, and no card has work
-(`MicrocodeControlProcessor::lastRunWaited`, `IdleWatch`).
+(`MicrocodeControlProcessor::lastRunWaited`, `IdleWatch`). Every 15 to 30
+seconds an idle SSP has the CSP do some 3 ms of work by itself. Such a short
+chore does not count (`lastRunCspOnly`).
 
 - SSP's waits within a job pass at full speed: the longest seen was 11 seconds.
 - A key, a client, a monitor or GUI command and `stop` end the rest at once.

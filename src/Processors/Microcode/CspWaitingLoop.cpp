@@ -149,6 +149,7 @@ void CspWaitingLoop::startWatching(uint32_t window)
     unmark(watched_, kWatchRead | kWatchWritten);
     watched_.clear();
     watching_ = true;
+    takesInterrupt_ = s_.interruptsEnabled && !s_.enablePending;
     interrupted_ = false;
     disturbed_ = false;
 }

@@ -20,6 +20,10 @@ public:
     // What came from outside (a key, a command) has shown its effect by then.
     static constexpr uint64_t kAfterEvent = kSecond;
 
+    // The CSP's own housekeeping, some milliseconds every 15 seconds, fills no
+    // more runs than this within a second.
+    static constexpr int kChores = 3;
+
     explicit IdleWatch(uint64_t now) : worked_(now), event_(now) {}
 
     // The guest has run up to `now`; `waited`: it did nothing else.
@@ -28,12 +32,23 @@ public:
         if (!waited || now < worked_) worked_ = now;   // time starts again at a power-on
         if (now < event_) event_ = now;
     }
+    // The same, but the CSP was busy by itself: work only if it goes on.
+    void chore(uint64_t now)
+    {
+        if (now < chore_ || now - chore_ > kSecond) {
+            chore_ = now;
+            chores_ = 0;
+        }
+        ran(++chores_ <= kChores, now);
+    }
     void event(uint64_t now) { event_ = now; }
     bool idle(uint64_t now) const { return now - worked_ >= kAfterWork && now - event_ >= kAfterEvent; }
 
 private:
     uint64_t worked_;
     uint64_t event_;
+    uint64_t chore_ = 0;   // the first of the chores counted
+    int chores_ = 0;
 };
 
 }  // namespace sim36::machine

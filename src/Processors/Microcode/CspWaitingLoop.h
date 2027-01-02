@@ -43,13 +43,15 @@ public:
     // loop, so the core can sleep from this step on.
     bool ready()
     {
-        takesInterrupt_ = s_.interruptsEnabled && !s_.enablePending;
         const bool sameAddress = known_ && s_.lsr[kMar] == home_.lsr[kMar];
         if (sameAddress && atHome()) {
             if (watching_) stopWatching(kShortestPause);
             return true;
         }
-        if (watching_) return watchedLoopCloses();
+        if (watching_) {
+            takesInterrupt_ = s_.interruptsEnabled && !s_.enablePending;
+            return watchedLoopCloses();
+        }
         // At the known loop's home but with something else there, a flag or a
         // counter: one pass may be enough to know it again.
         if (--pause_ == 0 || (sameAddress && pause_ < kShortestPause))
@@ -114,10 +116,10 @@ private:
     // Steps between two watches: the shortest, and the longest after watches
     // that found nothing.
     static constexpr uint32_t kShortestPause = 32;
-    static constexpr uint32_t kLongestPause = 1024;
+    static constexpr uint32_t kLongestPause = 8192;
     // After a watch that ran to kLongest without finding a loop, as in a
     // program that counts.
-    static constexpr uint32_t kNoLoopPause = 16 * kLongest;
+    static constexpr uint32_t kNoLoopPause = 64 * kLongest;
     // The first place a watch compares with is moved on after this many
     // steps, then after twice as many each time: it may lie before the loop.
     static constexpr uint32_t kFirstWindow = 32;

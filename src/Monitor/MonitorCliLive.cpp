@@ -453,7 +453,10 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
         }
         if (!live) continue;
         const uint64_t now = cp->state().clockTime;
-        watch.ran(cp->lastRunWaited(), now);
+        if (cp->lastRunCspOnly())
+            watch.chore(now);
+        else
+            watch.ran(cp->lastRunWaited(), now);
         if (!watch.idle(now)) {
             liveIdle_.store(false);
             idlePacer.reset();

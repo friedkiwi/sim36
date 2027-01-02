@@ -1758,6 +1758,25 @@ TEST_CASE("csp idle: only a long wait is idle, and an event breaks it for a seco
     CHECK_FALSE(w.idle(kSecond));
 }
 
+TEST_CASE("csp idle: the CSP's short housekeeping is no work, a longer run of it is")
+{
+    using machine::IdleWatch;
+    constexpr uint64_t kSecond = IdleWatch::kSecond;
+    constexpr uint64_t kRun = kSecond / 80;
+    IdleWatch w(0);
+    for (uint64_t t = 1; t <= 45; ++t) {
+        if (t % 15 == 0) {
+            w.chore(t * kSecond);
+            w.chore(t * kSecond + kRun);
+        }
+        w.ran(true, t * kSecond + 2 * kRun);
+    }
+    CHECK(w.idle(46 * kSecond));
+    for (uint64_t n = 0; n <= IdleWatch::kChores; ++n) w.chore(60 * kSecond + n * kRun);
+    CHECK_FALSE(w.idle(61 * kSecond));
+    CHECK(w.idle(91 * kSecond));
+}
+
 TEST_CASE("csp idle: an idle machine runs in real time, and what comes from outside is taken at once")
 {
     using clock = std::chrono::steady_clock;

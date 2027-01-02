@@ -799,6 +799,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
     uint64_t awake = 0;   // steps
     mspLastRun_ = 0;
     lastRunWaited_ = false;
+    lastRunCspOnly_ = false;
     askCards();
     // The processors sleep only in here: whatever looks at them or changes
     // them between runs finds them awake and up to date.
@@ -865,9 +866,10 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
         }
     }
     const auto& cards = channel_->attachments();
-    lastRunWaited_ = ran != 0 && awake <= ran / 4 && mspLastRun_ == 0 && !bridge_->mspRunning() &&
-                     state_.stop == CspStop::None &&
-                     std::none_of(cards.begin(), cards.end(), [](const auto& c) { return c->working(); });
+    const bool alone = ran != 0 && mspLastRun_ == 0 && !bridge_->mspRunning() && state_.stop == CspStop::None &&
+                       std::none_of(cards.begin(), cards.end(), [](const auto& c) { return c->working(); });
+    lastRunWaited_ = alone && awake <= ran / 4;
+    lastRunCspOnly_ = alone && !lastRunWaited_;
     return ran;
 }
 

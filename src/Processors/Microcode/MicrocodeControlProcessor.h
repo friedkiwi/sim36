@@ -155,6 +155,9 @@ public:
     // but for its timer, and no card had work.  Never while every instruction
     // runs (setSkipWaiting, a trace, a breakpoint).
     bool lastRunWaited() const { return lastRunWaited_; }
+    // Whether the CSP was awake for longer in it, but alone: the MSP stood
+    // still and no card had work.
+    bool lastRunCspOnly() const { return lastRunCspOnly_; }
     // How many MSP instructions the last run() executed.
     uint64_t mspInstructionsLastRun() const { return mspLastRun_; }
 
@@ -283,6 +286,7 @@ private:
     bool skipWaiting_ = true;
     uint64_t mspLastRun_ = 0;
     bool lastRunWaited_ = false;
+    bool lastRunCspOnly_ = false;
     std::vector<MspCondition> mspConditions_;
     void checkMspConditions(MspStopCause cause);
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
