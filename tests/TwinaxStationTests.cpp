@@ -659,6 +659,16 @@ TEST_CASE("twinax station: keyboard tables")
     CHECK(codes == std::vector<uint8_t>{0x57, 0x33, 0xD7});
     REQUIRE(Station::scanCodesForChar('+', codes));
     CHECK(codes == std::vector<uint8_t>{0x57, 0x3C, 0xD7});
+    // As IBM's controller code shows them for keyboard 02.
+    const std::pair<char, std::vector<uint8_t>> others[] = {
+        {'<', {0x0E}}, {'>', {0x57, 0x0E, 0xD7}}, {'[', {0x2B}}, {']', {0x57, 0x2B, 0xD7}},
+        {'\\', {0x2C}}, {'{', {0x1C}}, {'}', {0x57, 0x1C, 0xD7}},
+    };
+    for (const auto& [ch, expected] : others) {
+        CAPTURE(ch);
+        REQUIRE(Station::scanCodesForChar(ch, codes));
+        CHECK(codes == expected);
+    }
     CHECK_FALSE(Station::scanCodesForChar('^', codes));
     CHECK_FALSE(Station::scanCodesForChar('\x01', codes));
 

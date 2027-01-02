@@ -15,7 +15,9 @@ namespace {
 // cable (observed under em34xx, docs/hardware-csp.md section 18.3).  One code
 // a key position: the digit row 31-3C (1 to 9, 0, hyphen, equals), the Q row
 // from 21, the A row from 11, the Z row from 01, the space bar 0F.  Letters
-// go unshifted whatever their case: the controller decides their case.
+// go unshifted whatever their case: the controller decides their case.  The
+// characters are code page 500's: a US client's cent sign and exclamation
+// point are [ and ] here.
 struct KeyCode {
     char ch;
     uint8_t code;
@@ -30,6 +32,7 @@ constexpr KeyCode kKeys[] = {
     {'k', 0x18}, {'l', 0x19}, {';', 0x1A}, {'\'', 0x1B},
     {'z', 0x01}, {'x', 0x02}, {'c', 0x03}, {'v', 0x04}, {'b', 0x05}, {'n', 0x06}, {'m', 0x07},
     {',', 0x08}, {'.', 0x09}, {'/', 0x0A},
+    {'<', 0x0E}, {'[', 0x2B}, {'\\', 0x2C}, {'{', 0x1C},
     {' ', 0x0F},
 };
 
@@ -38,6 +41,7 @@ constexpr KeyCode kKeys[] = {
 constexpr KeyCode kShiftedKeys[] = {
     {'!', 0x31}, {'@', 0x32}, {'#', 0x33}, {'$', 0x34}, {'%', 0x35}, {'&', 0x37}, {'*', 0x38},
     {'(', 0x39}, {')', 0x3A}, {'_', 0x3B}, {'+', 0x3C}, {':', 0x1A}, {'"', 0x1B}, {'?', 0x0A},
+    {'>', 0x0E}, {']', 0x2B}, {'}', 0x1C},
 };
 
 // The named keys: what each sends, and the 5250 AID a TN5250 client reports
