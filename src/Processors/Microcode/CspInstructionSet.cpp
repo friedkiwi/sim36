@@ -213,6 +213,18 @@ CspInstruction CspInstructionSet::decode(uint16_t word, uint16_t secondWord, Csp
     return in;
 }
 
+CspDecodeTable::CspDecodeTable()
+{
+    for (std::size_t w = 0; w < operations_.size(); ++w)
+        operations_[w] = CspInstructionSet::decode(static_cast<uint16_t>(w), 0, CspConvention::P3).operation;
+}
+
+const CspDecodeTable& CspDecodeTable::instance()
+{
+    static const CspDecodeTable table;
+    return table;
+}
+
 std::string CspInstructionSet::mnemonic(const CspInstruction& in)
 {
     switch (in.operation) {
