@@ -132,11 +132,7 @@ public:
     void machineCheck(uint8_t pebBits);
 
     CspRegisterFile& registers() { return regs_; }
-    void setTraceSink(CspTraceSink* sink)
-    {
-        trace_ = sink;
-        updateTraced();
-    }
+    void setTraceSink(CspTraceSink* sink) { trace_ = sink; }
     CspTraceSink* traceSink() const { return trace_; }
 
 private:
@@ -163,27 +159,13 @@ private:
     bool resumeStep();
 
     // ---- execution ---------------------------------------------------------
-    // False: the instruction (or the one a prefix modifies) is undefined.
-    // `runningAt` is the running instruction's address; a prefix moves it on
-    // to the instruction it modifies.
-    bool execute(const CspInstruction& in, uint16_t address, uint16_t& runningAt);
-    bool executePrefix(const CspInstruction& in, uint16_t address, uint16_t& runningAt);
-    // One trace record per instruction, the one that stops the CSP too, and
-    // only while something takes them (traced_).  beginRecord() notes what
-    // the instruction may change; emitRecord() adds the reference code and
-    // hands the record on.
-    void beginRecord(CspLevel level, uint16_t address, const CspInstruction& in)
-    {
-        if (!traced_) return;
-        record_ = CspTraceRecord{s_.instructions, level, address, in.word,
-                                 static_cast<uint16_t>(in.length == 2 ? in.secondWord : 0), 0};
-    }
-    void emitRecord()
-    {
-        if (traced_) handOnRecord();
-    }
-    void handOnRecord();
-    void updateTraced() { traced_ = trace_ != nullptr || debugActive_; }
+    // False: the instruction (or the one a prefix modifies) is undefined;
+    // `undefinedAt` is its address.  `record` is the running instruction's
+    // trace record; a prefix emits its own and hands over the next.
+    bool execute(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record);
+    bool executePrefix(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record);
+    // Fill in the record's reference code and hand it to the trace sink.
+    void emit(CspTraceRecord& record);
     void debugAfterInstruction(const CspTraceRecord& record);
     // An I/O operation of the running instruction, for `trace io` and
     // `break csp io`; called only while ioObserved_.
@@ -237,9 +219,6 @@ private:
     CspProcessorPort& processor_;
     CspRegisterFile regs_;
     CspTraceSink* trace_ = nullptr;
-    // A trace sink or the debug state takes the records.
-    bool traced_ = false;
-    CspTraceRecord record_;
     PrefixState prefix_;
 
     // ---- the monitor's debug state ---------------------------------------
