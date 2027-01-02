@@ -251,6 +251,8 @@ public:
     uint8_t readRegister(uint8_t reg) override;
     void writeRegister(uint8_t reg, uint8_t value) override;
     bool requestLine() override { return request_; }
+    // Only a register access changes the request.
+    uint64_t nextDue() const override { return CspAttachment::kNever; }
     void attachmentLoad(uint8_t m, uint8_t value) override;
     std::vector<std::string> describe() override;
 

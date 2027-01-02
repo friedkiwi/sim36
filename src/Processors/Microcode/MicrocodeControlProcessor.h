@@ -142,11 +142,6 @@ public:
     // had it running.  Nothing for any other stop.
     void resume();
 
-private:
-    std::array<bool, 6> pendingRequests() const;
-
-public:
-
     // CSP instructions per MSP instruction while both run: the ratio of
     // their cycle rates, 4 MHz to 1 MHz (spec 00 section 5).
     static constexpr int kCspPerMspInstruction = 4;
@@ -272,6 +267,9 @@ private:
     static void followDebug(CspCore& core, bool history, bool io);
     // A controller processor stopped at a breakpoint: stop the run loop too.
     bool controllerDebugStop();
+    // Ask every card at the next step: between runs the host may have
+    // changed what they see (media, a line's far end, a monitor command).
+    void askCards();
     uint64_t mspLastRun_ = 0;
     std::vector<MspCondition> mspConditions_;
     void checkMspConditions(MspStopCause cause);

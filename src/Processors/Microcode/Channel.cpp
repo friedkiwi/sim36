@@ -1,5 +1,7 @@
 #include "Processors/Microcode/Channel.h"
 
+#include <algorithm>
+
 #include "Processors/Microcode/ControlStore.h"
 #include "Processors/Microcode/CspCore.h"
 #include "Processors/Microcode/CspProcessorControl.h"
@@ -19,16 +21,33 @@ void Channel::attach(std::unique_ptr<CspAttachment> card)
 {
     card->connect(*this);
     cards_.push_back(std::move(card));
+    asked_.emplace_back();
+    askAll();
 }
 
-void Channel::advance(uint64_t instructions)
+void Channel::askCards(uint64_t instructions)
 {
-    if (cards_.empty()) return;
-    for (auto& c : cards_) {
-        c->advance(s_.clockTime, instructions);
-        for (int k = 1; k <= 4; ++k)
-            if (c->interruptLine(k)) s_.request[k] = true;
+    const bool all = askAll_;
+    askAll_ = false;
+    uint64_t next = CspAttachment::kNever;
+    std::bitset<6> lines;
+    for (std::size_t i = 0; i < cards_.size(); ++i) {
+        Asked& a = asked_[i];
+        if (all || told_ >= a.due) {
+            CspAttachment& c = *cards_[i];
+            c.advance(told_, instructions);
+            a.lines = c.interruptLines();
+            a.due = c.nextDue();
+        }
+        // Card by card: a line that falls resets its level's latch in
+        // advance(), and only the lines of the cards after it set the latch
+        // again at this sample.
+        s_.request |= a.lines;
+        lines |= a.lines;
+        next = std::min(next, a.due);
     }
+    lines_ = lines;
+    nextDue_ = askAll_ ? 0 : next;
 }
 
 void Channel::resetInterruptRequest(int level)
@@ -49,13 +68,6 @@ bool Channel::cycleStealControl(uint16_t address, bool write, uint16_t& word)
 bool Channel::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value)
 {
     return mainStorage_ != nullptr && mainStorage_->cycleStealMain(address, atrGroup, write, value);
-}
-
-CspAttachment* Channel::find(uint8_t device)
-{
-    for (auto& c : cards_)
-        if (c->answers(device)) return c.get();
-    return nullptr;
 }
 
 void Channel::machineCheck(uint8_t pebBits)
@@ -165,10 +177,7 @@ void Channel::ioLoad(uint8_t device, uint8_t m, uint8_t value)
         channelLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device))
-        card->ioLoad(device, m, value);
-    else
-        absent(device);
+    if (!withCard(device, [&](CspAttachment& card) { card.ioLoad(device, m, value); })) absent(device);
 }
 
 void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
@@ -178,10 +187,7 @@ void Channel::ioControlLoad(uint8_t device, uint8_t m, uint8_t value)
         channelControlLoad(m & 0xF, value);
         return;
     }
-    if (CspAttachment* card = find(device))
-        card->ioControlLoad(device, m, value);
-    else
-        absent(device);
+    if (!withCard(device, [&](CspAttachment& card) { card.ioControlLoad(device, m, value); })) absent(device);
 }
 
 uint8_t Channel::ioSense(uint8_t device, uint8_t m) { return static_cast<uint8_t>(ioSenseDetail(device, m).value); }
@@ -201,11 +207,8 @@ CspSensed Channel::ioSenseDetail(uint8_t device, uint8_t m)
         default: return {};   // not defined: 00
         }
     }
-    if (CspAttachment* card = find(device)) {
-        CspSensed r;
-        r.value = card->ioSense(device, m);
-        return r;
-    }
+    CspSensed r;
+    if (withCard(device, [&](CspAttachment& card) { r.value = card.ioSense(device, m); })) return r;
     return absentSense(device);
 }
 
@@ -219,11 +222,8 @@ CspSensed Channel::ioControlSenseDetail(uint8_t device, uint8_t m)
         default: return {};
         }
     }
-    if (CspAttachment* card = find(device)) {
-        CspSensed r;
-        r.value = card->ioControlSense(device, m);
-        return r;
-    }
+    CspSensed r;
+    if (withCard(device, [&](CspAttachment& card) { r.value = card.ioControlSense(device, m); })) return r;
     return absentSense(device);
 }
 
@@ -241,18 +241,15 @@ uint8_t Channel::senseInterruptLevelStatus(uint8_t interruptAddress)
 bool Channel::ioCondition(uint8_t device, uint8_t m)
 {
     if (device == kChannel) return false;
-    if (CspAttachment* card = find(device)) return card->ioCondition(device, m);
-    absent(device);
-    return false;
+    bool met = false;
+    if (!withCard(device, [&](CspAttachment& card) { met = card.ioCondition(device, m); })) absent(device);
+    return met;
 }
 
 void Channel::ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value)
 {
     if (device == kChannel) return;   // nothing moves at the channel
-    if (CspAttachment* card = find(device))
-        card->ioStorage(device, m, toStorage, value);
-    else
-        absent(device);
+    if (!withCard(device, [&](CspAttachment& card) { card.ioStorage(device, m, toStorage, value); })) absent(device);
 }
 
 }  // namespace sim36::processors::microcode

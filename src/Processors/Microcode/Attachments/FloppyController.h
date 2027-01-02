@@ -84,6 +84,8 @@ public:
     bool interrupt();
     // Run a data command whose revolution is over.
     void advance();
+    // When that is, or never.
+    uint64_t nextDue() const { return executing_ ? dueAt_ : ~uint64_t{0}; }
 
     // The present cylinder number, the chip's count of the head's steps
     // since a recalibrate or a reset (the card's stepper phases follow it,

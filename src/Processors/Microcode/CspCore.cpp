@@ -52,7 +52,7 @@ void CspCore::reset()
     s_.levelEntered.fill(false);
     s_.levelEntered[levelIndex(CspLevel::Main)] = true;
     s_.prefixPending = false;
-    s_.request.fill(false);
+    s_.request.reset();
     s_.interruptsEnabled = false;   // the ROS enables them
     s_.enablePending = false;
     s_.checksEnabled = true;        // INFERRED
@@ -115,8 +115,6 @@ bool CspCore::resumeStep()
     if (beforeInstruction) return executeNext(regs_.marValue() == at);
     return step();
 }
-
-bool CspCore::atDebugStop() const { return s_.stop == CspStop::Breakpoint; }
 
 void CspCore::resume()
 {
@@ -359,12 +357,14 @@ void CspCore::sampleInterrupts()
         s_.enablePending = false;
         return;
     }
+    const unsigned requests = s_.levelRequests();
+    if (requests == 0) return;
     // Level 1 has the highest priority and level 5, the MSP's, the lowest
     // (P-08).  A level is interrupted only by one of higher priority.
     for (int k = 1; k <= 5; ++k) {
         const auto level = static_cast<CspLevel>(k);
         if (isInterruptLevel(s_.level) && level >= s_.level) return;
-        if (s_.levelRequest(k) && !interrupted(level)) {
+        if (((requests >> k) & 1U) != 0 && !interrupted(level)) {
             s_.returnLevel[k] = s_.level;
             enterLevel(level);
             return;

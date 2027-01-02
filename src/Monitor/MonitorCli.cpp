@@ -1324,7 +1324,11 @@ public:
 
     // At the monitor prompt the processors are halted between commands.
     bool cspStopped() const override { return true; }
-    void stepCsp() override { cp_.core->step(); }
+    void stepCsp() override
+    {
+        cp_.channel->askAll();   // the media may have changed since the last run
+        cp_.core->step();
+    }
 
     bool programCheckLight() const override { return lights_.programCheckLight(); }
     bool systemInUseLight() const override { return lights_.systemInUseLight(); }

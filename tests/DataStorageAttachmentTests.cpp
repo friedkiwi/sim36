@@ -1605,6 +1605,50 @@ TEST_CASE("dsa machine: csp-attachments none empties the channel; by default the
     CHECK(mm.csp().channel().attachments().size() == 2);
 }
 
+TEST_CASE("dsa machine: a diskette changed between two runs is noticed at the next run's first instruction")
+{
+    // B 000: no I/O, so the card is not asked within a run.
+    MicrocodeMachine mm({0x0000}, "", false);
+    Channel& channel = mm.csp().channel();
+    const auto get = [&](uint8_t reg) {
+        channel.ioControlLoad(0xB0, 0x0, static_cast<uint8_t>(0xC0 | reg));
+        return channel.ioControlSense(0xB0, 0x1);
+    };
+    mm.machine->media().diskette.insert(TestDiskette().open(true));
+    channel.ioControlLoad(0xB0, 0x0, 0xCA);
+    channel.ioControlLoad(0xB0, 0x1, 0x10);   // the drive turns
+    channel.ioControlLoad(0xB0, 0x0, 0xC4);
+    mm.csp().run(50);
+    CHECK(get(0x4) == 0x08);
+    mm.csp().run(50);
+    REQUIRE(channel.nextDue() != CspAttachment::kNever);   // the coupler's
+    mm.machine->media().diskette.eject();
+    mm.machine->media().diskette.insert(TestDiskette().open(true));
+    mm.csp().run(1);
+    CHECK(get(0x4) == 0x04);
+}
+
+TEST_CASE("dsa: the attachment is due at its time-out and at the end of the diskette's command")
+{
+    Bench b;
+    b.ready();
+    CHECK(b.dsa.nextDue() == CspAttachment::kNever);
+    b.iocl(0xA, 0x01);   // the time-out timer
+    const uint64_t timeout = b.channel.time + DataStorageAttachment::kTimeoutTenthNanos;
+    CHECK(b.dsa.nextDue() == timeout);
+    b.command({0x4A, 0x00});   // read ID: the whole turn
+    const uint64_t end = b.dsa.nextDue();
+    REQUIRE(end > b.channel.time);
+    REQUIRE(end < timeout);
+    b.wait(end - b.channel.time - 1);
+    CHECK(b.dsa.nextDue() == end);
+    b.wait(1);
+    CHECK(b.dsa.nextDue() == timeout);
+    b.wait(timeout - b.channel.time);
+    CHECK((b.iocs(0xB) & 0x80) != 0);
+    CHECK(b.dsa.nextDue() == CspAttachment::kNever);
+}
+
 TEST_CASE("dlc 6: a C2 read after a status read that shows a result byte takes it without a strobe")
 {
     Bench b;

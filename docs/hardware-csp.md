@@ -1701,12 +1701,37 @@ The channel's card interface (`CspAttachment` in `Channel.h`):
   number of CSP instructions run since the last call. The data storage
   attachment works by the clock; the controller processor runs by the
   count.
-- A card's lines are sampled after each advance. A line that is up sets its
-  level's request latch.
+- `nextDue()` is the guest time from which the card needs `advance` again.
+  The channel does not call the card before then, and keeps what
+  `interruptLines()` last said. Nothing else may change the card or its lines
+  by itself: a card that cannot promise that answers 0, always due, which is
+  the default.
+- The channel asks every card again at the instruction after any I/O to a
+  card, and after `Channel::askAll()`. The run loop calls that at the start of
+  each run, because the host may have changed a diskette, a cartridge or a
+  line in between. Code that changes a card in any other way has to call it.
+- An event stays at the instruction it was at when every card was asked at
+  each one.
+- A line that is up sets its level's request latch at every instruction,
+  whether its card was asked or not.
+- `noteTime(clockTime)` tells a card the time without asking it. The channel
+  calls it before a checkpoint, for a card that saves its own clock.
+- `Channel::nextDue()` is the earliest time of all the cards.
 - A card whose line falls resets the latch itself, through
   `CspChannelHost::resetInterruptRequest`. That is the device resetting its
   request.
 - `describe()` gives the card's lines for `show csp`.
+
+| Card | Due |
+|---|---|
+| data storage attachment | at its time-out, or when its first device is |
+| diskette | when the data command in progress ends |
+| fixed disk | never by itself |
+| 6157 tape | at the drive's next event |
+| line card | at its first timer, bit or modem event |
+| bus coupler | always while the CSP/I runs or is ahead; else at the adapter's next event or a paced op end |
+| adapter, on the CSP/I's channel | at the 1-ms timer or the next event of a chain |
+| coupler, on the CSP/I's channel | always while it requests level 5; else never by itself |
 
 ### 18.1 Data storage attachment and diskette
 
@@ -1728,8 +1753,8 @@ The channel side, in `Channel.h`, is what any attachment gets:
   LSRs, and cycle steal into control storage or main storage.
 - `CspCycleStealPort`: `MspBridge` resolves main storage addresses for it,
   real or through an I/O ATR group.
-- `CspAttachment::advance` and `interruptLine`: the channel calls them
-  before each interrupt sample.
+- `CspAttachment::advance`, `nextDue` and `interruptLines`: the channel calls
+  them before an interrupt sample, when the card is due.
 
 The work station controller (18.2) uses the same interface.
 
