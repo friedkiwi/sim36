@@ -67,13 +67,11 @@ uint8_t DataStorageAttachment::requests() const
     return r;
 }
 
-bool DataStorageAttachment::interruptLine(int level) const
+uint8_t DataStorageAttachment::interruptLines() const
 {
-    if ((load_[0x6] & 0x01) == 0) return false;
+    if ((load_[0x6] & 0x01) == 0) return 0;
     const uint8_t up = requests() & enabled_;
-    if (level == 4) return (up & ~levelOne_) != 0;
-    if (level == 1) return (up & levelOne_) != 0;
-    return false;
+    return static_cast<uint8_t>(((up & ~levelOne_) != 0 ? 0x10 : 0) | ((up & levelOne_) != 0 ? 0x02 : 0));
 }
 
 uint8_t DataStorageAttachment::interruptStatus(uint8_t interruptAddress) const
@@ -93,6 +91,14 @@ void DataStorageAttachment::advance(uint64_t now, uint64_t)
     }
     for (auto& d : devices_)
         if (d) d->advance(now);
+}
+
+uint64_t DataStorageAttachment::nextDue() const
+{
+    uint64_t due = timerRunning_ ? timerStart_ + kTimeoutTenthNanos : kNever;
+    for (const auto& d : devices_)
+        if (d) due = std::min(due, d->nextDue());
+    return due;
 }
 
 void DataStorageAttachment::resetDevices()

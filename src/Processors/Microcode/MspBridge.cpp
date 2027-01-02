@@ -4,7 +4,6 @@
 
 #include "Machine/MachineState.h"
 #include "Processors/MainStorageProcessor.h"
-#include "Processors/MspHardwareControl.h"
 
 namespace sim36::processors::microcode {
 
@@ -306,20 +305,5 @@ void MspBridge::setStepMode(bool on)
 bool MspBridge::mspRunning() const { return hw_.mspRunning(); }
 
 bool MspBridge::mspHeld() const { return temporaryStop_ && msp_.atPreemptionPoint(); }
-
-// ---- level 5 (I-01, I-01a, I-02) ---------------------------------------------
-
-void MspBridge::sampleLevelFive()
-{
-    if (!hw_.levelFiveRequest() || s_.instructions < levelFiveDue_) return;
-    if (s_.externalIl5Enabled && s_.il5InterruptEnabled) s_.request[5] = true;
-}
-
-bool MspBridge::takeSynchronisation()
-{
-    const bool was = sync_;
-    sync_ = false;
-    return was;
-}
 
 }  // namespace sim36::processors::microcode

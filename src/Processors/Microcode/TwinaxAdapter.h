@@ -17,6 +17,7 @@
 // The stations themselves are behind TwinaxCabling (TwinaxStation.h).
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -60,6 +61,15 @@ public:
     // the adapter has it; the adapter keeps the latest it has been told.
     // Runs the pending operation's events that are due and the 1-ms timer.
     void advanceTo(uint64_t now);
+    // When the 1-ms timer or the first pending event is due (CspAttachment's
+    // nextDue); 0 when it is already.
+    uint64_t nextDue() const
+    {
+        const uint64_t due = pending_.empty() ? timerDue_ : std::min(timerDue_, pending_.front().at);
+        return due <= now_ ? 0 : due;
+    }
+    // advanceTo() for a time before nextDue().
+    void noteTime(uint64_t now) { now_ = std::max(now_, now); }
 
     // The I/O commands, from either side.  `host` is the processor issuing
     // them.

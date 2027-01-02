@@ -66,6 +66,8 @@ public:
     void attachmentLoad(uint8_t m, uint8_t value) override;
     void attachmentControl(uint8_t m, uint8_t value) override;
     void advance(uint64_t clockTime) override;
+    // The drive's lines change with its events and by I/O only.
+    uint64_t nextDue() const override { return drive_.nextDue(); }
     std::vector<std::string> describe() override;
 
     Qic02Drive& drive() { return drive_; }

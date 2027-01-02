@@ -65,7 +65,11 @@ void checkpointOf(CspArchive& a, CspState& s)
     a.io(s.machineCheckPending);
     a.io(s.lsrBadParity);
     a.io(s.storageControlRegisters);
-    a.io(s.request);
+    // One flag per latch in the record.
+    std::array<bool, 6> request{};
+    for (std::size_t k = 0; k < request.size(); ++k) request[k] = s.request[k];
+    a.io(request);
+    for (std::size_t k = 0; k < request.size(); ++k) s.request[k] = request[k];
     a.io(s.interruptsEnabled);
     a.io(s.enablePending);
     a.io(s.checksEnabled);
@@ -184,6 +188,13 @@ void Channel::checkpoint(CspArchive& a)
 {
     a.section("channel");
     a.expect(static_cast<uint64_t>(cards_.size()), "the number of cards on the channel");
+    if (a.loading()) {
+        told_ = 0;
+        askAll();
+    } else {
+        // A card that was not due has not been told the time.
+        for (auto& card : cards_) card->noteTime(told_);
+    }
     for (auto& card : cards_) card->checkpoint(a);
 }
 
@@ -498,6 +509,7 @@ void BusCoupler::checkpoint(CspArchive& a)
     a.io(lines_);
     cspi_->checkpoint(a);
     adapter_->checkpoint(a);
+    if (a.loading()) changed_ = true;
 }
 
 void ControllerProcessor::checkpoint(CspArchive& a)

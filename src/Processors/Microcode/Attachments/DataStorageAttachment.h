@@ -116,6 +116,8 @@ public:
         (void)value;
     }
     virtual void advance(uint64_t clockTime) { (void)clockTime; }
+    // As CspAttachment::nextDue, for the device's state and request line.
+    virtual uint64_t nextDue() const { return 0; }
     virtual std::vector<std::string> describe() { return {}; }
 };
 
@@ -159,7 +161,9 @@ public:
     void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) override;
     uint8_t interruptStatus(uint8_t interruptAddress) const override;
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
-    bool interruptLine(int level) const override;
+    // The time-out timer, or the first device that is due.
+    uint64_t nextDue() const override;
+    uint8_t interruptLines() const override;
     std::vector<std::string> describe() const override;
 
     // IOS 8.
