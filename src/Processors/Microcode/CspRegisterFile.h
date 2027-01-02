@@ -42,7 +42,8 @@ public:
     void setWrByte(int n, bool high, uint8_t value)
     {
         const uint16_t v = wr(n);
-        setWr(n, high ? static_cast<uint16_t>((v & 0x00FF) | (value << 8)) : static_cast<uint16_t>((v & 0xFF00) | value));
+        setWr(n, high ? static_cast<uint16_t>((v & 0x00FF) | (value << 8))
+                      : static_cast<uint16_t>((v & 0xFF00) | value));
     }
     // MAR and MAB are the live instruction address and link register, not
     // copies of them (P-02): they are simply the level's LSRs, so writing the
