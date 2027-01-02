@@ -158,58 +158,52 @@ bool CspCore::executeNext(bool passBreakpoint)
     }
     const CspInstruction in =
         decoder_.decode(word, cs_.word(static_cast<uint16_t>(address + 1)), family_.convention, previous, false);
-    // One trace record per instruction, the one that stops the CSP too.
-    CspTraceRecord record;
-    record.instruction = s_.instructions;
-    record.level = level;
-    record.address = address;
-    record.word = word;
-    record.secondWord = in.length == 2 ? in.secondWord : 0;
+    beginRecord(level, address, in);
 
     // BEA3, IBM's usual error report, and undefined encodings stop the CSP
     // with the address (I-05, 01 §9); the instruction does not run.
     if (in.operation == Op::ProcessorCheckHalt) {
         stopAt(CspStop::ProcessorCheckHalt, address, "processor check halt (BEA3) at " + hex4(address));
-        emit(record);
+        emitRecord();
         return false;
     }
     if (!in.defined) {
         stopAt(CspStop::UndefinedOperation, address,
                "undefined instruction " + hex4(word) + " at " + hex4(address));
-        emit(record);
+        emitRecord();
         return false;
     }
 
     // The MAR moves past the instruction before it executes (I-01).
     regs_.setMarValue(static_cast<uint16_t>(address + in.length));
     const CspStop stopBefore = s_.stop;
-    uint16_t undefinedAt = address;
+    uint16_t runningAt = address;
     executing_ = true;
     executingAddress_ = address;
-    const bool executed = execute(in, address, undefinedAt, record);
+    const bool executed = execute(in, address, runningAt);
     executing_ = false;
     if (!executed) {
         regs_.setMarValue(address);
-        stopAt(CspStop::UndefinedOperation, undefinedAt,
-               "undefined instruction " + hex4(cs_.word(undefinedAt)) + " after a prefix at " + hex4(address));
-        emit(record);
+        stopAt(CspStop::UndefinedOperation, runningAt,
+               "undefined instruction " + hex4(cs_.word(runningAt)) + " after a prefix at " + hex4(address));
+        emitRecord();
         return false;
     }
     ++s_.instructions;
     // Processor control stops the CSP for a wait or a power-off request.
-    if (stopBefore == CspStop::None && s_.stop != CspStop::None) s_.stopAddress = record.address;
-    afterInstruction(level, record.address);
-    emit(record);
+    if (stopBefore == CspStop::None && s_.stop != CspStop::None) s_.stopAddress = runningAt;
+    afterInstruction(level, runningAt);
+    emitRecord();
     return true;
 }
 
-void CspCore::emit(CspTraceRecord& record)
+void CspCore::handOnRecord()
 {
     // The reference code as it stands after the instruction and any level
     // entry it caused.
-    record.src = regs_.src();
-    if (trace_ != nullptr) trace_->instruction(record);
-    if (debugActive_) debugAfterInstruction(record);
+    record_.src = regs_.src();
+    if (trace_ != nullptr) trace_->instruction(record_);
+    if (debugActive_) debugAfterInstruction(record_);
 }
 
 // ---- the monitor's debug state (CspDebug) ------------------------------------
@@ -223,6 +217,7 @@ CspDebug& CspCore::debug()
 void CspCore::debugChanged()
 {
     debugActive_ = debug_ && debug_->active();
+    updateTraced();
     ioObserved_ = debugActive_ && (debug_->ioTrace() || debug_->hasIoConditions());
     if (debug_) debug_->seed(regs_.src(), s_.level);
 }
@@ -230,6 +225,7 @@ void CspCore::debugChanged()
 std::unique_ptr<CspDebug> CspCore::takeDebug()
 {
     debugActive_ = false;
+    updateTraced();
     ioObserved_ = false;
     return std::move(debug_);
 }
@@ -593,7 +589,7 @@ bool CspCore::writeMain(uint16_t address, uint8_t value)
 
 // ---- execution -------------------------------------------------------------------
 
-bool CspCore::execute(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record)
+bool CspCore::execute(const CspInstruction& in, uint16_t address, uint16_t& runningAt)
 {
     const uint16_t w = in.word;
     const uint16_t next = static_cast<uint16_t>(address + 1);
@@ -630,7 +626,7 @@ bool CspCore::execute(const CspInstruction& in, uint16_t address, uint16_t& unde
         regs_.setMarValue(static_cast<uint16_t>((next & 0xFF00) | (in.function() << 4) | nibble));
         break;
     }
-    case Op::Prefix: return executePrefix(in, address, undefinedAt, record);
+    case Op::Prefix: return executePrefix(in, address, runningAt);
 
     // ---- op 4 (01 §5.1) -------------------------------------------------------------
     case Op::LoadMain:
@@ -752,13 +748,12 @@ bool CspCore::execute(const CspInstruction& in, uint16_t address, uint16_t& unde
     case Op::IoBranch: executeOpB(in, address); break;
 
     case Op::ProcessorCheckHalt:
-    case Op::Undefined: undefinedAt = address; return false;
+    case Op::Undefined: return false;
     }
     return true;
 }
 
-bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt,
-                            CspTraceRecord& record)
+bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t& runningAt)
 {
     // 3 S B dd and the instruction it modifies run as one unit (I-51).  The
     // modified instruction must itself be defined under a prefix (I-43).
@@ -768,10 +763,10 @@ bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t
         decoder_.decode(word, cs_.word(static_cast<uint16_t>(at + 1)), family_.convention, in.word, true);
     if (!modified.defined) {
         // The prefix ran; the stop is the modified word's.
-        emit(record);
+        emitRecord();
         ++s_.instructions;
-        record = CspTraceRecord{s_.instructions, s_.level, at, word, 0, 0};
-        undefinedAt = at;
+        beginRecord(s_.level, at, modified);
+        runningAt = at;
         return false;
     }
     // The MAR moves past both words first: a machine check while the pair
@@ -797,13 +792,13 @@ bool CspCore::executePrefix(const CspInstruction& in, uint16_t address, uint16_t
     }
     // The prefix and the instruction it modifies are two instructions to the
     // count and the trace, but one step: no interrupt or clock tick between.
-    emit(record);
+    emitRecord();
     ++s_.instructions;
-    record = CspTraceRecord{s_.instructions, s_.level, at, word,
-                            static_cast<uint16_t>(modified.length == 2 ? modified.secondWord : 0), 0};
+    beginRecord(s_.level, at, modified);
+    runningAt = at;
     prefix_ = PrefixState{true, controlStorage, ea, false};
     s_.prefixPending = true;
-    const bool ok = execute(modified, at, undefinedAt, record);
+    const bool ok = execute(modified, at, runningAt);
     const PrefixState done = prefix_;
     prefix_ = PrefixState{};
     s_.prefixPending = false;
