@@ -41,6 +41,7 @@ pull requests add a fragment under `changelog.d/` (see its `README.md`).
 | `docs/snusnu-link.md` | connecting to other systems through snusnu |
 | `docs/installing-ssp-5.1.md` | installing SSP 5.1 by hand |
 | `docs/command-syntax.md` | the monitor's commands and how they are formed |
+| `docs/benchmark.md` | timing the emulator |
 
 ## Licence
 
