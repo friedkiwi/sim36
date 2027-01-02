@@ -236,6 +236,8 @@ void StationBackend::acceptLoop()
             if (auto s = weak.lock()) onSessionGone(s);
         });
         installSession(session);
+        // The run loop gives a negotiation in progress time to finish.
+        signalMachine();
         trace_->ws("{}: session attached from {}", label_, peer);
         session->start();
     }
@@ -652,12 +654,6 @@ int WorkstationBackend::pendingInput() const
     return static_cast<int>(inbound_.size());
 }
 
-bool WorkstationBackend::unsolicitedRequestPending() const
-{
-    std::lock_guard<std::mutex> lock(gate_);
-    return unsolicitedRequest_ != WorkstationRecordFlags::None;
-}
-
 int WorkstationBackend::pendingSaveScreens() const
 {
     std::lock_guard<std::mutex> lock(gate_);
@@ -933,14 +929,8 @@ void WorkstationBackend::enqueue(const WorkstationRecord& r, bool fromClient)
 
 bool WorkstationBackend::tryTakeUnsolicitedRequest(WorkstationRecordFlags& flags)
 {
-    std::lock_guard<std::mutex> lock(gate_);
-    if (unsolicitedRequest_ == WorkstationRecordFlags::None) {
-        flags = WorkstationRecordFlags::None;
-        return false;
-    }
-    flags = unsolicitedRequest_;
-    unsolicitedRequest_ = WorkstationRecordFlags::None;
-    return true;
+    flags = unsolicitedRequest_.exchange(WorkstationRecordFlags::None);
+    return flags != WorkstationRecordFlags::None;
 }
 
 bool WorkstationBackend::setInputEnabled(bool enabled)

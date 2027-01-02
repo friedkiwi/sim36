@@ -149,7 +149,7 @@ class Gate(object):
             print(self.w3.screen.render("W3 when the check failed"), flush=True)
         if console:
             with self.emu.changed:
-                clear = max((n for n, line in enumerate(self.emu.transcript) if line.startswith("console: CLEAR")),
+                clear = max((n for n, line in enumerate(self.emu.transcript) if "console: CLEAR" in line),
                             default=0)
             print("W1 (console) when the check failed:\n%s" % self.console_render(clear), flush=True)
 
@@ -221,7 +221,7 @@ class Gate(object):
         """What the console painted since transcript mark `after`, laid on a
         blank 24x80 screen (only for searching, and for a failure report)."""
         rows = [[" "] * 80 for _ in range(24)]
-        for line in self.emu.text(after).splitlines():
+        for line in self.emu.lines(after):
             m = re.match(r"console: PUT (\d+),(\d+) '(.*)'$", line)
             if not m:
                 continue

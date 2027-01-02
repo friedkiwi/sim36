@@ -160,6 +160,9 @@ protected:
     // ---- register ownership ---------------------------------------------------
     LiveOwner liveOwner_;
     bool hostDispatchPending_ = false;
+    // The guest has entered the control processor since the run loop last
+    // looked for host events.
+    bool enteredSinceHostLook_ = true;
     // The no-task exit was taken inside the current supervisor context: the
     // owner becomes Idle when that context closes, unless a later dispatch
     // in the same context selects a task.

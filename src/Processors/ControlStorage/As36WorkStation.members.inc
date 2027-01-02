@@ -116,6 +116,7 @@ public:
     // guest task was posted.
     bool serviceCommLines(const std::string& call);
     bool commLineWorkPending() const { return devices_.comm.workPending(); }
+    bool commLineTimerRunning() const { return devices_.comm.timerRunning(); }
     int millisecondsUntilNextCommTimer() const { return devices_.comm.millisecondsUntilNextTimer(); }
     // The comm read-completion post: a new ACE for a read block, to the task whose id
     // the block names.

@@ -291,7 +291,7 @@ public:
 
     int pendingInput() const;
     // An Attention or System Request nothing has taken yet.
-    bool unsolicitedRequestPending() const;
+    bool unsolicitedRequestPending() const { return unsolicitedRequest_ != WorkstationRecordFlags::None; }
     int pendingSaveScreens() const;
     int pendingReadScreens() const;
     // A bounded, non-consuming record of the wire-level terminal exchange.
@@ -390,6 +390,7 @@ public:
     // Until the console answers a Save Screen without its terminal; -1 when
     // it is not waiting for one.
     int millisecondsUntilSaveAnswer() const;
+    bool saveAnswerAwaited() const { return saveWaits_; }
     bool tryTakeReadScreen(std::vector<uint8_t>& image);
     // Harness entry point: the monitor's `send <station> input` exercises the receive
     // path without a client attached, by the same route a client's records
@@ -445,7 +446,9 @@ private:
     // Read Screens the console's terminal has not answered, whether it ever
     // did, and the Save Screen that waits for an answer.  gate_ held.
     int asked_ = 0;
-    bool clientAsked_ = false, clientAnswers_ = false, saveWaits_ = false, askedNow_ = false;
+    bool clientAsked_ = false, clientAnswers_ = false, askedNow_ = false;
+    // Written with gate_ held, read without it.
+    std::atomic<bool> saveWaits_{false};
     std::vector<uint8_t> clientCells_, clientNow_;
     std::chrono::steady_clock::time_point saveDeadline_;
     // Where the last input left the cursor, until the next output.
@@ -458,7 +461,8 @@ private:
     int readScreensOutstanding_ = 0;
     std::deque<std::vector<uint8_t>> readScreenResponses_;
     std::deque<DiagnosticRecord> history_;
-    WorkstationRecordFlags unsolicitedRequest_ = WorkstationRecordFlags::None;
+    // Written with gate_ held, read without it.
+    std::atomic<WorkstationRecordFlags> unsolicitedRequest_{WorkstationRecordFlags::None};
     bool headStatusTaken_ = false;
     long long historySequence_ = 0;
     // Set when a session ends or a machine lifetime begins; cleared by the
