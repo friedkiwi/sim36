@@ -403,10 +403,20 @@ class Machine(object):
         self.wait_display(READY, 300)
 
     def idle(self):
-        """Wait until SSP has nothing left to do.  The microcode CSP has no
-        idle state the monitor can see."""
+        """Wait until SSP has nothing left to do.  The monitor says so on the
+        microcode CSP only after 30 s of guest time, which a step would count."""
         if self.native:
             self.emu.idle(120)
+
+    def rest(self):
+        """Before the idle step: wait until the machine rests.  A microcode
+        machine up to 0.6.1 never does."""
+        if self.native:
+            self.emu.idle(120)
+            return
+        mark = self.emu.mark()
+        self.emu.command("wait idle 10")
+        self.emu.wait_monitor("wait: guest", timeout=25, after=mark)
 
     def wait_display(self, text, timeout):
         """Wait for a display with `text`; any SSP message on the way fails."""
@@ -702,6 +712,7 @@ def one_run(options, wanted, passes):
                 measured(m, name, action, results, options, undo, passes)
         if "idle" in wanted:
             at = "idle"
+            m.rest()
             measured(m, "idle", lambda _: time.sleep(options.idle), results, options)
     except (StepFailed, TimeoutError, LookupError, ValueError, OSError) as e:
         print("FAIL: step %s: %s" % (at, str(e).splitlines()[0] if str(e) else type(e).__name__))
