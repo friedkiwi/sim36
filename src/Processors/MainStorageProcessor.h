@@ -167,6 +167,13 @@ private:
     }
     enum class Abort { None, Addressing, Protection };
 
+    // Whether anything has to run before an instruction: a patch, a
+    // breakpoint or an observer.
+    bool hooked() const
+    {
+        return !patches_.empty() || !breakpoints_.empty() || !memberBreakpoints_.empty() ||
+               static_cast<bool>(onBeforeInstruction);
+    }
     bool atActiveBreakpoint(uint16_t iar, std::string& description);
     void applyPatchesAt(uint16_t iar);
     bool memberMatchesTraceFilter();
@@ -180,18 +187,29 @@ private:
     std::string protectionStop() const;
     bool finishAbort();
 
-    // Decode from whatever supplies the instruction's bytes, by index.
+    // Length and decode of an instruction whose bytes are in one piece, with
+    // InstructionSet::kMaxLength of them there to read.
+    static int encodedLength(const uint8_t* bytes);
+    static void decodeBytes(const uint8_t* bytes, Instruction& insn);
+    // Decode from whatever supplies the instruction's bytes, by index.  Only
+    // the instruction's own bytes are asked for.
     template <typename ByteAt> static Instruction decodeFrom(ByteAt&& byteAt);
     // Fetch and decode at the logical address `iar`, whose first byte is at
     // real address `real`.  False when a later byte is on a page the task
     // may not read; protectionFault_ then names it.
     bool fetchInstruction(uint16_t iar, int real, Instruction& insn);
     uint16_t logical(OperandMode mode, int value, uint8_t& pact) const;
-    uint16_t logicalOperand(OperandMode mode, int value) const;
-    bool effective(OperandMode mode, int value, int& real);
+    bool effective(uint16_t address, uint8_t pact, int& real);
 
     bool executeSvc(const Instruction& insn, int next);
     int count(uint8_t q) const { return q + 1; }
+    // A field of `length` bytes as one piece of storage, when it is inside
+    // one page and main storage, and no watch or address compare has to see
+    // the single bytes.  The answer is its rightmost byte, or nullptr: then
+    // the instruction goes byte by byte, which also finds any fault.
+    uint8_t* field(bool first, int length);
+    // The same for both operands; false unless both are in one piece.
+    bool fields(int length1, int length2, uint8_t*& to, const uint8_t*& from);
     bool operandByte(bool first, int displacement, bool forWrite, int& real);
     uint8_t readOperand(bool first, int displacement);
     void writeOperand(bool first, int displacement, uint8_t value);
@@ -212,7 +230,7 @@ private:
     struct ZonedValue {
         std::array<uint8_t, kZonedDigits> digits{};
         bool negative = false;
-        bool isZero() const;
+        bool zero = true;
     };
     ZonedValue readZoned(bool first, int len);
     bool writeZoned(int len, const ZonedValue& value);
@@ -263,6 +281,9 @@ private:
     // independently.
     uint16_t op1Logical_ = 0, op2Logical_ = 0;
     uint8_t op1Pact_ = 0, op2Pact_ = 0;
+    // Where those rightmost bytes are in main storage, for an instruction
+    // whose operands are fields.
+    int op1Real_ = 0, op2Real_ = 0;
     Abort abort_ = Abort::None;
     machine::StorageProtection protectionFault_;
     std::map<uint16_t, std::string> breakpoints_;
