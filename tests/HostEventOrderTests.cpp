@@ -35,6 +35,7 @@
 #include "Host/StationBackend.h"
 #include "Machine/HostWorkFlag.h"
 #include "Machine/Machine.h"
+#include "Monitor/MachineSnapshot.h"
 #include "Monitor/MonitorCli.h"
 #include "Monitor/Tracer.h"
 #include "Processors/ControlStorage/As36ControlStorageProcessor.h"
@@ -500,6 +501,20 @@ TEST_CASE("host work: what makes a look due without a doorbell")
         c.m->takeHostWork();
         c.m->reset();
         CHECK(c.m->hostWorkPending());
+    }
+    SUBCASE("a checkpoint load")
+    {
+        const std::string file = c.volume.string() + ".s36";
+        monitor::MachineSnapshot::save(file, c.m->config, c.m.get(), 0);
+        monitor::MachineSnapshot::Loaded loaded = monitor::MachineSnapshot::load(file);
+        REQUIRE(loaded.runtime != nullptr);
+        c.m->takeHostWork();
+        std::string failure;
+        CHECK_MESSAGE(c.m->restoreCheckpoint(*loaded.runtime, failure), failure);
+        CHECK(c.m->hostWorkPending());
+        std::error_code ec;
+        std::filesystem::remove_all(loaded.mediaDirectory, ec);
+        std::filesystem::remove(file, ec);
     }
     SUBCASE("the doorbell, and the parked loop leaves it raised")
     {
