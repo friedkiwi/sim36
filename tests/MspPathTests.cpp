@@ -97,9 +97,9 @@ std::string registers(const machine::MspRegisters& r)
 
 std::string outcome(Machine& x, bool ran)
 {
-    return fmt::format("{} {} stop={} n={} preempt={} protection={:05X} cause={} checks={}", registers(x.m.msp),
+    return fmt::format("{} {} stop={} n={} preempt={} loop={} protection={:05X} cause={} checks={}", registers(x.m.msp),
                        ran ? "ran" : "stopped", x.msp.stopReason(), x.msp.instructionsExecuted(),
-                       x.msp.atPreemptionPoint(), x.host.protection, static_cast<int>(x.host.stop),
+                       x.msp.atPreemptionPoint(), x.msp.atSelfLoop(), x.host.protection, static_cast<int>(x.host.stop),
                        x.m.copyCheckHistory().size());
 }
 
@@ -289,6 +289,46 @@ TEST_CASE("msp paths: every opcode is fetched as it is decoded")
             ++wrong;
     }
     CHECK(wrong == 0);
+}
+
+TEST_CASE("msp paths: only a taken backward jump to itself is a self loop")
+{
+    struct Step {
+        const char* name;
+        std::vector<uint8_t> code;
+        bool loop;
+    };
+    const Step steps[] = {
+        {"JC to itself", {0xF1, 0x00, 0x03}, true},
+        {"JC to itself, not taken", {0xF1, 0x80, 0x03}, false},
+        {"JC backwards past itself", {0xF1, 0x00, 0x04}, false},
+        {"JC forwards", {0xF2, 0x00, 0x03}, false},
+        {"MVI", {0x3C, 0x00, 0x20, 0x00}, false},
+        {"MVC", {0x0C, 0x03, 0x20, 0x03, 0x20, 0x13}, false},
+    };
+    for (bool hardware : {false, true}) {
+        // Decoded from storage, decoded across a page's end, and byte by byte.
+        for (int at : {0x0100, 0x07FE}) {
+            for (bool byteByByte : {false, true}) {
+                Machine x(hardware, byteByByte);
+                for (const Step& s : steps) {
+                    // Each follows a self loop, so nothing may be left of it.
+                    const std::string name = s.name;
+                    CAPTURE(name);
+                    CAPTURE(hardware);
+                    CAPTURE(at);
+                    const uint8_t loop[] = {0xF1, 0x00, 0x03};
+                    std::memcpy(x.m.raw() + at, loop, sizeof loop);
+                    x.m.msp.iar = static_cast<uint16_t>(at);
+                    REQUIRE(x.step());
+                    CHECK(x.msp.atSelfLoop());
+                    std::copy(s.code.begin(), s.code.end(), x.m.raw() + at);
+                    REQUIRE(x.step());
+                    CHECK(x.msp.atSelfLoop() == s.loop);
+                }
+            }
+        }
+    }
 }
 
 // The two paths share the translation of a single byte and the decimal
