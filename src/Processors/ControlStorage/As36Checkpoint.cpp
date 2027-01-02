@@ -100,6 +100,7 @@ bool As36ControlStorageProcessor::restoreCheckpoint(const CheckpointState& s, st
     if (!restorePairs(pendingDeviceAces_, s.pendingDeviceAcePairs, "pending device ACE", failure)) return false;
     pendingAsyncChildren_ = s.pendingAsyncChildren;
     nativeTransferContinuations_.clear();
+    terminatedTasks_.clear();
     const auto& native = s.nativeTransferContinuations;
     for (std::size_t i = 0; i < native.size();) {
         if (i + 2 > native.size()) {
@@ -288,6 +289,7 @@ bool As36ControlStorageProcessor::restoreCheckpointMemory(const std::vector<uint
     pendingDeviceAces_.clear();
     deferredWsInput_.clear();
     nativeTransferContinuations_.clear();
+    terminatedTasks_.clear();
     pendingAsyncChildren_.clear();
     devices_.resetPendingIo();
     moduleStorage_.clear();

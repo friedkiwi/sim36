@@ -45,6 +45,12 @@ public:
     // storage, so a per-task stack is the equivalent identity.
     enum class NativeTransferContinuation { TaskTermination, AbnormalEnd };
 
+    // A task that has ended, with the request blocks it still had.
+    struct TerminatedTask {
+        int taskBlock = 0;
+        std::vector<int> requestBlocks;
+    };
+
     // The native system trace that transient 0E (set trace) drives and SVC 1A
     // (the log SVC) logs into.  Each field is an emulator-layer member, all
     // zero until a trace request sets them (only the trace routines write
@@ -166,6 +172,8 @@ protected:
 
     // ---- transfer and task creation ---------------------------------------------
     std::map<int, std::vector<NativeTransferContinuation>> nativeTransferContinuations_;
+    // Ended tasks whose storage is not freed yet (freeTerminatedTasks).
+    std::vector<TerminatedTask> terminatedTasks_;
     // The task identifier counter: host state on the machine, host state
     // here.  Identifiers allocated this way are always even.
     int taskIdCounter_ = 0;

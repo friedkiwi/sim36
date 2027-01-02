@@ -33,6 +33,11 @@
 // 3-80); then, if the length is a power of two, merge with the buddy (at
 // pool offset A XOR S) while the buddy is free and the same length; else
 // decompose descending into powers of two, each filed in its own list.
+// The length freed is the length assigned: the class rounding applies to
+// both, so an assign and a free of the same request leave the pool as it was.
+//
+// On a miss the adjacent free elements are merged before the pool grows.
+// EMULATOR POLICY: the native machine grows at once.
 //
 // Free's validity checks, each an abort (code 52) on the real machine and a
 // traced refusal here: zero length; address not 16-byte aligned; address
@@ -129,8 +134,8 @@ public:
     // False when the checkpoint is malformed; the heap is then left reset.
     bool restoreCheckpoint(const std::vector<int>& v);
 
-    // The ownership-journal id of the live allocation that begins at `at` and
-    // is exactly `bytes` long, or zero.  Diagnostic host bookkeeping: an area
+    // The ownership-journal id of the live allocation that holds `bytes`
+    // bytes at `at`, or zero.  Host bookkeeping: an area
     // this emulator assigned on the guest's behalf may be freed by the guest
     // with its own SVC 07 first, and comparing the id distinguishes "still
     // ours" from "freed and re-assigned to somebody else".
@@ -156,28 +161,37 @@ public:
     // Why the last allocate() returned zero, or empty.
     const std::string& lastRefusal() const { return lastRefusal_; }
 
-    // SVC 07 Free Assigned Areas, and every internal free.  The caller's raw
-    // length is what is returned, not the allocation's size class: freeing a
-    // 272-byte tail of a combined task/request block allocation must return
-    // exactly that tail.
+    // SVC 07 Free Assigned Areas, and every internal free.  A free that
+    // reaches the end of what was requested also returns the bytes assign
+    // rounded the request up by: the caller gives back the length it asked
+    // for and does not know the size class.  A partial free that stops short
+    // of that end returns exactly its own bytes.
     void free(int at, int bytes) { free(at, bytes, std::string()); }
     void free(int at, int bytes, const std::string& owner);
 
 private:
     struct LiveExtent {
-        int off, length, requested;
-        long long allocation;
+        int length = 0, requested = 0;
+        // Pool offset at which the requested bytes end, rounded up to 16;
+        // what lies between it and the extent's end is the class rounding.
+        int requestEnd = 0;
+        long long allocation = 0;
         std::string owner;
     };
+    using Journal = std::map<int, LiveExtent>;   // by pool offset
 
     int allocateFromLists(int bytes, const std::string& owner, long long operation, int first, int size);
+    // Refile every run of adjacent free elements as the largest elements it
+    // holds.  The merge at a free only looks up the pool and at the buddy, so
+    // partial frees can leave a run that no single element covers.
+    void mergeFreeRuns();
     bool extendBySegment();
     void clearGuest(int at, int length);
     void rebuildOpaqueOwnership(const std::string& owner);
-    void subtractOpaqueRange(int off, int length);
+    // The extent that holds [off, end), or allocated_.end().
+    Journal::iterator containing(int off, int end);
     void traceNewInvariantFailures(long long operation, const std::string& action);
     void reportInvariant(long long operation, const std::string& failure);
-    void sortAllocated();
     int head(int k) const;
     void dequeue(int k, int off);
     void insert(int off, int size);
@@ -186,11 +200,11 @@ private:
     // every list; when the heap was consistent after the previous operation,
     // only the extents this one touched, their neighbours and the running
     // totals can have changed, so checking those finds exactly what a full
-    // check would.  Any doubt (a failure, an unsorted journal, a reset,
-    // restore or extension) falls back to the full check.
+    // check would.  Any doubt (a failure, a reset, restore or extension)
+    // falls back to the full check.
     bool localInvariantsHold() const;
     void touch(int lo, int hi);
-    void journalAdd(const LiveExtent& e);
+    void journalAdd(int off, LiveExtent e);
     static bool isPowerOfTwo(int v) { return v > 0 && (v & (v - 1)) == 0; }
 
     machine::MachineState& m_;
@@ -204,9 +218,9 @@ private:
     std::set<int> class_[kClasses];
     // Pool offset to length, for every free element.
     std::map<int, int> free_;
-    // Host-side ownership journal for diagnostics; never supplies guest bytes
-    // and never changes placement.
-    std::vector<LiveExtent> allocated_;
+    // What is assigned.  Never supplies guest bytes and never changes where
+    // an assign lands; free() reads the rounding from it.
+    Journal allocated_;
     std::vector<std::string> invariantFailures_;
     long long operationSequence_ = 0, allocationSequence_ = 0;
     int used_ = 0, peak_ = 0;

@@ -108,7 +108,8 @@ Things to know when you read them:
   the same. The `idle` step is a fixed time; look at its instructions a
   second. Time the script spends waiting counts as processor time there. The
   script waits until the console has been still for 50 ms before it goes on.
-- **On `as36` SSP's later jobs are slower than its first ones.** The JSON has
+- **On `as36` up to 0.6.1 SSP's later jobs are slower than its first ones**,
+  because the system queue space fills up. The JSON has
   every pass (`cpu_each_pass`). Compare results with the same `--passes` and
   the same steps only; `--compare` warns when they differ.
 - The shortest steps on `as36` (`ipl`, `sign-on`, `copy`) vary by about 10%

@@ -140,6 +140,7 @@ void As36ControlStorageProcessor::powerOnReset(const std::function<void()>& clea
 void As36ControlStorageProcessor::bringUpControlProcessor()
 {
     heap_.reset();
+    terminatedTasks_.clear();
     // The ACEs live in the pool the line above just rebuilt.
     aces_.reset();
     trace_.csp("control processor bring-up: native, no microcode to load");

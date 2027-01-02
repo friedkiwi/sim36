@@ -1,6 +1,6 @@
 #!/bin/sh
-# Freeing the request-block tail of a combined task allocation must return
-# exactly its own bytes, never the neighbouring allocation's.
+# Freeing the request-block tail of a combined task allocation must return the
+# rest of that allocation, never the neighbouring allocation's bytes.
 set -eu
 cd "$(dirname "$0")/.."
 . test/probe-common.sh
@@ -10,7 +10,9 @@ bad=$(run system-queue-ownership-invalid)
 
 checkin "combined task allocation is class-rounded " 'assign 432 -> 512 bytes at guest F970' "$out"
 checkin "the neighboring allocation is independently owned" 'assign 256 -> 256 bytes at guest FB70' "$out"
-checkin "native tail free returns its exact 272 bytes" 'free 272 -> 272 bytes at guest FA30' "$out"
+# The tail holds the last requested byte, so the 48 bytes that assign rounded
+# the request up by go back with it: FA30..FB6F, up to the neighbour.
+checkin "tail free returns the tail and the rounding " 'free 272 -> 320 bytes at guest FA30' "$out"
 checkin "ownership/free-list cross-check remains clean" 'op 6; invariants OK' "$out"
 checkin "neighbor remains owned after the tail free" 'allocated FB70..FC6F (100 bytes), allocation #5' "$out"
 if echo "$out" | grep -qF 'sqs: invariant violation'; then

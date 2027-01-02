@@ -19,6 +19,12 @@ std::string joinStrings(const std::vector<std::string>& items)
     return s;
 }
 
+// "Storage is assigned in multiples of 16 bytes" (SA21-9436 3-78).
+int roundUnits(int bytes)
+{
+    return (bytes + GuestHeap::kGranularity - 1) & ~(GuestHeap::kGranularity - 1);
+}
+
 }  // namespace
 
 GuestHeap::GuestHeap(machine::MachineState& m, int low, int bytes, int maximumHigh, monitor::Tracer& trace)
@@ -89,8 +95,8 @@ std::vector<GuestHeap::AllocationExtent> GuestHeap::allocatedExtents() const
 {
     std::vector<AllocationExtent> answer;
     answer.reserve(allocated_.size());
-    for (const LiveExtent& e : allocated_)
-        answer.push_back({low_ + e.off, e.length, e.requested, e.allocation, e.owner});
+    for (const auto& [off, e] : allocated_)
+        answer.push_back({low_ + off, e.length, e.requested, e.allocation, e.owner});
     return answer;
 }
 
@@ -105,19 +111,6 @@ std::vector<GuestHeap::FreeElement> GuestHeap::freeExtents() const
 bool GuestHeap::checkInvariants(std::vector<std::string>& failures) const
 {
     failures.clear();
-    // This runs after every assign and free, so it reads the lists in place:
-    // free_ is a map (key order) and allocated_ is kept in offset order by
-    // sortAllocated.  Only a list found out of order is copied and sorted.
-    const auto byOffset = [](const LiveExtent& a, const LiveExtent& b) { return a.off < b.off; };
-    std::vector<LiveExtent> sortedCopy;
-    const std::vector<LiveExtent>* sorted = &allocated_;
-    if (!std::is_sorted(allocated_.begin(), allocated_.end(), byOffset)) {
-        sortedCopy = allocated_;
-        std::sort(sortedCopy.begin(), sortedCopy.end(), byOffset);
-        sorted = &sortedCopy;
-    }
-    const std::vector<LiveExtent>& allocated = *sorted;
-
     int freeBytes = 0, allocatedBytes = 0, previousEnd = kHeaderBytes;
     for (const auto& e : free_) {
         int off = e.first, length = e.second;
@@ -143,25 +136,25 @@ bool GuestHeap::checkInvariants(std::vector<std::string>& failures) const
     }
 
     previousEnd = kHeaderBytes;
-    for (const LiveExtent& e : allocated) {
-        if (e.off < kHeaderBytes || e.length <= 0 || e.off + e.length > bytes_)
-            failures.push_back(fmt::format("allocation #{} {:04X}+{:X} is outside the pool", e.allocation, low_ + e.off, e.length));
-        if (e.off < previousEnd)
+    for (const auto& [off, e] : allocated_) {
+        if (off < kHeaderBytes || e.length <= 0 || off + e.length > bytes_)
+            failures.push_back(fmt::format("allocation #{} {:04X}+{:X} is outside the pool", e.allocation, low_ + off, e.length));
+        if (off < previousEnd)
             failures.push_back(fmt::format("allocation #{} {:04X}+{:X} overlaps preceding allocation ending {:04X}",
-                                           e.allocation, low_ + e.off, e.length, low_ + previousEnd));
-        previousEnd = std::max(previousEnd, e.off + e.length);
+                                           e.allocation, low_ + off, e.length, low_ + previousEnd));
+        previousEnd = std::max(previousEnd, off + e.length);
         allocatedBytes += e.length;
     }
 
     auto fi = free_.begin();
-    size_t ai = 0;
-    while (fi != free_.end() && ai < allocated.size()) {
+    auto ai = allocated_.begin();
+    while (fi != free_.end() && ai != allocated_.end()) {
         int fs = fi->first, fe = fs + fi->second;
-        int as = allocated[ai].off, ae = as + allocated[ai].length;
+        int as = ai->first, ae = as + ai->second.length;
         if (fs < ae && as < fe)
             failures.push_back(fmt::format("free {:04X}+{:X} overlaps allocation #{} {:04X}+{:X}", low_ + fs, fi->second,
-                                           allocated[ai].allocation, low_ + as, allocated[ai].length));
-        if (fe <= ae) ++fi; else ai++;
+                                           ai->second.allocation, low_ + as, ai->second.length));
+        if (fe <= ae) ++fi; else ++ai;
     }
 
     if (freeBytes != available())
@@ -173,31 +166,44 @@ bool GuestHeap::checkInvariants(std::vector<std::string>& failures) const
     return failures.empty();
 }
 
+namespace {
+
+// The checkpoint's format mark, its fourth value.  Without one it is the
+// oldest form: used and peak, then the free elements as pairs.  "SQS2" adds
+// the committed span.  "SQS3" adds the number of free elements, and after
+// them what is assigned, four values an extent, so that a later free still
+// knows how far its request was rounded up.  Its length is odd, which the
+// readers of the earlier forms refuse.
+constexpr int kCheckpointSqs2 = 0x53515332;
+constexpr int kCheckpointSqs3 = 0x53515333;
+constexpr size_t kSqs3Header = 5, kSqs3Extent = 4;
+
+}  // namespace
+
 std::vector<int> GuestHeap::captureCheckpoint() const
 {
-    // "SQS2" adds the committed span.  Earlier checkpoints carried only
-    // used/peak followed by pairs and remain readable below.
-    std::vector<int> v;
-    v.push_back(used_);
-    v.push_back(peak_);
-    v.push_back(bytes_);
-    v.push_back(static_cast<int>(0x53515332));
-    for (const auto& e : free_) {
-        v.push_back(e.first);
-        v.push_back(e.second);
-    }
+    std::vector<int> v = {used_, peak_, bytes_, kCheckpointSqs3, static_cast<int>(free_.size())};
+    v.reserve(kSqs3Header + 2 * free_.size() + kSqs3Extent * allocated_.size());
+    for (const auto& e : free_) v.insert(v.end(), {e.first, e.second});
+    for (const auto& [off, e] : allocated_) v.insert(v.end(), {off, e.length, e.requested, e.requestEnd});
     return v;
 }
 
 bool GuestHeap::restoreCheckpoint(const std::vector<int>& v)
 {
-    if (!valid_) return false;
-    if (v.size() < 2 || (v.size() & 1) != 0) return false;
-    size_t firstPair = 2;
-    int restoredBytes = initialBytes_;
-    if (v.size() >= 4 && v[3] == static_cast<int>(0x53515332)) {
-        restoredBytes = v[2];
-        firstPair = 4;
+    if (!valid_ || v.size() < 2) return false;
+    const int format = v.size() >= 4 ? v[3] : 0;
+    const bool journal = format == kCheckpointSqs3;
+    const int restoredBytes = journal || format == kCheckpointSqs2 ? v[2] : initialBytes_;
+    size_t pair = format == kCheckpointSqs2 ? 4 : 2, pairsEnd = v.size();
+    if (journal) {
+        if (v.size() < kSqs3Header || v[4] < 0) return false;
+        pair = kSqs3Header;
+        if (static_cast<size_t>(v[4]) > (v.size() - pair) / 2) return false;
+        pairsEnd = pair + 2 * static_cast<size_t>(v[4]);
+        if ((v.size() - pairsEnd) % kSqs3Extent != 0) return false;
+    } else if ((v.size() & 1) != 0) {
+        return false;
     }
     if (restoredBytes < initialBytes_ || restoredBytes > maximumHigh_ - low_ || ((restoredBytes - initialBytes_) & 0xFFFF) != 0)
         return false;
@@ -206,7 +212,6 @@ bool GuestHeap::restoreCheckpoint(const std::vector<int>& v)
     free_.clear();
     allocated_.clear();
     freeSum_ = allocatedSum_ = 0;
-    lastCheckClean_ = false;
     invariantFailures_.clear();
     operationSequence_ = 0;
     allocationSequence_ = 0;
@@ -215,17 +220,29 @@ bool GuestHeap::restoreCheckpoint(const std::vector<int>& v)
     extensionPages_ = (bytes_ - initialBytes_) >> 16;
     used_ = v[0];
     peak_ = v[1];
-    for (size_t i = firstPair; i < v.size(); i += 2) enqueue(v[i], v[i + 1]);
-    rebuildOpaqueOwnership("restored checkpoint");
+    for (; pair < pairsEnd; pair += 2) enqueue(v[pair], v[pair + 1]);
+    const std::string owner = "restored checkpoint";
+    if (journal) {
+        for (size_t i = pairsEnd; i < v.size(); i += kSqs3Extent)
+            journalAdd(v[i], {v[i + 1], v[i + 2], v[i + 3], ++allocationSequence_, owner});
+    } else {
+        rebuildOpaqueOwnership(owner);
+    }
+    std::vector<std::string> failures;
+    lastCheckClean_ = checkInvariants(failures);
+    for (const std::string& failure : failures) reportInvariant(operationSequence_, failure);
+    touchedLo_ = 0;
+    touchedHi_ = -1;
     return true;
 }
 
 long long GuestHeap::liveAllocationAt(int at, int bytes) const
 {
-    int off = at - low_;
-    for (const LiveExtent& e : allocated_)
-        if (e.off == off && e.length == bytes) return e.allocation;
-    return 0;
+    const int off = at - low_;
+    auto it = allocated_.upper_bound(off);
+    if (it == allocated_.begin()) return 0;
+    --it;
+    return off + bytes <= it->first + it->second.length ? it->second.allocation : 0;
 }
 
 // ---- size classes ---------------------------------------------------------
@@ -267,7 +284,11 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     int answer = allocateFromLists(bytes, owner, operation, first, size);
     if (answer != 0) return answer;
 
-    // On a miss the heap grows by one segment and the search is retried
+    mergeFreeRuns();
+    answer = allocateFromLists(bytes, owner, operation, first, size);
+    if (answer != 0) return answer;
+
+    // Still a miss: the heap grows by one segment and the search is retried
     // exactly once.
     if (extendBySegment()) {
         answer = allocateFromLists(bytes, owner, operation, first, size);
@@ -302,19 +323,6 @@ int GuestHeap::allocate(int bytes, const std::string& owner)
     return 0;
 }
 
-void GuestHeap::sortAllocated()
-{
-    // Called after every change; usually only the appended extent is out of
-    // place, and moving it into place is cheaper than a full sort.
-    const auto byOffset = [](const LiveExtent& a, const LiveExtent& b) { return a.off < b.off; };
-    if (allocated_.size() > 1 && std::is_sorted(allocated_.begin(), allocated_.end() - 1, byOffset)) {
-        auto at = std::upper_bound(allocated_.begin(), allocated_.end() - 1, allocated_.back(), byOffset);
-        std::rotate(at, allocated_.end() - 1, allocated_.end());
-        return;
-    }
-    std::stable_sort(allocated_.begin(), allocated_.end(), byOffset);
-}
-
 int GuestHeap::allocateFromLists(int bytes, const std::string& owner, long long operation, int first, int size)
 {
     for (int k = first; k < kClasses; k++) {
@@ -327,8 +335,7 @@ int GuestHeap::allocateFromLists(int bytes, const std::string& owner, long long 
         used_ += size;
         if (used_ > peak_) peak_ = used_;
         long long allocation = ++allocationSequence_;
-        journalAdd({off, size, bytes, allocation, owner});
-        sortAllocated();
+        journalAdd(off, {size, bytes, off + roundUnits(bytes), allocation, owner});
         traceNewInvariantFailures(operation, "assign");
         trace_.csp("sqs: assign {} -> {} bytes at guest {:04X} from class {}; {} of {} used, peak {}, op {}, "
                    "allocation #{}{}",
@@ -337,6 +344,22 @@ int GuestHeap::allocateFromLists(int bytes, const std::string& owner, long long 
         return low_ + off;
     }
     return 0;
+}
+
+void GuestHeap::mergeFreeRuns()
+{
+    std::vector<std::pair<int, int>> runs;
+    for (const auto& [off, length] : free_) {
+        if (!runs.empty() && runs.back().first + runs.back().second == off)
+            runs.back().second += length;
+        else
+            runs.emplace_back(off, length);
+    }
+    for (auto& list : class_) list.clear();
+    free_.clear();
+    freeSum_ = 0;
+    lastCheckClean_ = false;   // every list changed; the next check is a full one
+    for (const auto& [off, length] : runs) enqueue(off, length);
 }
 
 bool GuestHeap::extendBySegment()
@@ -406,36 +429,31 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
     }
 
     int end = off + size;
-    size_t containingIndex = allocated_.size();
-    for (size_t i = 0; i < allocated_.size(); i++) {
-        const LiveExtent& e = allocated_[i];
-        if (e.off <= off && end <= e.off + e.length) {
-            containingIndex = i;
-            break;
-        }
-    }
-    bool contained = containingIndex < allocated_.size();
+    auto holder = containing(off, end);
+    const bool contained = holder != allocated_.end();
     long long containingAllocation = 0;
     if (!contained) {
         std::vector<std::string> owners;
-        for (const LiveExtent& e : allocated_) {
-            if (off < e.off + e.length && e.off < end)
-                owners.push_back(fmt::format("#{} {:04X}+{:X}", e.allocation, low_ + e.off, e.length));
-        }
+        auto it = allocated_.lower_bound(off);
+        if (it != allocated_.begin()) --it;
+        for (; it != allocated_.end() && it->first < end; ++it)
+            if (off < it->first + it->second.length)
+                owners.push_back(fmt::format("#{} {:04X}+{:X}", it->second.allocation, low_ + it->first, it->second.length));
         reportInvariant(operation, fmt::format("free {:04X}+{:X} is not contained in one live allocation; intersects {}", at, size,
                                                owners.empty() ? std::string("none") : joinStrings(owners)));
     } else {
-        LiveExtent containing = allocated_[containingIndex];
-        containingAllocation = containing.allocation;
-        allocated_.erase(allocated_.begin() + static_cast<std::ptrdiff_t>(containingIndex));
-        allocatedSum_ -= containing.length;
-        touch(containing.off, containing.off + containing.length);
-        if (containing.off < off)
-            journalAdd({containing.off, off - containing.off, containing.requested, containing.allocation, containing.owner});
-        if (end < containing.off + containing.length)
-            journalAdd({end, containing.off + containing.length - end, containing.requested, containing.allocation,
-                        containing.owner});
-        sortAllocated();
+        const int start = holder->first;
+        LiveExtent e = std::move(holder->second);
+        const int extentEnd = start + e.length;
+        containingAllocation = e.allocation;
+        allocated_.erase(holder);
+        allocatedSum_ -= e.length;
+        touch(start, extentEnd);
+        // The rounding goes back with the last requested byte.
+        if (end >= e.requestEnd) end = extentEnd;
+        size = end - off;
+        if (start < off) journalAdd(start, {off - start, e.requested, off, e.allocation, e.owner});
+        if (end < extentEnd) journalAdd(end, {extentEnd - end, e.requested, e.requestEnd, e.allocation, e.owner});
     }
 
     used_ -= size;
@@ -447,47 +465,35 @@ void GuestHeap::free(int at, int bytes, const std::string& owner)
                owner.empty() ? std::string() : ", " + owner);
 }
 
+GuestHeap::Journal::iterator GuestHeap::containing(int off, int end)
+{
+    auto it = allocated_.upper_bound(off);
+    if (it == allocated_.begin()) return allocated_.end();
+    --it;
+    return end <= it->first + it->second.length ? it : allocated_.end();
+}
+
 void GuestHeap::rebuildOpaqueOwnership(const std::string& owner)
 {
     allocated_.clear();
+    allocatedSum_ = 0;
+    const auto own = [&](int from, int to) {
+        // The first 16 bytes of each dynamically committed segment belong to
+        // the heap itself, not to the free lists or a guest owner.
+        for (int page = 0; page < extensionPages_ && from < to; page++) {
+            const int reserved = initialBytes_ + (page << 16);
+            if (from > reserved || reserved >= to) continue;
+            if (from < reserved) journalAdd(from, {reserved - from, reserved - from, reserved, ++allocationSequence_, owner});
+            from = reserved + kGranularity;
+        }
+        if (from < to) journalAdd(from, {to - from, to - from, to, ++allocationSequence_, owner});
+    };
     int cursor = kHeaderBytes;
     for (const auto& e : free_) {   // key order
-        if (cursor < e.first)
-            allocated_.push_back({cursor, e.first - cursor, e.first - cursor, ++allocationSequence_, owner});
-        if (cursor < e.first + e.second) cursor = e.first + e.second;
+        own(cursor, e.first);
+        cursor = std::max(cursor, e.first + e.second);
     }
-    if (cursor < bytes_) allocated_.push_back({cursor, bytes_ - cursor, bytes_ - cursor, ++allocationSequence_, owner});
-
-    // The first 16 bytes of each dynamically committed segment belong to the
-    // heap itself, not to the free lists or a guest owner.
-    for (int page = 0; page < extensionPages_; page++) subtractOpaqueRange(initialBytes_ + (page << 16), kGranularity);
-    allocatedSum_ = 0;
-    for (const LiveExtent& e : allocated_) allocatedSum_ += e.length;
-    std::vector<std::string> failures;
-    lastCheckClean_ = checkInvariants(failures);
-    for (const std::string& failure : failures) reportInvariant(operationSequence_, failure);
-    touchedLo_ = 0;
-    touchedHi_ = -1;
-}
-
-void GuestHeap::subtractOpaqueRange(int off, int length)
-{
-    int end = off + length;
-    size_t index = allocated_.size();
-    for (size_t i = 0; i < allocated_.size(); i++)
-        if (allocated_[i].off <= off && end <= allocated_[i].off + allocated_[i].length) {
-            index = i;
-            break;
-        }
-    if (index == allocated_.size()) return;
-    LiveExtent containing = allocated_[index];
-    allocated_.erase(allocated_.begin() + static_cast<std::ptrdiff_t>(index));
-    if (containing.off < off)
-        allocated_.push_back({containing.off, off - containing.off, containing.requested, containing.allocation, containing.owner});
-    if (end < containing.off + containing.length)
-        allocated_.push_back({end, containing.off + containing.length - end, containing.requested, containing.allocation,
-                              containing.owner});
-    sortAllocated();
+    own(cursor, bytes_);
 }
 
 void GuestHeap::traceNewInvariantFailures(long long operation, const std::string& action)
@@ -506,7 +512,6 @@ bool GuestHeap::localInvariantsHold() const
     // The totals: what checkInvariants compares with Used and the capacity.
     if (allocatedSum_ != used_ || freeSum_ + allocatedSum_ != capacity()) return false;
     if (touchedHi_ < touchedLo_) return true;
-    const auto byOffset = [](const LiveExtent& a, const LiveExtent& b) { return a.off < b.off; };
     const int lo = touchedLo_, hi = touchedHi_;
 
     // Free extents from the one before the span to the one after it.
@@ -526,11 +531,9 @@ bool GuestHeap::localInvariantsHold() const
         if (!isPowerOfTwo(length) || k >= kClasses || (kGranularity << k) != length || class_[k].count(off) == 0)
             return false;
         // No allocation overlaps it.
-        LiveExtent probe{};
-        probe.off = off;
-        auto a = std::lower_bound(allocated_.begin(), allocated_.end(), probe, byOffset);
-        if (a != allocated_.end() && a->off < off + length) return false;
-        if (a != allocated_.begin() && std::prev(a)->off + std::prev(a)->length > off) return false;
+        auto a = allocated_.lower_bound(off);
+        if (a != allocated_.end() && a->first < off + length) return false;
+        if (a != allocated_.begin() && std::prev(a)->first + std::prev(a)->second.length > off) return false;
     }
     // Class entries inside the span name free extents of their class.
     for (int k = 0; k < kClasses; k++)
@@ -539,21 +542,20 @@ bool GuestHeap::localInvariantsHold() const
             if (f == free_.end() || f->second != (kGranularity << k)) return false;
         }
     // Allocations from the one before the span to the one after it.
-    LiveExtent probe{};
-    probe.off = lo;
-    auto a = std::lower_bound(allocated_.begin(), allocated_.end(), probe, byOffset);
+    auto a = allocated_.lower_bound(lo);
     if (a != allocated_.begin()) --a;
     for (int after = 0; a != allocated_.end(); ++a) {
-        if (a->off > hi) {
+        const int off = a->first, length = a->second.length;
+        if (off > hi) {
             if (after > 0) break;   // the one allocation past the span is checked too
             after = 1;
         }
-        if (a->off < kHeaderBytes || a->length <= 0 || a->off + a->length > bytes_) return false;
-        if (a != allocated_.begin() && a->off < std::max(kHeaderBytes, std::prev(a)->off + std::prev(a)->length))
+        if (off < kHeaderBytes || length <= 0 || off + length > bytes_) return false;
+        if (a != allocated_.begin() && off < std::max(kHeaderBytes, std::prev(a)->first + std::prev(a)->second.length))
             return false;
-        auto f = free_.upper_bound(a->off);
-        if (f != free_.end() && f->first < a->off + a->length) return false;
-        if (f != free_.begin() && std::prev(f)->first + std::prev(f)->second > a->off) return false;
+        auto f = free_.upper_bound(off);
+        if (f != free_.end() && f->first < off + length) return false;
+        if (f != free_.begin() && std::prev(f)->first + std::prev(f)->second > off) return false;
     }
     return true;
 }
@@ -608,11 +610,11 @@ void GuestHeap::touch(int lo, int hi)
     touchedHi_ = std::max(touchedHi_, hi);
 }
 
-void GuestHeap::journalAdd(const LiveExtent& e)
+void GuestHeap::journalAdd(int off, LiveExtent e)
 {
-    allocated_.push_back(e);
     allocatedSum_ += e.length;
-    touch(e.off, e.off + e.length);
+    touch(off, off + e.length);
+    allocated_.insert_or_assign(off, std::move(e));
 }
 
 void GuestHeap::enqueue(int off, int size)
