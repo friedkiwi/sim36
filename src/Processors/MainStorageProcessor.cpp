@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 
 #include <fmt/format.h>
 
@@ -65,7 +66,8 @@ void MainStorageProcessor::recordHistory(uint16_t iar, const Instruction& insn)
     e.count = instructions_;
     e.iar = iar;
     e.length = static_cast<uint8_t>(insn.length);
-    e.raw = insn.raw;
+    e.raw = {};
+    std::copy_n(insn.raw.begin(), insn.length, e.raw.begin());
     historyNext_ = (historyNext_ + 1) & (kHistoryCapacity - 1);
     if (historyCount_ < kHistoryCapacity) ++historyCount_;
 }
@@ -354,35 +356,73 @@ bool MainStorageProcessor::finishAbort()
 
 // ---- decode ----------------------------------------------------------------
 
+namespace {
+
+// What the opcode alone says about an instruction.  The length of an SVC
+// also depends on its R byte.
+struct OpcodeShape {
+    Operation operation = Operation::Invalid;
+    uint8_t width1 = 0, width2 = 0, length = 0;
+    bool svc = false;
+    const char* mnemonic = nullptr;
+};
+
+const std::array<OpcodeShape, 256> kShapes = [] {
+    std::array<OpcodeShape, 256> table{};
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const auto opcode = static_cast<uint8_t>(i);
+        OpcodeShape& s = table[i];
+        int w1, w2;
+        InstructionSet::operandWidths(opcode, w1, w2);
+        s.operation = InstructionSet::operation(opcode);
+        s.width1 = static_cast<uint8_t>(w1);
+        s.width2 = static_cast<uint8_t>(w2);
+        s.length = static_cast<uint8_t>(InstructionSet::length(opcode));
+        s.svc = InstructionSet::isSvc(opcode);
+        s.mnemonic = InstructionSet::name(s.operation);
+    }
+    return table;
+}();
+
+}  // namespace
+
+int MainStorageProcessor::encodedLength(const uint8_t* bytes)
+{
+    const OpcodeShape& shape = kShapes[bytes[0]];
+    return shape.svc ? InstructionSet::length(bytes[0], bytes[2]) : shape.length;
+}
+
+void MainStorageProcessor::decodeBytes(const uint8_t* bytes, Instruction& insn)
+{
+    const OpcodeShape& shape = kShapes[bytes[0]];
+    insn.opcode = bytes[0];
+    insn.q = bytes[1];
+    insn.length = encodedLength(bytes);
+    insn.operation = shape.operation;
+    insn.mnemonic = shape.mnemonic;
+    std::memcpy(insn.raw.data(), bytes, InstructionSet::kMaxLength);
+
+    const uint8_t* p = bytes + 2;
+    const auto operand = [&p](int width) {
+        const int value = width == 2 ? (p[0] << 8) | p[1] : p[0];
+        p += width;
+        return value;
+    };
+    if (shape.width1 > 0) insn.operand1 = operand(shape.width1);
+    if (shape.width2 > 0) insn.operand2 = operand(shape.width2);
+}
+
 template <typename ByteAt>
 Instruction MainStorageProcessor::decodeFrom(ByteAt&& byteAt)
 {
+    std::array<uint8_t, InstructionSet::kMaxLength> bytes{};
+    bytes[0] = byteAt(0);
+    bytes[1] = byteAt(1);
+    if (InstructionSet::isSvc(bytes[0])) bytes[2] = byteAt(2);
+    const int length = std::min(encodedLength(bytes.data()), InstructionSet::kMaxLength);
+    for (int i = 2; i < length; ++i) bytes[static_cast<std::size_t>(i)] = byteAt(i);
     Instruction insn;
-    const uint8_t opcode = byteAt(0);
-    const uint8_t q = byteAt(1);
-    const int rByte = InstructionSet::isSvc(opcode) ? byteAt(2) : -1;
-    const int len = InstructionSet::length(opcode, rByte);
-
-    int w1, w2;
-    InstructionSet::operandWidths(opcode, w1, w2);
-    int p = 2;
-    const auto operand = [&](int width) {
-        const int high = byteAt(p++);
-        return width == 2 ? (high << 8) | byteAt(p++) : high;
-    };
-    if (w1 > 0) insn.operand1 = operand(w1);
-    if (w2 > 0) insn.operand2 = operand(w2);
-
-    // No instruction is longer than raw (SVCs top out at 3 + 3 bytes), but
-    // GCC 13 cannot prove that and rejects the copy as an overflow.
-    const int rawCount = std::min(len, InstructionSet::kMaxLength);
-    for (int i = 0; i < rawCount; ++i) insn.raw[static_cast<std::size_t>(i)] = byteAt(i);
-
-    insn.opcode = opcode;
-    insn.q = q;
-    insn.length = len;
-    insn.operation = InstructionSet::operation(opcode);
-    insn.mnemonic = InstructionSet::name(insn.operation);
+    decodeBytes(bytes.data(), insn);
     return insn;
 }
 
@@ -411,7 +451,8 @@ bool MainStorageProcessor::fetchInstruction(uint16_t iar, int real, Instruction&
 {
     const int inPage = MachineState::kPageBytes - (iar & (MachineState::kPageBytes - 1));
     if (inPage >= InstructionSet::kMaxLength) {
-        insn = decode(real);
+        if (m_.inRange(real, InstructionSet::kMaxLength)) decodeBytes(m_.raw() + real, insn);
+        else insn = decode(real);
     } else {
         bool readable = true;
         int tail = -1;
@@ -444,17 +485,9 @@ uint16_t MainStorageProcessor::logical(OperandMode mode, int value, uint8_t& pac
     }
 }
 
-uint16_t MainStorageProcessor::logicalOperand(OperandMode mode, int value) const
+bool MainStorageProcessor::effective(uint16_t address, uint8_t pact, int& real)
 {
-    uint8_t pact;
-    return logical(mode, value, pact);
-}
-
-bool MainStorageProcessor::effective(OperandMode mode, int value, int& real)
-{
-    uint8_t pact;
-    const uint16_t log = logical(mode, value, pact);
-    if (m_.resolve(log, pact, taskAtrBase_, false, real, &protectionFault_)) return true;
+    if (m_.resolve(address, pact, taskAtrBase_, false, real, &protectionFault_)) return true;
     abort_ = Abort::Protection;
     return false;
 }
@@ -594,27 +627,29 @@ bool MainStorageProcessor::execute()
     abort_ = Abort::None;
     m_.clearFault();
 
-    // Patch-on-reach fires BEFORE the breakpoint check and BEFORE the fetch.
-    applyPatchesAt(static_cast<uint16_t>(iar));
+    if (hooked()) {
+        // Patch-on-reach fires BEFORE the breakpoint check and BEFORE the fetch.
+        applyPatchesAt(static_cast<uint16_t>(iar));
 
-    // Halt BEFORE the fetch when the IAR reaches a breakpoint, so the
-    // operator inspects storage exactly as it stands on entry.
-    std::string bpDescription;
-    if (atActiveBreakpoint(static_cast<uint16_t>(iar), bpDescription)) {
-        if (reportingBreakpoints_.count(static_cast<uint16_t>(iar)) != 0) {
-            // A reporting breakpoint tells and runs on (section 17.6).
-            if (onBreakpointReport) onBreakpointReport(static_cast<uint16_t>(iar), bpDescription);
-        } else {
-            haveResumePastBreak_ = true;
-            resumePastBreak_ = static_cast<uint16_t>(iar);
-            lastBreakpointDescription_ = bpDescription;
-            stop(fmt::format("breakpoint at {:04X}{}", iar, bpDescription.empty() ? "" : " (" + bpDescription + ")"));
-            stoppedAtBreakpoint_ = true;
-            return false;
+        // Halt BEFORE the fetch when the IAR reaches a breakpoint, so the
+        // operator inspects storage exactly as it stands on entry.
+        std::string bpDescription;
+        if (atActiveBreakpoint(static_cast<uint16_t>(iar), bpDescription)) {
+            if (reportingBreakpoints_.count(static_cast<uint16_t>(iar)) != 0) {
+                // A reporting breakpoint tells and runs on (section 17.6).
+                if (onBreakpointReport) onBreakpointReport(static_cast<uint16_t>(iar), bpDescription);
+            } else {
+                haveResumePastBreak_ = true;
+                resumePastBreak_ = static_cast<uint16_t>(iar);
+                lastBreakpointDescription_ = bpDescription;
+                stop(fmt::format("breakpoint at {:04X}{}", iar, bpDescription.empty() ? "" : " (" + bpDescription + ")"));
+                stoppedAtBreakpoint_ = true;
+                return false;
+            }
         }
-    }
 
-    if (onBeforeInstruction) onBeforeInstruction(static_cast<uint16_t>(iar));
+        if (onBeforeInstruction) onBeforeInstruction(static_cast<uint16_t>(iar));
+    }
 
     // Instruction fetch goes through PIAR, its own addressing path.  The IAR
     // itself stays LOGICAL; only the read is resolved.
@@ -685,22 +720,16 @@ bool MainStorageProcessor::execute()
     InstructionSet::modes(insn.opcode, m1, m2);
     if (insn.operand1) op1Logical_ = logical(m1, *insn.operand1, op1Pact_);
     if (insn.operand2) op2Logical_ = logical(m2, *insn.operand2, op2Pact_);
-    int a1 = 0, a2 = 0;
     const Operation op = insn.operation;
     // Control-flow instructions (BC, JC, SVC, XFER, LPMR) and LA do not use a
     // resolved storage address: a branch target, inline parameters, an
     // immediate PMR value or a computed address.  Resolving them through
     // the ATRs is wrong and FAULTS when ARR + the displacement lands in a
     // protected page.
-    if ((insn.opcode & 0xF0) == 0xF0 || op == Operation::BC || op == Operation::LA) {
-        a1 = insn.operand1 ? logicalOperand(m1, *insn.operand1) : 0;
-        a2 = insn.operand2 ? logicalOperand(m2, *insn.operand2) : 0;
-    } else {
-        if (insn.operand1 && !effective(m1, *insn.operand1, a1)) return finishAbort();
-        if (insn.operand2 && !effective(m2, *insn.operand2, a2)) return finishAbort();
+    if ((insn.opcode & 0xF0) != 0xF0 && op != Operation::BC && op != Operation::LA) {
+        if (insn.operand1 && !effective(op1Logical_, op1Pact_, op1Real_)) return finishAbort();
+        if (insn.operand2 && !effective(op2Logical_, op2Pact_, op2Real_)) return finishAbort();
     }
-    (void)a1;
-    (void)a2;
 
     switch (op) {
         case Operation::SVC: return executeSvc(insn, next);
@@ -743,8 +772,7 @@ bool MainStorageProcessor::execute()
         case Operation::BC:
             // BC stays logical: its operand is a branch target and PIAR
             // translates it on the next fetch.
-            return branchOnCondition(insn, next, insn.operand2 ? logicalOperand(m2, *insn.operand2)
-                                                               : logicalOperand(m1, *insn.operand1));
+            return branchOnCondition(insn, next, insn.operand2 ? op2Logical_ : op1Logical_);
         case Operation::JC: return jumpOnCondition(insn, next);
         case Operation::Invalid:
         default:
@@ -828,22 +856,41 @@ bool MainStorageProcessor::executeSvc(const Instruction& insn, int next)
 // length L at address A occupies A-L+1 through A, and processing runs right
 // to left.
 
+uint8_t* MainStorageProcessor::field(bool first, int length)
+{
+    const uint16_t right = first ? op1Logical_ : op2Logical_;
+    if ((right & (MachineState::kPageBytes - 1)) < length - 1) return nullptr;
+    if (abort_ != Abort::None || compareArmed_ || m_.writesObserved()) return nullptr;
+    // execute() has translated the rightmost byte; the rest is in its page.
+    const int real = first ? op1Real_ : op2Real_;
+    return m_.inRange(real - (length - 1), length) ? m_.raw() + real : nullptr;
+}
+
+bool MainStorageProcessor::fields(int length1, int length2, uint8_t*& to, const uint8_t*& from)
+{
+    to = field(true, length1);
+    from = to != nullptr ? field(false, length2) : nullptr;
+    return from != nullptr;
+}
+
 bool MainStorageProcessor::operandByte(bool first, int displacement, bool forWrite, int& real)
 {
     if (abort_ != Abort::None) return false;
-    const uint16_t log = static_cast<uint16_t>((first ? op1Logical_ : op2Logical_) + displacement);
-    const uint8_t pact = first ? op1Pact_ : op2Pact_;
-    if (m_.resolve(log, pact, taskAtrBase_, forWrite, real, &protectionFault_)) {
-        if (m_.inRange(real, 1)) {
-            if (compareArmed_) compareAccess(log, real, MspHardwareControl::kCcrInhibitOperand);
-            return true;
-        }
+    const uint16_t right = first ? op1Logical_ : op2Logical_;
+    const uint16_t log = static_cast<uint16_t>(right + displacement);
+    if ((log >> MachineState::kPageShift) == (right >> MachineState::kPageShift)) {
+        real = (first ? op1Real_ : op2Real_) + displacement;   // execute() has translated this page
+    } else if (!m_.resolve(log, first ? op1Pact_ : op2Pact_, taskAtrBase_, forWrite, real, &protectionFault_)) {
+        abort_ = Abort::Protection;
+        return false;
+    }
+    if (!m_.inRange(real, 1)) {
         m_.readByte(real);   // records the addressing fault
         abort_ = Abort::Addressing;
         return false;
     }
-    abort_ = Abort::Protection;
-    return false;
+    if (compareArmed_) compareAccess(log, real, MspHardwareControl::kCcrInhibitOperand);
+    return true;
 }
 
 uint8_t MainStorageProcessor::readOperand(bool first, int displacement)
@@ -862,7 +909,21 @@ void MainStorageProcessor::writeOperand(bool first, int displacement, uint8_t va
 
 void MainStorageProcessor::moveCharacters(uint8_t q)
 {
-    for (int i = 0; i < count(q); ++i) writeOperand(true, -i, readOperand(false, -i));
+    const int n = count(q);
+    uint8_t* to;
+    const uint8_t* from;
+    if (!fields(n, n, to, from)) {
+        for (int i = 0; i < n; ++i) writeOperand(true, -i, readOperand(false, -i));
+        return;
+    }
+    // The bytes move one at a time from the right.  That only shows when
+    // operand 1 is less than a field to the left of operand 2: a byte moved
+    // there is then a source byte later, which programs use to fill a field.
+    if (to < from && from - to < n) {
+        for (int i = 0; i < n; ++i) to[-i] = from[-i];
+    } else {
+        std::memmove(to - (n - 1), from - (n - 1), static_cast<std::size_t>(n));
+    }
 }
 
 // Move Hexadecimal Character.  Both operands are 1-byte fields, so the
@@ -880,6 +941,12 @@ void MainStorageProcessor::moveHex(uint8_t q)
 void MainStorageProcessor::compareCharacters(uint8_t q)
 {
     const int n = count(q);
+    uint8_t* a1;
+    const uint8_t* a2;
+    if (fields(n, n, a1, a2)) {
+        setCompare(std::memcmp(a1 - (n - 1), a2 - (n - 1), static_cast<std::size_t>(n)));
+        return;
+    }
     int cmp = 0;
     for (int i = n - 1; i >= 0 && cmp == 0; --i) {   // leftmost byte first
         const int a = readOperand(true, -i), b = readOperand(false, -i);
@@ -913,17 +980,21 @@ void MainStorageProcessor::setCompare(int cmp)
 void MainStorageProcessor::addLogical(uint8_t q, bool subtract)
 {
     const int n = count(q);
+    uint8_t* to;
+    const uint8_t* from;
+    const bool whole = fields(n, n, to, from);
     int carry = subtract ? 1 : 0;
     bool nonZero = false;
     for (int i = 0; i < n; ++i) {                     // low order is the rightmost byte
-        const int d = readOperand(true, -i);
-        int sv = readOperand(false, -i);
+        const int d = whole ? to[-i] : readOperand(true, -i);
+        int sv = whole ? from[-i] : readOperand(false, -i);
         if (subtract) sv = (~sv) & 0xFF;
         const int sum = d + sv + carry;
         carry = sum > 0xFF ? 1 : 0;
         const uint8_t res = static_cast<uint8_t>(sum);
         if (res != 0) nonZero = true;
-        writeOperand(true, -i, res);
+        if (whole) to[-i] = res;
+        else writeOperand(true, -i, res);
     }
     if (abort_ != Abort::None) return;
     const uint8_t keep = subtract ? static_cast<uint8_t>(kPsrHigh | kPsrLow | kPsrEqual)
@@ -961,29 +1032,31 @@ void MainStorageProcessor::testBits(uint8_t mask, bool testOn)
 // sign zone is F for plus and D for minus (SA21-9436 3-13, 3-56, 3-65), and
 // ZAZ, AZ and SZ also disturb the ARR.
 
-bool MainStorageProcessor::ZonedValue::isZero() const
-{
-    for (uint8_t d : digits)
-        if (d != 0) return false;
-    return true;
-}
-
 // The digit nibbles are taken at face value, so an A-F nibble weighs 10-15
-// in its position; the carry normalises the magnitude to decimal digits.
+// in its position; the carry normalises the magnitude to decimal digits and
+// can add one digit to the field's.
 MainStorageProcessor::ZonedValue MainStorageProcessor::readZoned(bool first, int len)
 {
     // The Q-byte limits L1 to 31 and L2 to 16 (SA21-9436 3-64).
     len = std::min(len, kZonedDigits - 3);
-    std::array<uint8_t, kZonedDigits> nibble{};
-    for (int i = len - 1; i >= 0; --i) nibble[static_cast<std::size_t>(i)] = readOperand(first, -i) & 0x0F;
+    std::array<uint8_t, kZonedDigits> bytes;
+    const uint8_t* right = field(first, len);
+    if (right == nullptr) {
+        for (int i = len - 1; i >= 0; --i) bytes[static_cast<std::size_t>(len - 1 - i)] = readOperand(first, -i);
+        right = bytes.data() + len - 1;
+    }
     ZonedValue v;
     int carry = 0;
-    for (std::size_t i = 0; i < v.digits.size(); ++i) {
-        const int t = nibble[i] + carry;
-        v.digits[i] = static_cast<uint8_t>(t % 10);
-        carry = t / 10;
+    for (int i = 0; i < len; ++i) {
+        int t = (right[-i] & 0x0F) + carry;
+        carry = t > 9 ? 1 : 0;
+        if (carry != 0) t -= 10;
+        v.digits[static_cast<std::size_t>(i)] = static_cast<uint8_t>(t);
+        if (t != 0) v.zero = false;
     }
-    v.negative = minusZone(readOperand(first, 0)) && !v.isZero();
+    v.digits[static_cast<std::size_t>(len)] = static_cast<uint8_t>(carry);
+    if (carry != 0) v.zero = false;
+    v.negative = minusZone(*right) && !v.zero;
     return v;
 }
 
@@ -991,13 +1064,14 @@ MainStorageProcessor::ZonedValue MainStorageProcessor::readZoned(bool first, int
 // answers whether any significant digit did not fit: decimal overflow.
 bool MainStorageProcessor::writeZoned(int len, const ZonedValue& value)
 {
+    uint8_t* to = field(true, len);
     for (int i = 0; i < len; ++i) {
-        const uint8_t zone = i == 0 ? (value.negative ? kZoneMinus : kZonePlus) : static_cast<uint8_t>(0xF0);
-        writeOperand(true, -i, static_cast<uint8_t>(zone | value.digits[static_cast<std::size_t>(i)]));
+        const uint8_t zone = i == 0 && value.negative ? kZoneMinus : kZonePlus;
+        const auto byte = static_cast<uint8_t>(zone | value.digits[static_cast<std::size_t>(i)]);
+        if (to != nullptr) to[-i] = byte;
+        else writeOperand(true, -i, byte);
     }
-    for (std::size_t i = static_cast<std::size_t>(len); i < value.digits.size(); ++i)
-        if (value.digits[i] != 0) return true;
-    return false;
+    return value.digits[static_cast<std::size_t>(len)] != 0;   // a sum has at most one digit more
 }
 
 // AZ and SZ only ever turn decimal overflow on, and ZAZ does not affect it:
@@ -1031,16 +1105,21 @@ void MainStorageProcessor::zeroAndAddZoned(uint8_t q)
     // deliberately uses such fields while building its execution fragments.
     // Leading destination positions are zero-filled and the sign of the
     // rightmost source byte goes to the rightmost destination byte as D or F.
+    uint8_t* to;
+    const uint8_t* from;
+    const bool whole = fields(dlen, slen, to, from);
     bool nonZero = false;
-    const bool negative = minusZone(readOperand(false, 0));
+    const bool negative = minusZone(whole ? *from : readOperand(false, 0));
     for (int i = 0; i < dlen; ++i) {
         uint8_t digit = 0;
         if (i < slen) {
-            digit = static_cast<uint8_t>(readOperand(false, -i) & 0x0F);
+            digit = static_cast<uint8_t>((whole ? from[-i] : readOperand(false, -i)) & 0x0F);
             nonZero = nonZero || digit != 0;
         }
         const uint8_t zone = i == 0 && negative ? kZoneMinus : kZonePlus;
-        writeOperand(true, -i, static_cast<uint8_t>(zone | digit));
+        const auto byte = static_cast<uint8_t>(zone | digit);
+        if (whole) to[-i] = byte;
+        else writeOperand(true, -i, byte);
     }
     // A zero is plus whatever its sign was (3-64).
     if (negative && !nonZero) writeOperand(true, 0, kZonePlus);
@@ -1062,8 +1141,11 @@ void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
     decimalLengths(q, dlen, slen);
     const ZonedValue a = readZoned(true, dlen);
     ZonedValue b = readZoned(false, slen);
-    if (subtract && !b.isZero()) b.negative = !b.negative;
+    if (subtract && !b.zero) b.negative = !b.negative;
 
+    // L1 is never less than L2, so operand 1's digits and the one a carry
+    // adds are all there is.
+    const auto digits = static_cast<std::size_t>(dlen) + 1;
     ZonedValue r;
     if (hw_) {
         // The hardware mode runs AZ and SZ through an excess-6 digit adder on
@@ -1104,20 +1186,21 @@ void MainStorageProcessor::addZoned(uint8_t q, bool subtract)
         }
     } else if (a.negative == b.negative) {
         int carry = 0;
-        for (std::size_t i = 0; i < r.digits.size(); ++i) {
-            const int t = a.digits[i] + b.digits[i] + carry;
-            r.digits[i] = static_cast<uint8_t>(t % 10);
-            carry = t / 10;
+        for (std::size_t i = 0; i < digits; ++i) {
+            int t = a.digits[i] + b.digits[i] + carry;
+            carry = t > 9 ? 1 : 0;
+            if (carry != 0) t -= 10;
+            r.digits[i] = static_cast<uint8_t>(t);
         }
         r.negative = a.negative;
     } else {
         int cmp = 0;
-        for (std::size_t i = r.digits.size(); i-- > 0 && cmp == 0;)
+        for (std::size_t i = digits; i-- > 0 && cmp == 0;)
             cmp = a.digits[i] < b.digits[i] ? -1 : a.digits[i] > b.digits[i] ? 1 : 0;
         const ZonedValue& large = cmp >= 0 ? a : b;
         const ZonedValue& small = cmp >= 0 ? b : a;
         int borrow = 0;
-        for (std::size_t i = 0; i < r.digits.size(); ++i) {
+        for (std::size_t i = 0; i < digits; ++i) {
             int t = large.digits[i] - small.digits[i] - borrow;
             borrow = t < 0 ? 1 : 0;
             if (t < 0) t += 10;
@@ -1174,13 +1257,19 @@ void MainStorageProcessor::shiftRightCharacter(uint8_t q)
 void MainStorageProcessor::edit(uint8_t q)
 {
     const int len = count(q);
+    // Operand 2 is as long as the hex 20s in operand 1, so at most as long.
+    uint8_t* to;
+    const uint8_t* from;
+    const bool whole = fields(len, len, to, from);
     bool equal = (m_.msp.psr() & kPsrEqual) != 0 || readOperand(true, 0) == 0x20;
     const bool negative = minusZone(readOperand(false, 0));   // before the move, which may overlap it
     int taken = 0;
     for (int i = 0; i < len; ++i) {
-        if (readOperand(true, -i) != 0x20) continue;
-        const uint8_t digit = readOperand(false, -taken) & 0x0F;
-        writeOperand(true, -i, static_cast<uint8_t>(0xF0 | digit));
+        if ((whole ? to[-i] : readOperand(true, -i)) != 0x20) continue;
+        const uint8_t digit = (whole ? from[-taken] : readOperand(false, -taken)) & 0x0F;
+        const auto byte = static_cast<uint8_t>(0xF0 | digit);
+        if (whole) to[-i] = byte;
+        else writeOperand(true, -i, byte);
         if (digit != 0) equal = false;
         ++taken;
     }
