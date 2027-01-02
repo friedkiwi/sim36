@@ -2,7 +2,8 @@
 """`panic` while the guest compiles: the dump is complete and SIM/36 leaves.
 
 The console signs on to the r5 volume, SEU enters the report program of
-e2e-compile-run-print.py and RPGC starts compiling it.  While W1 shows
+e2e-compile-run-print.py and a procedure that compiles it again and again:
+one compilation is over before an operator could type.  While W1 shows
 "RPGC procedure is running" the operator types `panic` and answers its two
 questions.  RUNNING.md section 6 documents what follows: the machine is
 frozen, an owner-only ZIP is written with the configuration replay, trace
@@ -36,6 +37,9 @@ _spec.loader.exec_module(compile_gate)
 
 WHAT = "panic taken while RPGC compiles RPTST"
 HOW = "e2e_panic_under_load: sign on, SEU, RPGC, panic"
+LOAD = "RPTLOAD"
+RUNNING = "RPGC procedure is running"
+COMPILATIONS = 40
 REQUIRED = [
     "README.txt", "operator/what-happened.txt", "operator/how-to-reproduce.txt", "config/config.sim",
     "config/summary.txt", "trace/settings.txt", "stations/chassis-listeners.txt",
@@ -58,8 +62,10 @@ def main():
         s = m.sign_on()
         e2e.run_command(m, "BLDLIBR %s,20" % compile_gate.LIBRARY, 120)
         compile_gate.seu_member(m, compile_gate.MEMBER, "R", compile_gate.RPG)
-        e2e.enter_command(s, "RPGC %s,%s" % (compile_gate.MEMBER, compile_gate.LIBRARY))
-        s.wait_for_text("RPGC procedure is running", timeout=120)
+        compile_gate.seu_member(m, LOAD, "P", ["RPGC %s,%s" % (compile_gate.MEMBER, compile_gate.LIBRARY)] *
+                                COMPILATIONS)
+        e2e.enter_command(s, "%s,%s" % (LOAD, compile_gate.LIBRARY))
+        s.wait_for_text(RUNNING, timeout=120)
         mark = m.mark()
         m.command("panic")
         m.command(WHAT)
@@ -89,7 +95,7 @@ def main():
                   z.read("operator/what-happened.txt").decode() == WHAT and
                   z.read("operator/how-to-reproduce.txt").decode() == HOW)
             screen = z.read("stations/0_0/device-screen.txt").decode(errors="replace")
-            check("W1 shows RPGC running at the instant of the panic", "RPGC procedure is running" in screen)
+            check("W1 shows RPGC running at the instant of the panic", RUNNING in screen)
             tasks = z.read("runtime/tasks.txt").decode(errors="replace")
             found = re.search(r"(\d+) valid tasks captured", tasks)
             check("the task queue holds the compile and the system's tasks", bool(found) and int(found.group(1)) > 1,

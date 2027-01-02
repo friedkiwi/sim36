@@ -60,6 +60,7 @@ this module sends is a real terminal response to a real guest invitation.
 """
 
 import argparse
+import collections
 import copy
 import os
 import re
@@ -771,6 +772,7 @@ class Session(object):
         self.invited = threading.Event()    # a read command is outstanding
         self.updated = threading.Event()
         self.generation = 0                 # bumped on every applied record
+        self.shown = collections.deque(maxlen=200)   # the last displays: (generation, text)
         # The message-waiting light: RFC 1205 opcodes 0B (on) and 0C (off).
         self.message_waiting = False
         self._auto_aid = None
@@ -1097,6 +1099,7 @@ class Session(object):
             else:
                 Parser(self.screen, self.trace).apply(body)
             self.generation += 1
+            self.shown.append((self.generation, self.screen.text()))
             self.updated.set()
             if not (save_request or restore_request or read_screen) and (
                     self.screen.last_command in READ_COMMANDS or
@@ -1129,6 +1132,21 @@ class Session(object):
                     return True
             time.sleep(poll)
         raise TimeoutError("%s: %r never appeared. Screen was:\n%s"
+                           % (self.name, text, self.screen.text()))
+
+    def wait_until_shown(self, text, since, timeout=30.0, poll=0.05):
+        """Wait for a display with `text` after generation `since`.
+
+        Unlike wait_for_text, it also finds one that the next output has
+        replaced already, such as the message of a procedure that is short.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self.lock:
+                if any(generation > since and text.lower() in screen.lower() for generation, screen in self.shown):
+                    return True
+            time.sleep(poll)
+        raise TimeoutError("%s: %r was not shown. Screen was:\n%s"
                            % (self.name, text, self.screen.text()))
 
     MAIN_MENU = "Main System/36 help menu"
