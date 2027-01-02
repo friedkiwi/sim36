@@ -36,6 +36,8 @@ chosen build directory.
 The presets turn compiler warnings into errors; a plain `cmake ..` does not
 unless `-DSIM36_WARNINGS_AS_ERRORS=ON` is given.  The `linux-sanitize` preset
 builds with AddressSanitizer and UndefinedBehaviorSanitizer (clang or g++).
+`-DSIM36_LTO=ON` adds link-time optimisation, as in the release binaries: a
+faster emulator, and a slower link of each program.
 Python 3 is needed only to run the Python-driven tests; the emulator builds
 without it, and those tests are then not registered.
 

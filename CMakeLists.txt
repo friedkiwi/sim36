@@ -22,6 +22,8 @@ set(SIM36_SANITIZE "" CACHE STRING
     "Comma-separated -fsanitize= list for GCC/Clang builds, e.g. address,undefined (empty: none)")
 option(SIM36_COVERAGE
        "Instrument GCC/Clang builds for gcov line coverage (--coverage); the SonarQube workflow turns it on" OFF)
+option(SIM36_LTO
+       "Link-time optimisation of everything but Debug builds; CI turns it on for the release binaries" OFF)
 
 # Single-config generators leave CMAKE_BUILD_TYPE empty, which compiles without
 # any -O flag and makes vcpkg resolve its imported targets to the debug
@@ -45,6 +47,13 @@ if(MSVC)
     # Static CRT on every configuration: the Windows binary must depend on
     # nothing but the operating system.
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+if(SIM36_LTO)
+    include(CheckIPOSupported)
+    check_ipo_supported(LANGUAGES CXX)   # stops here when the toolchain cannot do it
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
 endif()
 
 find_package(replxx CONFIG REQUIRED)
