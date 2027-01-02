@@ -15,6 +15,7 @@
 
 #include "Host/HostFile.h"
 #include "Host/OperatorIo.h"
+#include "Host/Sockets.h"
 #include "Install/InstallEngine.h"
 #include "Install/ReleaseDefinition.h"
 #include "Install/Sha256.h"
@@ -228,6 +229,22 @@ monitor::AutoInstallRequest requestFor(const std::string& disk)
     return r;
 }
 
+// A port that can be listened on now: Windows reserves ranges of them.
+int freePort()
+{
+    std::string error;
+    REQUIRE(host::Sockets::initialize(error));
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        const int port = 20000 + static_cast<int>(std::stoul(host::HostFile::randomHex(4), nullptr, 16) % 40000);
+        const host::SocketHandle s = host::Sockets::listenOn("127.0.0.1", port, error);
+        if (s == host::kInvalidSocket) continue;
+        host::Sockets::close(s);
+        return port;
+    }
+    FAIL("no free port: " << error);
+    return 0;
+}
+
 }  // namespace
 
 TEST_CASE("autoinstall: a plain release on a session set to the microcode CSP installs on the native one")
@@ -293,7 +310,7 @@ TEST_CASE("autoinstall on the microcode CSP: nothing changes until the media, RO
     s.execute("set firmware 5362 default");
 
     // On a TWX1 cable the console is not SIM/36's.
-    const int port = 20000 + static_cast<int>(std::stoul(host::HostFile::randomHex(4), nullptr, 16) % 40000);
+    const int port = freePort();
     s.execute("set terminal twx1 0 listen 127.0.0.1:" + std::to_string(port));
     CHECK(refused().find("set terminal twx1 0 off") != std::string::npos);
     s.execute("set terminal twx1 0 off");
