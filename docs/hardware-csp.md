@@ -3541,6 +3541,7 @@ next event in one.
 | control storage loaded, cleared, restored | the same listener. Loading goes word by word; the other two make the core settle and forget its loop |
 | a cycle steal from control storage | `Channel::cycleStealControl` and `BusCoupler::transfer` settle first |
 | a card uses the CSP's registers | `Channel::lsr` and `setLsr` settle first; a change also ends the watch for a loop |
+| an interrupt handler changes the main level's registers (MVR) | a handler runs awake. A watch compares the registers when the main level comes back, and a known loop compares them at its home |
 | a card falls due | `Channel::quietSteps()` ends before `nextDue()` |
 | a coupler command from the CSP/S | settles the CSP/I first (`LinesAfter`), since IOS 2 at F0 can change |
 | a block over the coupler, from either side | settles both processors |
