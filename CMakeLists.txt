@@ -547,7 +547,8 @@ include(cmake/TestIsolation.cmake)
 # `-L autoinstall` the volume gates that run on a volume autoinstall builds
 # from SIM36_AUTOINSTALL_MEDIA, with the fixture that builds it.
 sim36_add_test(NAME unit BINDS_PORTS COMMAND sim36_tests)
-set_tests_properties(unit PROPERTIES LABELS unit)
+# The whole doctest suite is one test: about two minutes on the slowest runner.
+set_tests_properties(unit PROPERTIES LABELS unit TIMEOUT 300)
 sim36_add_test(NAME empty_command_file BINDS_PORTS
          COMMAND sim36 -s ${CMAKE_SOURCE_DIR}/test/empty.sim)
 add_test(NAME parse_check
