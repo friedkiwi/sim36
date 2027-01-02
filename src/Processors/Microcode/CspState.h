@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -83,7 +84,7 @@ struct CspState {
     // the bridge set them; the core samples them between instructions) ----
     // One request latch per level 1-5 (index 1-5; index 0 unused).  Only the
     // level's own reset clears it.
-    std::array<bool, 6> request{};
+    std::bitset<6> request;
     bool interruptsEnabled = false;
     // E,5 takes effect one instruction late for a request already pending.
     bool enablePending = false;
@@ -136,13 +137,14 @@ struct CspState {
         constexpr int kLevels[4] = {2, 3, 1, 4};
         return kLevels[timerLevelCode & 3];
     }
-    // Whether level k (1-5)'s request is up: its latch, or the timer's
-    // interrupt at its level (P-19, P-26).  The core samples this.
-    bool levelRequest(int k) const
+    // The levels whose request is up, bit k for level k (1-5): its latch, or
+    // the timer's interrupt at its level (P-19, P-26).  The core samples this.
+    unsigned levelRequests() const
     {
-        if (k < 1 || k > 5) return false;
-        return request[k] || (k < 5 && timerLatch && timerLevel() == k);
+        const auto latches = static_cast<unsigned>(request.to_ulong());
+        return timerLatch ? latches | (1U << timerLevel()) : latches;
     }
+    bool levelRequest(int k) const { return k >= 1 && k <= 5 && ((levelRequests() >> k) & 1U) != 0; }
 
     // ---- time (the run loop) -----------------------------------------------
     // Guest time in CSP instruction units: every CSP instruction is one unit.

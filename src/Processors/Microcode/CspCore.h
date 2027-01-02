@@ -122,7 +122,7 @@ public:
     void stopForBreakpoint(const std::string& detail);
     // Whether the CSP is stopped at a breakpoint or a watchpoint, the stops
     // resume() passes.
-    bool atDebugStop() const;
+    bool atDebugStop() const { return s_.stop == CspStop::Breakpoint; }
     // Let the next step() pass a breakpoint or watchpoint stop.  Nothing for
     // any other stop.
     void resume();

@@ -28,6 +28,7 @@
 // caught up with it.  Deterministic: no host thread.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -87,14 +88,22 @@ public:
     uint8_t interruptStatus(uint8_t interruptAddress) const override;
     std::vector<std::string> describe() const override { return {statusText()}; }
     void connect(CspChannelHost& host) override { channel_ = &host; }
-    bool interruptLine(int level) const override { return ((interruptLines() >> level) & 1) != 0; }
     // The CSP/I runs one instruction per CSP/S instruction (once it is no
     // longer ahead), the adapter and a paced op end catch up with the
     // clock.
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
-
-    // The coupler's interrupt line as a mask: bit k while it is up to level k.
-    uint8_t interruptLines() const;
+    // Always while the CSP/I runs or is ahead; else the adapter's next event
+    // or the paced op end.
+    uint64_t nextDue() const override;
+    void noteTime(uint64_t clockTime) override;
+    uint8_t interruptLines() const override;
+    // Look at everything again at the next advance (Channel::askAll), on the
+    // CSP/I's channel too.
+    void askAll()
+    {
+        changed_ = true;
+        cspi_->channel().askAll();
+    }
 
     uint8_t address() const { return address_; }
     ControllerProcessor& controller() { return *cspi_; }
@@ -125,6 +134,8 @@ private:
     void opEndAfterPacer(uint16_t count);
     void transparentCommand(int function, uint8_t m, uint8_t& value);
     uint64_t hostClock() const { return host_.state->clockTime; }
+    // The adapter's time: the later of its two processors' clocks.
+    uint64_t adapterTime() const { return std::max(hostClock(), cspi_->channel().told()); }
     // After every command and advance: a line that has fallen resets its
     // level's request latch (the device's reset of its request, TM-10).  A
     // line that is up sets the latch at the channel's next sample.
@@ -162,6 +173,9 @@ private:
     // CSP/I instructions run ahead of the CSP/S's clock.
     uint64_t ahead_ = 0;
     uint8_t lines_ = 0;
+    // Something the request or the lines come from may have changed since the
+    // last advance: a command from either side, an adapter event, an op end.
+    bool changed_ = true;
 };
 
 }  // namespace sim36::processors::microcode

@@ -1071,6 +1071,141 @@ TEST_CASE("guest heap: the per-operation invariant check agrees with the full ch
     }
 }
 
+TEST_CASE("guest heap: freeing the requested length gives back all that assign took")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    heap.reset();
+    for (const int bytes : {1, 48, 80, 100, 160, 272, 288, 528, 600, 720, 776, 1504, 4100}) {
+        CAPTURE(bytes);
+        const int at = heap.allocate(bytes);
+        REQUIRE(at != 0);
+        heap.free(at, (bytes + 15) & ~15);   // SVC 07 rounds its count to 16
+        CHECK(heap.used() == 0);
+        CHECK(heap.available() == heap.capacity());
+    }
+
+    // Request blocks come and go as a compile makes them.  The pool neither fills up nor grows, and it does not
+    // fall into more and more pieces.
+    std::size_t pieces = 0;
+    for (int i = 0; i < 5000; i++) {
+        const int a = heap.allocate(528), b = heap.allocate(80), c = heap.allocate(272);
+        REQUIRE(a != 0);
+        REQUIRE(b != 0);
+        REQUIRE(c != 0);
+        heap.free(b, 80);
+        heap.free(a, 528);
+        heap.free(c, 272);
+        if (i == 0) pieces = heap.freeExtents().size();
+    }
+    CHECK(heap.used() == 0);
+    CHECK(heap.high() == 0x10000);
+    CHECK(heap.freeExtents().size() == pieces);
+    CHECK(heap.invariantFailures().empty());
+}
+
+TEST_CASE("guest heap: a partial free keeps the rest, and the rounding goes with the last requested byte")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    heap.reset();
+    // A task block of 160 bytes, an element of 32 and a request block of 272
+    // share one allocation: 464 bytes in a 512-byte class.
+    const int task = heap.allocate(464);
+    const int next = heap.allocate(512);
+    REQUIRE(task != 0);
+    REQUIRE(next != 0);
+    const int used = heap.used();
+    const long long id = heap.liveAllocationAt(task, 464);
+    CHECK(id != 0);
+    CHECK(heap.liveAllocationAt(task + 160, 32) == id);
+
+    heap.free(task + 160, 32);
+    CHECK(heap.used() == used - 32);
+    CHECK(heap.liveAllocationAt(task + 160, 32) == 0);
+    CHECK(heap.liveAllocationAt(task, 160) == id);
+    CHECK(heap.liveAllocationAt(task, 464) == 0);
+    heap.free(task + 192, 272);
+    CHECK(heap.used() == used - 32 - 320);   // and the 48 bytes of rounding
+    heap.free(task, 160);
+    CHECK(heap.used() == used - 512);
+    CHECK(heap.liveAllocationAt(next, 512) != 0);
+    CHECK(heap.invariantFailures().empty());
+}
+
+TEST_CASE("guest heap: adjacent free areas are merged before the pool grows")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    heap.reset();
+    // Areas freed in pieces that do not fall on a power of two.
+    std::vector<std::pair<int, int>> live;
+    for (int i = 0; i < 55; i++) live.push_back({heap.allocate(1024), 1024});
+    REQUIRE(heap.high() == 0x10000);
+    for (const auto& [at, bytes] : live) {
+        heap.free(at, 176);
+        heap.free(at + 176, bytes - 176);
+    }
+    CHECK(heap.used() == 0);
+    CHECK(heap.allocate(32768) != 0);
+    CHECK(heap.high() == 0x10000);
+    std::vector<std::string> failures;
+    CHECK(heap.checkInvariants(failures));
+    CHECK(heap.invariantFailures().empty());
+}
+
+TEST_CASE("guest heap: a checkpoint keeps what is assigned, and the 0.6 form still loads")
+{
+    machine::MachineState m(1024 * 1024);
+    monitor::Tracer trace;
+    GuestHeap heap(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    heap.reset();
+    const int a = heap.allocate(80);
+    const int b = heap.allocate(528);
+    REQUIRE(heap.allocate(32768) != 0);
+    REQUIRE(heap.allocate(32768) != 0);   // the pool grows
+    const std::vector<int> saved = heap.captureCheckpoint();
+    CHECK(saved.size() % 2 == 1);   // earlier versions refuse an odd length
+
+    GuestHeap other(m, 0x2000, 0x10000 - 0x2000, 0x40000, trace);
+    REQUIRE(other.restoreCheckpoint(saved));
+    CHECK(other.high() == heap.high());
+    CHECK(other.used() == heap.used());
+    CHECK(other.captureCheckpoint() == saved);
+    CHECK(other.liveAllocationAt(a, 128) != other.liveAllocationAt(b, 768));
+    other.free(a, 80);
+    other.free(b, 528);
+    CHECK(other.used() == heap.used() - 128 - 768);
+    CHECK(other.invariantFailures().empty());
+
+    // 0.6: used, peak, span, "SQS2", then the free elements only.
+    std::vector<int> old = {heap.used(), heap.peak(), saved[2], 0x53515332};
+    for (const auto& e : heap.freeExtents()) {
+        old.push_back(e.address - 0x2000);
+        old.push_back(e.length);
+    }
+    REQUIRE(other.restoreCheckpoint(old));
+    CHECK(other.high() == heap.high());
+    CHECK(other.used() == heap.used());
+    CHECK(other.invariantFailures().empty());
+    other.free(a, 80);   // the rounding is not known: only the 80 bytes
+    CHECK(other.used() == heap.used() - 80);
+    CHECK(other.invariantFailures().empty());
+
+    std::vector<int> cut = saved;
+    cut.pop_back();
+    CHECK_FALSE(other.restoreCheckpoint(cut));
+    cut = saved;
+    cut[4] = 1 << 20;
+    CHECK_FALSE(other.restoreCheckpoint(cut));
+    cut = old;
+    cut.pop_back();
+    CHECK_FALSE(other.restoreCheckpoint(cut));
+}
+
 TEST_CASE("task work area: first fit, exact fit removal and coalescing")
 {
     TaskWorkArea twa;
@@ -2709,6 +2844,111 @@ struct ExitCsp : BareCsp {
 };
 
 }  // namespace
+
+TEST_CASE("a terminated task's storage goes back to the system queue space")
+{
+    BareCsp m;
+    GuestHeap& heap = m.csp.heap();
+    const int before = heap.used();
+
+    // The dying task: its block, a 32-byte return element it never posted
+    // and a request block share one allocation; a second request block; an
+    // element SSP built itself on the complete queue; an area assigned with
+    // SVC 06 queued to the task block.
+    constexpr int kUnits = 17;
+    const int tb = heap.allocate(160 + 32 + kUnits * 16);
+    const int root = tb + 192;
+    const int top = heap.allocate(5 * 16);
+    const int element = heap.allocate(32);
+    const int area = heap.allocate(512);
+    for (const int at : {tb, top, element, area}) REQUIRE(at != 0);
+    m.state.writeHalf(tb, 0xE3C2);
+    m.state.writeByte(tb + TaskBlock::kOffStatus, 0x60);
+    m.state.writeAddr24(tb + TaskBlock::kOffRequestBlock, top);
+    m.state.writeAddr24(tb + TaskBlock::kOffReturnAce, tb + 160);
+    m.csp.aces().adopt(tb + 160);
+    m.state.writeAddr24(tb + TaskBlock::kOffCompleteQueue, element);
+    m.state.writeAddr24(tb + TaskBlock::kOffMeasurementBlock, area + 512 - 3);
+    m.state.writeHalf(area + 512 - 2, 512);
+    m.state.writeHalf(top, 0xD9C2);
+    m.state.writeByte(top + RequestBlock::kOffLengthUnits, 5);
+    m.state.writeAddr24(top + RequestBlock::kOffPrevious, root);
+    m.state.writeHalf(root, 0xD9C2);
+    m.state.writeByte(root + RequestBlock::kOffLengthUnits, kUnits);
+
+    // Another task is ready to run.
+    m.state.writeHalf(BareCsp::kRequest, 0xD9C2);
+    m.state.writeAddr24(GuestLowStorage::queueHeader(40), BareCsp::kTask);
+    m.state.writeAddr24(GuestLowStorage::queueHeader(39), BareCsp::kTask);
+    std::vector<uint8_t> memory(m.state.raw(), m.state.raw() + m.state.backingBytes());
+    std::string failure;
+    REQUIRE(m.csp.restoreCheckpointMemory(memory, tb, top, failure));
+
+    REQUIRE(m.csp.raiseStorageProtection(0x1234, false, processors::StorageExceptionCause::ProtectedPage));
+    REQUIRE(m.csp.currentTaskBlock() == BareCsp::kTask);
+    SvcRequest assign;
+    assign.r = 0x06;
+    m.state.msp.xr1 = 16;
+    REQUIRE(m.csp.svc(assign));
+    CHECK(heap.used() == before + 16);   // only the new area
+    CHECK_FALSE(TaskBlock::isTaskBlock(m.state, tb));
+    CHECK(heap.invariantFailures().empty());
+}
+
+TEST_CASE("SVC 33 frees the element of a run it takes whole")
+{
+    BareCsp m({}, storage::VolumeMode::ReadWrite);
+    constexpr int kHeader = 0x1800;
+    m.state.writeHalf(kHeader, TaskWorkAreaQueue::kEyecatcher);
+    m.state.writeAddr24(kHeader + TaskWorkAreaQueue::kOffBaseSector, 1);
+    m.state.writeHalf(kHeader + TaskWorkAreaQueue::kOffSectors, 64);
+    m.state.writeAddr24(GuestLowStorage::queueHeader(TaskWorkAreaQueue::kAnchorHeader), kHeader);
+    GuestHeap& heap = m.csp.heap();
+    const int element = heap.allocate(TaskWorkAreaElement::kBytes);
+    REQUIRE(element != 0);
+    for (int i = 0; i < TaskWorkAreaElement::kBytes; i++) m.state.writeByte(element + i, 0);
+    m.state.writeHalf(element + TaskWorkAreaElement::kOffDisplacement, 8);
+    m.state.writeHalf(element + TaskWorkAreaElement::kOffSectors, 18);
+    m.state.writeAddr24(kHeader + TaskWorkAreaQueue::kOffFreeChain, element);
+    const int used = heap.used();
+
+    SvcRequest twal;
+    twal.r = 0x33;
+    m.state.msp.wr[6] = 10;
+    REQUIRE(m.csp.svc(twal));   // the last 10 of 18: the element stays
+    CHECK(m.state.msp.xr2 == 16);
+    CHECK(heap.used() == used);
+    m.state.msp.wr[6] = 8;
+    REQUIRE(m.csp.svc(twal));
+    CHECK(m.state.msp.xr2 == 8);
+    CHECK(m.state.readAddr24(kHeader + TaskWorkAreaQueue::kOffFreeChain) == 0);
+    CHECK(heap.used() == used - 16);
+}
+
+TEST_CASE("an element taken off a complete queue is freed whoever built it")
+{
+    BareCsp m;
+    GuestHeap& heap = m.csp.heap();
+    const int before = heap.used();
+    const int guest = heap.allocate(32);   // SVC 06, then SVC 0E onto the queue
+    const int own = m.csp.aces().allocate();
+    REQUIRE(guest != 0);
+    REQUIRE(own != 0);
+    for (const int element : {own, guest}) {
+        m.state.writeAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue, element);
+        m.state.writeAddr24(element + ActionControlElement::kOffXr1Copy, 0x4321);
+        m.state.msp.xr1 = 0x4321;
+        SvcRequest wait;
+        wait.r = 0x02;
+        wait.q = 0x01;
+        REQUIRE(m.csp.svc(wait));
+        CHECK(m.state.readAddr24(BareCsp::kTask + TaskBlock::kOffCompleteQueue) == 0);
+    }
+    CHECK(heap.used() == before);
+    m.csp.aces().discard(guest);   // free already: nothing happens
+    CHECK(heap.used() == before);
+    CHECK(heap.invariantFailures().empty());
+}
 
 TEST_CASE("task termination transfers to an armed termination exit instead of ending the task")
 {

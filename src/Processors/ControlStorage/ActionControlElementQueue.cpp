@@ -105,6 +105,11 @@ int ActionControlElementQueue::allocate()
     return a;
 }
 
+void ActionControlElementQueue::adopt(int ace)
+{
+    allocated_[ace] = heap_.liveAllocationAt(ace, ActionControlElement::kSize);
+}
+
 void ActionControlElementQueue::release(int ace)
 {
     if (ace == 0) return;
@@ -141,6 +146,14 @@ void ActionControlElementQueue::release(int ace)
         return;
     }
     heap_.free(ace, ActionControlElement::kSize, "ACE");
+}
+
+void ActionControlElementQueue::discard(int element)
+{
+    if (owns(element))
+        release(element);
+    else if (heap_.liveAllocationAt(element, ActionControlElement::kSize) != 0)
+        heap_.free(element, ActionControlElement::kSize, "element built by the guest");
 }
 
 int ActionControlElementQueue::buildAndQueue(int rb, int tb, uint8_t qByte, uint8_t headerNumber)

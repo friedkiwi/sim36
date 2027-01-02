@@ -109,6 +109,13 @@ void Qic02Drive::step(uint64_t now)
     }
 }
 
+uint64_t Qic02Drive::nextDue() const
+{
+    uint64_t due = ~uint64_t{0};
+    for (const Pending& e : events_) due = std::min(due, e.when);
+    return due;
+}
+
 void Qic02Drive::run(Event kind, uint8_t arg)
 {
     switch (kind) {

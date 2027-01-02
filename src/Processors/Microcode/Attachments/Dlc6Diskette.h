@@ -62,6 +62,8 @@ public:
     bool requestLine() override;
     void attachmentControl(uint8_t m, uint8_t value) override;
     void advance(uint64_t clockTime) override;
+    // A diskette change is the host's: the run loop asks after one.
+    uint64_t nextDue() const override { return fdc_.nextDue(); }
     std::vector<std::string> describe() override;
 
     FloppyController& controller() { return fdc_; }

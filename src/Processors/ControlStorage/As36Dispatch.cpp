@@ -1254,7 +1254,7 @@ bool As36ControlStorageProcessor::completedEvent(int tb, int rb, uint8_t q, bool
             m_.writeAddr24(prev == 0 ? headerField : prev + ActionControlElement::kOffChainLink,
                            m_.readAddr24(at + ActionControlElement::kOffChainLink));
             m_.writeAddr24(at + ActionControlElement::kOffChainLink, 0);
-            aces_.release(at);
+            aces_.discard(at);
             trace_.csp("{}: event-wait check: element {:04X} from task block {:04X}'s complete queue matches "
                        "(rb+21 Q {:02X}); XR1 = {:06X}",
                        call, at, tb, q, RequestBlock::readXr1Field(m_, rb));

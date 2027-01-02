@@ -77,7 +77,15 @@ public:
     // there.  Returns 0 when the pool cannot supply one.
     int allocate();
 
+    // Take charge of an element built inside a larger allocation: the return
+    // element of a new task.  release() then frees its 32 bytes of it.
+    void adopt(int ace);
+
     void release(int ace);
+    // Free an element taken off a complete event queue, whoever built it:
+    // SSP assigns elements of its own with SVC 06 and queues them there with
+    // SVC 0E.
+    void discard(int element);
     // True when this allocator handed the element out and still holds it.
     bool owns(int ace) const { return allocated_.count(ace) != 0; }
 

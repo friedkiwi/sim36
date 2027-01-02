@@ -117,6 +117,7 @@ void As36ControlStorageProcessor::restoreRegisters(int rb)
 
 bool As36ControlStorageProcessor::enterSupervisorContext(const std::string& site)
 {
+    if (!terminatedTasks_.empty() && liveOwner_.state != LiveOwnerState::Saved) freeTerminatedTasks();
     if (liveOwner_.state != LiveOwnerState::Running) return true;
     if (liveOwner_.requestBlock != currentRequestBlock_)
         return ownershipCheck(fmt::format("spill into rb {:06X}, which the running owner does not own",

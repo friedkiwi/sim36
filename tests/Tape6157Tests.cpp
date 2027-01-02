@@ -307,6 +307,28 @@ TEST_CASE("6157: self tests put 11 in status byte 3; self test 2 is refused on a
     }
 }
 
+TEST_CASE("6157: the attachment is due when the drive's next event is")
+{
+    Bench b;
+    b.reset();
+    REQUIRE(b.until(0x10));
+    b.status();
+    b.wait(50 * kUs);
+    b.wait(0);
+    CHECK(b.dsa.nextDue() == CspAttachment::kNever);
+    b.put(0x4, 0x30);
+    b.put(0x6, 0xC0);
+    b.put(0x5, 0x0C);   // Request: the drive takes the byte a little later
+    const uint64_t due = b.dsa.nextDue();
+    REQUIRE(due != CspAttachment::kNever);
+    REQUIRE(due > b.channel.time);
+    b.wait(due - b.channel.time - 1);
+    CHECK((b.get(0x4) & 0x08) == 0);
+    CHECK(b.dsa.nextDue() == due);
+    b.wait(1);
+    CHECK((b.get(0x4) & 0x08) != 0);
+}
+
 TEST_CASE("6157: an empty drive answers motion and data commands with no cartridge")
 {
     Bench b;
