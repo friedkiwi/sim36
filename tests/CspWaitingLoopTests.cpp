@@ -517,9 +517,11 @@ TEST_CASE("waiting loop: what happens in the middle of a pass meets the values o
         std::function<void(Rig&)> happen;
     };
     const Case cases[] = {
-        // The sleeping machine's word still has the value of the loop's home.
-        {"the word's last value, while another is in it", waitingLoops()[1].program,
-         [](Rig& r) { r.cs.setWord(kScratch, 6); }},
+        // The sleeping machine's word still has the value of the loop's home,
+        // one of these two.
+        {"one value of the word, while the other is in it", waitingLoops()[1].program,
+         [](Rig& r) { r.cs.setWord(kScratch, 5); }},
+        {"the other value", waitingLoops()[1].program, [](Rig& r) { r.cs.setWord(kScratch, 6); }},
         // Checks are off, so the error only shows in the byte the loop reads.
         {"an error after the loop read the error byte", waitingLoops()[6].program,
          [](Rig& r) { r.core.machineCheck(0x10); }},
@@ -818,30 +820,37 @@ TEST_CASE("waiting loop: a request that waited for the level 5 enable comes when
 {
     // The two machines share the code that asks the cards again, so this one
     // counts steps instead of comparing.
-    const std::unique_ptr<Pair> pair = couplerPair();
-    for (Rig* r : {&pair->asleep, &pair->awake}) {
-        ControllerProcessor& c = r->coupler->controller();
-        CspState& s = c.state();
-        ControlStore& cs = c.controlStore();
-        r->steps(3000);
-        r->channel.bringUpCards();
-        c.core().settle();
-        // The CSP/I: request a level 5 while external ones are off, wait a
-        // while, enable them, and stay in a loop.
-        cs.load(0x0200, {li(0, false, 0xF0), li(1, false, 0x01), opB(6, 0x0, 1), li(1, false, 0x20), opB(7, 0x8, 1),
-                         opB(0xA, 0x6, 2), opB(0xA, 0x6, 2), opB(0xA, 0x6, 2), 0xBDA5, branch(0x0209)});
-        cs.load(0x0450, {li(0, false, 0xF0), loadDirect(2, 0x35), addWord(2), storeDirect(2, 0x35), opB(3, 0x0, 4),
-                         li(0, false, 0), opB(2, 0x0, 4), branch(0x0450)});
-        s.externalIl5Enabled = false;
-        s.lsr[0x08] = 0x0200;
-        r->channel.askAll();
-        const uint16_t before = cs.word(0x35);
-        r->steps(8);
-        CHECK_FALSE(s.externalIl5Enabled);
-        CHECK(cs.word(0x35) == before);
-        r->steps(8);
-        CHECK(s.externalIl5Enabled);
-        CHECK(cs.word(0x35) == before + 1);
+    for (const bool external : {false, true}) {
+        CAPTURE(external);
+        const std::unique_ptr<Pair> pair = couplerPair();
+        for (Rig* r : {&pair->asleep, &pair->awake}) {
+            ControllerProcessor& c = r->coupler->controller();
+            CspState& s = c.state();
+            ControlStore& cs = c.controlStore();
+            r->steps(3000);
+            r->channel.bringUpCards();
+            c.core().settle();
+            // The CSP/I: request a level 5 while external ones are off, wait a
+            // while, enable them, and stay in a loop.
+            cs.load(0x0200, {li(0, false, 0xF0), li(1, false, 0x01), opB(6, 0x0, 1), li(1, false, 0x20), opB(7, 0x8, 1),
+                             opB(0xA, 0x6, 2), opB(0xA, 0x6, 2), opB(0xA, 0x6, 2),
+                             static_cast<uint16_t>(external ? 0xBDA5 : 0xBDA1),
+                             branch(0x0209)});
+            cs.load(0x0450, {li(0, false, 0xF0), loadDirect(2, 0x35), addWord(2), storeDirect(2, 0x35), opB(3, 0x0, 4),
+                             li(0, false, 0), opB(2, 0x0, 4), branch(0x0450)});
+            (external ? s.externalIl5Enabled : s.il5InterruptEnabled) = false;
+            (external ? s.il5InterruptEnabled : s.externalIl5Enabled) = true;
+            s.lsr[0x08] = 0x0200;
+            r->channel.askAll();
+            const uint16_t before = cs.word(0x35);
+            r->steps(8);
+            CHECK_FALSE((s.externalIl5Enabled && s.il5InterruptEnabled));
+            CHECK(cs.word(0x35) == before);
+            r->steps(8);
+            CHECK(s.externalIl5Enabled);
+            CHECK(s.il5InterruptEnabled);
+            CHECK(cs.word(0x35) == before + 1);
+        }
     }
 }
 
