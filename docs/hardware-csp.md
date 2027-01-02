@@ -1698,7 +1698,7 @@ power-on state.
 The channel's card interface (`CspAttachment` in `Channel.h`):
 
 - `advance(clockTime, cspInstructions)` gives a card the guest time and the
-  number of CSP instructions run since the last call. The data storage
+  number of CSP steps since the last call. The data storage
   attachment works by the clock; the controller processor runs by the
   count.
 - `nextDue()` is the guest time from which the card needs `advance` again.
@@ -1714,6 +1714,13 @@ The channel's card interface (`CspAttachment` in `Channel.h`):
   each one.
 - A line that is up sets its level's request latch at every instruction,
   whether its card was asked or not.
+- `passSteps(steps)` tells a card that counts the steps how many went by
+  while it was not due. The channel calls it before an I/O to the card, before
+  a checkpoint and at the end of a run.
+- `working()` says whether an operation the guest started is under way, for
+  the idle machine (section 22.4).
+- `steadySense(m, value)` says whether an IOS has no effect and its answer
+  stays until the card settles the processor (section 22.2).
 - `noteTime(clockTime)` tells a card the time without asking it. The channel
   calls it before a checkpoint, for a card that saves its own clock.
 - `Channel::nextDue()` is the earliest time of all the cards.
@@ -1729,9 +1736,9 @@ The channel's card interface (`CspAttachment` in `Channel.h`):
 | fixed disk | never by itself |
 | 6157 tape | at the drive's next event |
 | line card | at its first timer, bit or modem event |
-| bus coupler | always while the CSP/I runs or is ahead; else at the adapter's next event or a paced op end |
+| bus coupler | always while the CSP/I runs or is ahead; else, or while the CSP/I sleeps (section 22), at the CSP/I's or the adapter's next event or a paced op end |
 | adapter, on the CSP/I's channel | at the 1-ms timer or the next event of a chain |
-| coupler, on the CSP/I's channel | always while it requests level 5; else never by itself |
+| coupler, on the CSP/I's channel | always while it requests level 5 and that is enabled; else never by itself |
 
 ### 18.1 Data storage attachment and diskette
 
@@ -3487,3 +3494,97 @@ card and the run ends after the session. With
 checkpoint there and a later run starts from the last good one. It needs
 `SIM36_FIRMWARE_5362`, `SIM36_DSKT01`..`03` and `SIM36_SSP_MEDIA` (the folder
 with the SSP volumes); without them it is skipped (77).
+
+## 22. Waiting loops and the idle machine
+
+Nothing in this section changes what the guest sees. Guest time, instruction
+counts and checkpoints are the same as when every instruction runs.
+
+### 22.1 Loops that only wait
+
+Most of what the microcode runs is waiting. After an IPL three quarters of the
+CSP's instructions are one loop of 19 on its main level, which looks for work.
+The CSP/I of the work station controller runs a polling loop of some 460.
+
+`CspWaitingLoop` finds such loops and the core (`CspCore`) sleeps through them.
+It watches the main level's steps. When the level is back at the same
+instruction with everything as it was, the steps in between are a loop, and
+the next pass does the same again. That holds only if a pass:
+
+- leaves the level's registers, its conditions and every control storage word
+  as they were (other values in the middle of a pass are fine);
+- runs only branches, immediates, arithmetic, shifts, control storage loads and
+  stores, the processor senses and loads that read or change what the watch
+  compares, and the I/O senses a card calls steady;
+- does no other I/O, no main storage access, reads no clock and no MSP register;
+- is no longer than 1024 steps.
+
+Asleep, each step moves only the time and the instruction count. The registers
+and the words the loop stores into are behind. Before anything looks at them or
+changes them, the core *settles*: it runs the steps of the unfinished pass
+without time or count, and goes on at the exact instruction.
+
+When the CSP and every CSP/I sleep, the run loop passes all steps up to the
+next event in one.
+
+### 22.2 What wakes a processor
+
+| What happens | How the sleeping core meets it |
+|---|---|
+| a level 1-5 request, or the timer's latch | `stepAsleep()` looks at `levelRequests()` after each clock tick. If this step of the loop would take the request, the core settles and takes it at this instruction. In a part with interrupts off the loop goes on |
+| the 8-ms timer, the CSP IL5 latch | `CspProcessorControl::quietSteps()`: steps passed in one end before they come |
+| interrupts on or off, a level change | only the processor's own instructions do it. Each step has noted whether it takes an interrupt. A handler runs awake |
+| the level 5 enables | the processor's own instructions. They ask the cards again (`Channel::askAll`), so a request that waited for the enable is seen |
+| the MSP's level 5 request | `MspBridge::levelFiveOffered()`: no steps are passed in one; the bridge sets the latch, as above |
+| other MSP activity | the MSP runs its instruction after every 4 steps as always. A synchronisation that is due (`synchronisationPending()`) ends the passing. No loop that sleeps reads main storage or an MSP register |
+| a store into control storage by this processor, the other one, a card, the monitor | `ControlStore` tells its listener before the change, and the core settles if the loop reads or writes the word. The words are private to one small class with no other way in, so new code cannot miss it |
+| control storage loaded, cleared, restored | the same listener. Loading goes word by word; the other two make the core settle and forget its loop |
+| a cycle steal from control storage | `Channel::cycleStealControl` and `BusCoupler::transfer` settle first |
+| a card uses the CSP's registers | `Channel::lsr` and `setLsr` settle first; a change also ends the watch for a loop |
+| an interrupt handler changes the main level's registers (MVR) | a handler runs awake. A watch compares the registers when the main level comes back, and a known loop compares them at its home |
+| a card falls due | `Channel::quietSteps()` ends before `nextDue()` |
+| a coupler command from the CSP/S | settles the CSP/I first (`LinesAfter`), since IOS 2 at F0 can change |
+| a block over the coupler, from either side | settles both processors |
+| the CSP/I's or the adapter's next event | the coupler's `nextDue()` |
+| a machine check, a PEB bit | `machineCheck()` settles first; a request for the machine-check level ends the sleep at the next step |
+| a stop, a reset | settle first; a reset forgets the loop |
+| a key, a diskette, a cartridge, a line, the panel, a monitor command, `poke` | all act between two runs. Every run ends with both processors awake and up to date, and starts by asking every card |
+| a checkpoint | between runs too; saving settles in any case, so the format is unchanged |
+| a trace, the history, a breakpoint, an event condition, a control storage watch | the processor does not sleep while it has one. One set during a run ends the sleep |
+
+Code that runs inside a run and uses a main level register or a control
+storage word, or changes what a steady sense answers, has to call
+`CspCore::settle()` before it. `setSkipWaiting(false)` on the control processor
+makes every instruction run, to compare the two.
+
+### 22.3 The tests
+
+`tests/CspWaitingLoopTests.cpp` runs two machines in step, one that sleeps and
+one that does not, and compares everything a checkpoint holds. Each event of
+the table arrives at every position of each loop. Further cases are made by
+chance; `SIM36_WAITING_LOOPS=100000` runs that many of them.
+
+### 22.4 The idle machine
+
+Once the guest has only waited for 30 seconds of guest time, `start` and `ipl`
+hold it to real time and the host rests in between. Waiting means: the MSP
+stands still, the CSP sleeps but for its timer, and no card has work
+(`MicrocodeControlProcessor::lastRunWaited`, `IdleWatch`). Every 15 to 30
+seconds an idle SSP has the CSP do some 3 ms of work by itself. Such a short
+chore does not count (`lastRunCspOnly`).
+
+- SSP's waits within a job pass at full speed: the longest seen was 11 seconds.
+- A key, a client, a monitor or GUI command and `stop` end the rest at once.
+  The guest then runs at full speed for a second of its time. If it does any
+  work, the 30 seconds start again.
+- `wait idle` answers once the guest is idle in this sense.
+- The guest's clock: up to 0.6.1 an idle guest's time of day ran more than a
+  hundred times too fast. Now it runs at the right speed once the machine
+  rests. It still gains while the guest works, and up to 30 seconds each time.
+- A guest timer of more than 30 seconds on an otherwise idle system now
+  takes its real time.
+- `step` never rests, nor does a machine that an `autoinstall` runs.
+- With a partner on the communications line or a terminal on a TWX1 cable the
+  real-time rules of sections 18.12 and 18.3 hold, as before.
+- While a trace, the history, a breakpoint, an event condition or a control
+  storage watch is set on the CSP, the machine does not rest.

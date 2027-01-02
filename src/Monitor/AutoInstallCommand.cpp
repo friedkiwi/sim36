@@ -176,7 +176,10 @@ const install::ReleaseDefinition& releaseFor(const std::string& id, bool force)
 // current machine, because the IPL from disk replaces it.
 class AutoInstallTarget : public install::InstallTarget {
 public:
-    explicit AutoInstallTarget(SimulatorSession& s) : s_(s) {}
+    explicit AutoInstallTarget(SimulatorSession& s) : s_(s) { s_.installing(1); }
+    ~AutoInstallTarget() override { s_.installing(-1); }
+    AutoInstallTarget(const AutoInstallTarget&) = delete;
+    AutoInstallTarget& operator=(const AutoInstallTarget&) = delete;
 
     install::ScreenSnapshot screen() override
     {

@@ -21,11 +21,12 @@
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspRegisterFile.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/Microcode/CspWaitingLoop.h"
 #include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::processors::microcode {
 
-class CspCore {
+class CspCore : private ControlStore::Listener {
 public:
     // Its part of a checkpoint (CspArchive.h, CspCheckpoint.cpp).
     void checkpoint(CspArchive& a);
@@ -40,6 +41,9 @@ public:
 
     CspCore(CspState& state, ControlStore& cs, const CspFamily& family, CspMspPort& msp, CspIoPort& io,
             CspProcessorPort& processor);
+    ~CspCore() override;
+    CspCore(const CspCore&) = delete;
+    CspCore& operator=(const CspCore&) = delete;
 
     // The CSP's power-on reset: levels, latches and enables to their reset
     // values, the main level's MAR at 0000.  Control storage and the LSRs
@@ -55,6 +59,45 @@ public:
     bool step();
     // Run up to `limit` instructions; returns how many ran.
     uint64_t run(uint64_t limit);
+
+    // ---- waiting loops (CspWaitingLoop.h, docs/hardware-csp.md section 22) --
+    // Between startSkipping() and stopSkipping() the core sleeps through a
+    // main level loop that only waits: each step moves the time and the count,
+    // and the registers and the words the loop stores into are behind until
+    // settle().  The run loop has the two around each run, so nothing outside
+    // one meets a sleeping core.  What runs inside one and uses the CSP's main
+    // level registers or control storage, or is about to change the answer of
+    // a steady sense, calls settle() first; a store into control storage does
+    // it by itself.
+    //
+    // Nothing is skipped while a trace, the history, a breakpoint, an event
+    // condition or a watch wants to see the instructions; one set during a run
+    // ends the skipping until the next.
+    void startSkipping();
+    void stopSkipping();
+    // Off: every instruction runs (to compare the two).
+    void setSkipWaiting(bool on) { skipWaiting_ = on; }
+    bool skipWaiting() const { return skipWaiting_; }
+    bool asleep() const { return asleep_; }
+    // Awake, with everything as the skipped steps leave it.
+    void settle()
+    {
+        if (asleep_) catchUp();
+    }
+    // The same before someone outside changes a register of the main level:
+    // a pass being watched did not run as the next one would.
+    void disturb()
+    {
+        settle();
+        loop_.disturb();
+    }
+    // How many of the next steps, and no more than `instructions` allow, would
+    // only move the time and the count; 0 when awake.
+    uint64_t quietSteps(uint64_t instructions = ~uint64_t{0}) const;
+    // That many steps in one.
+    void passSteps(uint64_t steps);
+    // Steps slept through since power-on (not guest state).
+    uint64_t skippedSteps() const { return skippedSteps_; }
 
     // ---- the monitor's breakpoints and watchpoints (`break cs`, `watch cs`)
     // A breakpoint stops the CSP before the instruction at its control
@@ -80,6 +123,7 @@ public:
     // runs on, as a watchpoint does (`break cs <a> report`).
     void setBreakpoint(uint16_t address, const std::string& name, bool report = false)
     {
+        stopSkipping();
         breakpoints_[address] = name;
         if (report) reporting_.insert(address);
         else reporting_.erase(address);
@@ -134,6 +178,7 @@ public:
     CspRegisterFile& registers() { return regs_; }
     void setTraceSink(CspTraceSink* sink)
     {
+        stopSkipping();
         trace_ = sink;
         updateTraced();
     }
@@ -160,7 +205,29 @@ private:
     // interrupts are sampled.  `passBreakpoint`: resuming at the address of
     // the breakpoint that stopped the CSP.
     bool executeNext(bool passBreakpoint);
+    // The instruction at `address` of the running level.
+    CspInstruction fetch(uint16_t address)
+    {
+        const uint16_t word = cs_.word(address);
+        // An op 3 is a JIO after F,B (I-22): the word before it is BFAB, or
+        // processor control has latched F,B; the op 3 consumes the latch.
+        uint16_t previous = 0;
+        if ((word >> 12) == 0x3) {
+            previous = s_.baseDisplacementDisabled ? CspInstructionSet::kDisableBaseDisplacement
+                                                   : cs_.word(static_cast<uint16_t>(address - 1));
+            s_.baseDisplacementDisabled = false;
+        }
+        return decoder_.decode(word, cs_.word(static_cast<uint16_t>(address + 1)), family_.convention, previous,
+                               false);
+    }
     bool resumeStep();
+    // step() from the clock tick on.
+    bool stepTicked();
+    bool stepAsleep();
+    void catchUp();
+    // ControlStore::Listener
+    void storing(uint16_t address, uint16_t value, bool badParity) override;
+    void replacing() override;
 
     // ---- execution ---------------------------------------------------------
     // False: the instruction (or the one a prefix modifies) is undefined.
@@ -241,6 +308,15 @@ private:
     bool traced_ = false;
     CspTraceRecord record_;
     PrefixState prefix_;
+
+    // ---- waiting loops ------------------------------------------------------
+    CspWaitingLoop loop_;
+    bool skipWaiting_ = true;
+    bool skipping_ = false;       // between startSkipping() and stopSkipping(), and nobody watches
+    bool asleep_ = false;
+    bool catchingUp_ = false;     // the skipped steps are being run
+    bool noted_ = false;          // the running instruction is part of a watched loop
+    uint64_t skippedSteps_ = 0;
 
     // ---- the monitor's debug state ---------------------------------------
     std::map<uint16_t, std::string> breakpoints_;

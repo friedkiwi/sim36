@@ -127,10 +127,19 @@ public:
         switch (m & 0xF) {
         case 0x0: return bc_.db2_;
         case 0x1: return bc_.db1_;
-        case 0x2: return static_cast<uint8_t>(conditions_ | (requestUp() ? 0x01 : 0x00));
+        case 0x2: return conditionsByte();
         case 0x3: return level1Request_ ? 0x01 : 0x00;
         default: return 0x00;
         }
+    }
+
+    // IOS 2: the conditions change by the CSP/I's own commands and the
+    // CSP/S's, before each of which the coupler settles the CSP/I.
+    bool steadySense(uint8_t m, uint8_t& value) const override
+    {
+        if (m != 0x2) return false;
+        value = conditionsByte();
+        return true;
     }
 
     uint8_t lines() const override { return level1Request_ && level1Enabled_ ? 0x02 : 0x00; }
@@ -205,9 +214,9 @@ public:
         levelFive();
         followLines();
     }
-    // A request that is up goes on trying level 5, whose enables the CSP/I
-    // changes without an I/O to this card.
-    uint64_t nextDue() const override { return requestUp() ? 0 : kNever; }
+    // A request that is up goes on trying level 5 while that is enabled; the
+    // channel asks again when the CSP/I enables it.
+    uint64_t nextDue() const override { return requestUp() && levelFiveOpen() ? 0 : kNever; }
 
     // The CSP/S's IOCL 6 80: the shared op end latch goes.
     void resetOpEnd()
@@ -248,11 +257,17 @@ private:
                ((enables_ & 0x40) && (conditions_ & 0x04)) || ((enables_ & 0x02) && (conditions_ & 0x80));
     }
 
+    uint8_t conditionsByte() const { return static_cast<uint8_t>(conditions_ | (requestUp() ? 0x01 : 0x00)); }
+    bool levelFiveOpen() const
+    {
+        const CspState& c = bc_.cspi_->state();
+        return c.externalIl5Enabled && c.il5InterruptEnabled;
+    }
+
     // The request reaches the CSP/I's level 5 as an external request.
     void levelFive()
     {
-        CspState& c = bc_.cspi_->state();
-        if (requestUp() && c.externalIl5Enabled && c.il5InterruptEnabled) c.request[5] = true;
+        if (requestUp() && levelFiveOpen()) bc_.cspi_->state().request[5] = true;
     }
 
     BusCoupler& bc_;
@@ -420,7 +435,13 @@ void BusCoupler::advance(uint64_t, uint64_t instructions)
 {
     const uint64_t caughtUp = std::min(ahead_, instructions);
     ahead_ -= caughtUp;
-    for (uint64_t i = caughtUp; i < instructions; ++i) cspi_->step();
+    uint64_t steps = instructions - caughtUp;
+    if (steps > 1 && cspi_->core().asleep()) {
+        passSteps(steps - 1);
+        steps = 1;
+    }
+    for (; steps > 0; --steps)
+        if (!cspi_->step()) break;
     const uint64_t now = adapterTime();
     if (now >= adapter_->nextDue()) {
         adapter_->advanceTo(now);
@@ -441,9 +462,24 @@ void BusCoupler::advance(uint64_t, uint64_t instructions)
 
 uint64_t BusCoupler::nextDue() const
 {
-    if (ahead_ != 0 || cspi_->running() || cspi_->core().atDebugStop()) return 0;
-    const uint64_t due = adapter_->nextDue();
-    return opEndDue_ != 0 ? std::min(opEndDue_, due) : due;
+    if (ahead_ != 0 || cspi_->core().atDebugStop()) return 0;
+    uint64_t due = adapter_->nextDue();
+    if (opEndDue_ != 0) due = std::min(opEndDue_, due);
+    if (!cspi_->running()) return due;
+    // While the CSP/I sleeps in a waiting loop, its first step that does
+    // more.  Each step of the CSP/S takes one instruction's time or longer.
+    const uint64_t quiet = changed_ ? 0 : cspi_->core().quietSteps();
+    if (quiet == 0) return 0;
+    constexpr uint64_t kFar = uint64_t{1} << 48;
+    return quiet >= kFar ? due : std::min(due, hostClock() + (quiet + 1) * kCspTenthNanosPerInstruction);
+}
+
+// The CSP/I slept through them.
+void BusCoupler::passSteps(uint64_t steps)
+{
+    if (!cspi_->running()) return;
+    cspi_->core().passSteps(steps);
+    adapter_->noteTime(adapterTime());
 }
 
 void BusCoupler::noteTime(uint64_t clockTime)
@@ -456,6 +492,8 @@ void BusCoupler::noteTime(uint64_t clockTime)
 bool BusCoupler::transfer(bool toHost, uint16_t count, uint8_t tag, uint8_t countHigh, bool lowByteStart,
                           uint16_t cspiAddress, bool cspiStarted)
 {
+    if (host_.settle) host_.settle();
+    cspi_->core().settle();
     CspState& s = *host_.state;
     // Nothing moves while the CSP/S is on its machine-check level.
     if (s.level == CspLevel::MachineCheck) return false;
@@ -585,9 +623,10 @@ void BusCoupler::startCspi()
 // ---- the CSP/S's commands ------------------------------------------------------
 
 // Every command ends with followLines(), whichever way it returns, and may
-// have changed what the CSP/I's cards show.
+// have changed what the CSP/I's cards show.  A CSP/I that sleeps in a waiting
+// loop settles before it: the command can change what the loop senses.
 struct BusCoupler::LinesAfter {
-    explicit LinesAfter(BusCoupler& bc) : bc_(bc) {}
+    explicit LinesAfter(BusCoupler& bc) : bc_(bc) { bc_.cspi_->core().settle(); }
     ~LinesAfter()
     {
         bc_.followLines();

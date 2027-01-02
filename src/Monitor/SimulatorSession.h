@@ -320,6 +320,10 @@ private:
     void getTerminalConfiguration();
     void showTerminals();
     void signalConstructedMachine();
+    // An installation begins (1) or ends (-1): until it ends its machines
+    // run at full speed, idle or not.
+    void installing(int change);
+    int installing_ = 0;
     void reconcileListeners();
     // Whether the backend is what the definition asks of the station.
     bool backendFits(const configuration::StationConfig& s, host::StationBackend* backend) const;

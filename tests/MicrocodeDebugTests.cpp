@@ -42,6 +42,7 @@
 #include <mz_zip_rw.h>
 
 #include "Configuration/EmulatorConfig.h"
+#include "Machine/IdleWatch.h"
 #include "Machine/Machine.h"
 #include "Machine/TwinaxPrinterHost.h"
 #include "Monitor/CommandRegistry.h"
@@ -1727,4 +1728,102 @@ TEST_CASE("panic: a dump of the microcode CSP holds its state, control storage a
     mz_zip_reader_delete(&zip);
     std::error_code ec;
     fs::remove(path, ec);
+}
+
+// ---- an idle machine rests (docs/hardware-csp.md section 22) ------------------
+
+TEST_CASE("csp idle: only a long wait is idle, and an event breaks it for a second")
+{
+    using machine::IdleWatch;
+    constexpr uint64_t kSecond = IdleWatch::kSecond;
+    IdleWatch w(5 * kSecond);
+    for (uint64_t t = 5; t < 35; ++t) {
+        w.ran(true, t * kSecond);
+        CHECK_FALSE(w.idle(t * kSecond));
+    }
+    w.ran(true, 35 * kSecond);
+    CHECK(w.idle(35 * kSecond));
+    w.event(35 * kSecond);
+    CHECK_FALSE(w.idle(35 * kSecond));
+    w.ran(true, 36 * kSecond);
+    CHECK(w.idle(36 * kSecond));
+    // The guest does something: the whole wait again.
+    w.ran(false, 37 * kSecond);
+    w.ran(true, 66 * kSecond);
+    CHECK_FALSE(w.idle(66 * kSecond));
+    w.ran(true, 67 * kSecond);
+    CHECK(w.idle(67 * kSecond));
+    // Guest time begins again.
+    w.ran(true, kSecond);
+    CHECK_FALSE(w.idle(kSecond));
+}
+
+TEST_CASE("csp idle: the CSP's short housekeeping is no work, a longer run of it is")
+{
+    using machine::IdleWatch;
+    constexpr uint64_t kSecond = IdleWatch::kSecond;
+    constexpr uint64_t kRun = kSecond / 80;
+    IdleWatch w(0);
+    for (uint64_t t = 1; t <= 45; ++t) {
+        if (t % 15 == 0) {
+            w.chore(t * kSecond);
+            w.chore(t * kSecond + kRun);
+        }
+        w.ran(true, t * kSecond + 2 * kRun);
+    }
+    CHECK(w.idle(46 * kSecond));
+    for (uint64_t n = 0; n <= IdleWatch::kChores; ++n) w.chore(60 * kSecond + n * kRun);
+    CHECK_FALSE(w.idle(61 * kSecond));
+    CHECK(w.idle(91 * kSecond));
+}
+
+TEST_CASE("csp idle: an idle machine runs in real time, and what comes from outside is taken at once")
+{
+    using clock = std::chrono::steady_clock;
+    MicrocodeMachine mm(storeProgram());
+    const auto guestTime = [&mm] {
+        uint64_t t = 0;
+        mm.cli->runOnGuestThread([&] { t = mm.state().clockTime; });
+        return std::chrono::nanoseconds(t / 10);
+    };
+    mm.run({"start"});
+    CHECK(contains(mm.run({"wait", "idle", "60"}), "guest is idle"));
+    CHECK(guestTime() >= std::chrono::seconds(30));
+
+    // The question itself lets a second of guest time pass at full speed.
+    auto guest = guestTime();
+    auto host = clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    const auto rested = guestTime() - guest;
+    const auto passed = clock::now() - host;
+    CHECK(rested <= passed + std::chrono::milliseconds(1200));
+    CHECK(rested >= std::chrono::milliseconds(1000));
+
+    // An installation's machine runs on at full speed.
+    mm.cli->setRestsWhenIdle(false);
+    guest = guestTime();
+    host = clock::now();
+    while (guestTime() - guest < std::chrono::seconds(60) && clock::now() - host < std::chrono::seconds(50))
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(clock::now() - host < std::chrono::seconds(50));
+    CHECK(contains(mm.run({"stop"}), "stopped after"));
+}
+
+TEST_CASE("csp idle: a step runs at full speed however idle the guest is")
+{
+    MicrocodeMachine mm(storeProgram());
+    const auto begun = std::chrono::steady_clock::now();
+    mm.run({"step", "200000000"});   // 150 seconds of guest time
+    CHECK(mm.state().instructions == 200000000);
+    CHECK(std::chrono::steady_clock::now() - begun < std::chrono::seconds(100));
+}
+
+TEST_CASE("csp idle: a machine with every instruction running is never found idle")
+{
+    MicrocodeMachine mm(storeProgram());
+    mm.run({"step", "100000"});
+    CHECK(mm.csp().lastRunWaited());
+    mm.csp().setSkipWaiting(false);
+    mm.run({"step", "100000"});
+    CHECK_FALSE(mm.csp().lastRunWaited());
 }

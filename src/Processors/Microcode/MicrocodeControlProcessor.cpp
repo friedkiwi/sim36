@@ -272,8 +272,10 @@ void MicrocodeControlProcessor::configureAttachments()
     host.cycleSteal = bridge_.get();
     host.clock = control_.get();
     host.machineCheck = [this](uint8_t peb) { core_->machineCheck(peb); };
+    host.settle = [this] { core_->settle(); };
     auto coupler = std::make_unique<BusCoupler>(0xC0, host, &cabling_);
     CspCore& controllerCore = coupler->controller().core();
+    controllerCore.setSkipWaiting(skipWaiting_);
     wireDebug(controllerCore, fmt::format("{:02x}", coupler->address()));
     for (DebugMarks& m : marks)
         if (m.address == coupler->address()) {
@@ -762,6 +764,25 @@ void MicrocodeControlProcessor::traceReferenceCode(bool stopped)
     trace_.src("SRC {:04X} after {} CSP instructions", src, srcSince_);
 }
 
+void MicrocodeControlProcessor::setSkipWaiting(bool on)
+{
+    skipWaiting_ = on;
+    core_->setSkipWaiting(on);
+    for (BusCoupler* c : couplers_) c->controller().core().setSkipWaiting(on);
+}
+
+// Both processors of a 5362 wait most of the time.  While both sleep and the
+// MSP has nothing for the CSP, the steps up to the next event of a card or a
+// timer do nothing, and pass together.  An MSP that runs has its instruction
+// after each quantum.
+uint64_t MicrocodeControlProcessor::quietSteps(uint64_t instructionsLeft, bool mspRuns) const
+{
+    if (!core_->asleep() || bridge_->synchronisationPending() || bridge_->levelFiveOffered()) return 0;
+    if (!mspRuns) return bridge_->mspRunning() ? 0 : core_->quietSteps(instructionsLeft);
+    if (quantumRan_ >= kCspPerMspInstruction) return 0;
+    return core_->quietSteps(std::min<uint64_t>(instructionsLeft, kCspPerMspInstruction - quantumRan_));
+}
+
 uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
 {
     // The quantum and an MSP instruction due after it outlive the call: a
@@ -775,8 +796,25 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
     // counts steps, as the CSP's clock does.
     const uint64_t start = state_.instructions;
     uint64_t ran = 0;
+    uint64_t awake = 0;   // steps
     mspLastRun_ = 0;
+    lastRunWaited_ = false;
+    lastRunCspOnly_ = false;
     askCards();
+    // The processors sleep only in here: whatever looks at them or changes
+    // them between runs finds them awake and up to date.
+    struct Skipping {
+        Channel& channel;
+        std::vector<CspCore*> cores;
+        ~Skipping()
+        {
+            channel.bringUpCards();
+            for (CspCore* c : cores) c->stopSkipping();
+        }
+    } skipping{*channel_, {}};
+    skipping.cores.push_back(core_.get());
+    for (BusCoupler* c : couplers_) skipping.cores.push_back(&c->controller().core());
+    for (CspCore* c : skipping.cores) c->startSkipping();
     while (ran < limit) {
         if (mspStepFirst_) {
             // Resuming from an MSP breakpoint: the MSP's instruction there.
@@ -797,14 +835,17 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             // A change of a level's request, the 8-ms timer's included, is a
             // point where the CSP and the MSP synchronise.
             const unsigned requests = state_.levelRequests();
-            const bool stepped = core_->step();
+            const uint64_t quiet = quietSteps(limit - ran, mspRuns);
+            if (quiet > 1) core_->passSteps(quiet);
+            const bool stepped = quiet > 1 || core_->step();
             ran = state_.instructions - start;
             if (!stepped) {
                 cspStopped = true;
                 break;
             }
+            if (!core_->asleep()) ++awake;
             traceReferenceCode(false);
-            ++quantumRan_;
+            quantumRan_ += quiet > 1 ? quiet : 1;
             bool controllerStopped = false;
             for (BusCoupler* c : couplers_) controllerStopped |= c->controller().state().stop != CspStop::None;
             if (controllerStopped && controllerDebugStop()) {
@@ -824,6 +865,11 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             mspDue_ = mspRuns;
         }
     }
+    const auto& cards = channel_->attachments();
+    const bool alone = ran != 0 && mspLastRun_ == 0 && !bridge_->mspRunning() && state_.stop == CspStop::None &&
+                       std::none_of(cards.begin(), cards.end(), [](const auto& c) { return c->working(); });
+    lastRunWaited_ = alone && awake <= ran / 4;
+    lastRunCspOnly_ = alone && !lastRunWaited_;
     return ran;
 }
 

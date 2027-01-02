@@ -103,11 +103,16 @@ A `*` marks a step whose processor time varied by more than 5%.
 
 Things to know when you read them:
 
-- **The microcode CSP never idles.** Its wait loop is microcode too, so the
-  emulator always uses one whole processor, and elapsed and processor time are
-  the same. The `idle` step is a fixed time; look at its instructions a
-  second. Time the script spends waiting counts as processor time there. The
-  script waits until the console has been still for 50 ms before it goes on.
+- **The microcode CSP rests only after a while.** Its wait loop is microcode
+  too. The emulator runs it at full speed until the guest has waited for 30
+  seconds of guest time, which takes some tenths of a second, and then in real
+  time (`docs/hardware-csp.md`, section 22). So within a step elapsed and
+  processor time are about the same, and time the script spends waiting counts
+  as processor time. The `idle` step starts once the machine rests: look at its
+  processor time, as on `as36`. Up to 0.6.1 the microcode CSP never rested:
+  the step took one whole processor, and only its instructions a second said
+  something. The script waits until the console has been still for 50 ms before
+  it goes on.
 - **On `as36` up to 0.6.1 SSP's later jobs are slower than its first ones**,
   because the system queue space fills up. The JSON has
   every pass (`cpu_each_pass`). Compare results with the same `--passes` and

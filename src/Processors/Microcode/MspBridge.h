@@ -90,6 +90,14 @@ public:
             s_.instructions >= levelFiveDue_)
             s_.request[5] = true;
     }
+    // Whether that sampling has anything to do: with the gates as they are it
+    // is called for nothing until the MSP raises its request.
+    bool levelFiveOffered() const
+    {
+        return s_.externalIl5Enabled && s_.il5InterruptEnabled && hw_.levelFiveRequest();
+    }
+    // What takeSynchronisation() would answer.
+    bool synchronisationPending() const { return sync_; }
     // True once since the last call if the CSP touched the MSP (a register,
     // a run control, a main storage byte) or the MSP raised level 5: the
     // points where the two processors synchronise and the run loop ends a

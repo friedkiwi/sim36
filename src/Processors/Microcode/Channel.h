@@ -76,8 +76,8 @@ public:
     // due (a device completing, a controller processor's instructions).
     // Called before an interrupt sample, but only when the card is due
     // (nextDue) or the channel asks every card (Channel::askAll).  The count
-    // leaves out the samples in between, so a card that works by it has to
-    // be due at each one.
+    // is that of the samples since the last call; the card said that it had
+    // nothing to do at all but the last of them.
     virtual void advance(uint64_t clockTime, uint64_t cspInstructions)
     {
         (void)clockTime;
@@ -88,9 +88,23 @@ public:
     // change by themselves.  0 is always, kNever not without I/O.
     static constexpr uint64_t kNever = ~uint64_t{0};
     virtual uint64_t nextDue() const { return 0; }
+    // Whether an operation the guest started is under way.  A machine with
+    // one is not idle.
+    virtual bool working() const { return nextDue() != kNever; }
     // The guest time the card was not told of while it was not due.  Called
     // before it is saved; nothing falls due here.
     virtual void noteTime(uint64_t clockTime) { (void)clockTime; }
+    // `steps` samples have gone by while the card was not due.  Called before
+    // an I/O to it, before it is saved and at the end of a run, for a card
+    // that counts them.
+    virtual void passSteps(uint64_t steps) { (void)steps; }
+    // CspIoPort's, for a device the card answers.
+    virtual bool steadySense(uint8_t m, uint8_t& value) const
+    {
+        (void)m;
+        (void)value;
+        return false;
+    }
     // The card's interrupt lines that are up, bit k for level k (1-4).  A
     // line is a level computed from the card's state; it sets the level's
     // request latch at each sample while it is up (TM-10).
@@ -124,6 +138,7 @@ public:
     uint8_t senseInterruptLevelStatus(uint8_t interruptAddress) override;
     bool ioCondition(uint8_t device, uint8_t m) override;
     void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) override;
+    bool steadySense(uint8_t device, uint8_t m, uint8_t& value) override;
     CspSensed ioSenseDetail(uint8_t device, uint8_t m) override;
     CspSensed ioControlSenseDetail(uint8_t device, uint8_t m) override;
 
@@ -150,14 +165,16 @@ public:
     void advance(uint64_t instructions)
     {
         told_ = s_.clockTime;
+        steps_ += instructions;
         if (told_ >= nextDue_)
-            askCards(instructions);
+            askCards();
         else
             s_.request |= lines_;
     }
     // Ask every card at the next advance, due or not.  The channel does it
-    // itself around each I/O; anything else that changes a card from outside
-    // (the host's media, the other side of a bus coupler) has to call it.
+    // itself around each I/O; anything else that changes a card, or what a
+    // card said its due time by, from outside (the host's media, the other
+    // side of a bus coupler, the level 5 enables) has to call it.
     void askAll()
     {
         askAll_ = true;
@@ -167,6 +184,19 @@ public:
     // does no more than set the latches of the lines in interruptLines().
     uint64_t nextDue() const { return nextDue_; }
     uint8_t interruptLines() const { return static_cast<uint8_t>(lines_.to_ulong()); }
+    // How many calls of advance(1) would only move the time, and that many
+    // in one (CspProcessorPort).
+    uint64_t quietSteps() const
+    {
+        return askAll_ || lines_.any() ? 0 : cspStepsBefore(nextDue_, s_.clockTime);
+    }
+    void passSteps(uint64_t steps)
+    {
+        told_ = s_.clockTime;
+        steps_ += steps;
+    }
+    // Tell every card of the samples it was not asked at.
+    void bringUpCards();
     // The guest time at the last advance.  CspState::clockTime can be later:
     // an instruction's main storage access moves it on.
     uint64_t told() const { return told_; }
@@ -177,13 +207,24 @@ public:
     void setMachineCheckSink(std::function<void(uint8_t pebBits)> sink) { sink_ = std::move(sink); }
 
 private:
-    void askCards(uint64_t instructions);
+    void askCards();
+    void bringUp(std::size_t card)
+    {
+        const uint64_t missed = steps_ - asked_[card].steps;
+        if (missed == 0) return;
+        asked_[card].steps = steps_;
+        cards_[card]->passSteps(missed);
+    }
+    // A card is about to use the CSP's registers or control storage.
+    void settleCore() const;
     // Run `io` on the card at `device`; false when none answers.
     template <typename Io>
     bool withCard(uint8_t device, const Io& io)
     {
-        for (auto& c : cards_) {
+        for (std::size_t i = 0; i < cards_.size(); ++i) {
+            const std::unique_ptr<CspAttachment>& c = cards_[i];
             if (!c->answers(device)) continue;
+            bringUp(i);
             // Before it too: a start of a controller processor advances the
             // channel inside the I/O.
             askAll();
@@ -201,8 +242,8 @@ private:
     // CspChannelHost
     uint64_t clockTime() const override { return s_.clockTime; }
     void resetInterruptRequest(int level) override;
-    uint16_t lsr(uint8_t address) const override { return s_.lsr[address & 0x3F]; }
-    void setLsr(uint8_t address, uint16_t value) override { s_.lsr[address & 0x3F] = value; }
+    uint16_t lsr(uint8_t address) const override;
+    void setLsr(uint8_t address, uint16_t value) override;
     bool cycleStealControl(uint16_t address, bool write, uint16_t& word) override;
     bool cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uint8_t& value) override;
     void channelLoad(uint8_t m, uint8_t value);
@@ -214,6 +255,7 @@ private:
     // What each card answered when it was last asked, by its place in cards_.
     struct Asked {
         uint64_t due = 0;
+        uint64_t steps = 0;   // steps_ then
         std::bitset<6> lines;
     };
     std::vector<Asked> asked_;
@@ -221,6 +263,7 @@ private:
     std::bitset<6> lines_;      // every card's lines
     bool askAll_ = true;
     uint64_t told_ = 0;
+    uint64_t steps_ = 0;        // the samples so far
     CspCore* core_ = nullptr;
     std::function<void(uint8_t)> sink_;
     ControlStore* controlStore_ = nullptr;

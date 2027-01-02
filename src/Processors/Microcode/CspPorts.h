@@ -90,6 +90,18 @@ public:
     // toStorage: the device supplies `value`; else it takes `value`.
     virtual void ioStorage(uint8_t device, uint8_t m, bool toStorage, uint8_t& value) = 0;
 
+    // Whether IOS m to this device has no effect, and its answer, `value`,
+    // stays the same until the device settles the core first
+    // (CspCore::settle).  Only such a sense can be in a loop the core sleeps
+    // through.
+    virtual bool steadySense(uint8_t device, uint8_t m, uint8_t& value)
+    {
+        (void)device;
+        (void)m;
+        (void)value;
+        return false;
+    }
+
     // The same senses with the word, no-data and parity answers.
     virtual CspSensed ioSenseDetail(uint8_t device, uint8_t m)
     {
@@ -127,6 +139,11 @@ public:
     // requests, so the 8-ms timer and the I/O clocks advance with the
     // instruction count and a request they raise is seen at that sample.
     virtual void advance(uint64_t instructions) { (void)instructions; }
+    // How many calls of advance(1) from now on would only move the time: no
+    // request goes up, no attachment has anything to do.
+    virtual uint64_t quietSteps() const { return 0; }
+    // That many calls in one.
+    virtual void passSteps(uint64_t steps) { (void)steps; }
 };
 
 // One executed instruction, as the cross-check compares it.

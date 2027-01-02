@@ -109,18 +109,25 @@ void checkpointOf(CspArchive& a, FixedDiskStore& s)
 
 // ---- the processor ---------------------------------------------------------------
 
+void ControlStore::Words::checkpoint(CspArchive& a)
+{
+    if (a.loading() && listener != nullptr) listener->replacing();
+    a.io(words_);
+    a.io(badParity_);
+}
+
 void ControlStore::checkpoint(CspArchive& a)
 {
     a.section("control storage");
     a.expect(installed_, "installed control storage");
-    a.io(words_);
-    a.io(badParity_);
+    words_.checkpoint(a);
     if (a.loading() && words_.size() < installed_) a.fail("control storage words missing");
 }
 
 void CspCore::checkpoint(CspArchive& a)
 {
     a.section("csp core");
+    settle();
     a.io(prefix_.active);
     a.io(prefix_.controlStorage);
     a.io(prefix_.ea);
@@ -193,6 +200,7 @@ void Channel::checkpoint(CspArchive& a)
         askAll();
     } else {
         // A card that was not due has not been told the time.
+        bringUpCards();
         for (auto& card : cards_) card->noteTime(told_);
     }
     for (auto& card : cards_) card->checkpoint(a);
@@ -515,6 +523,7 @@ void BusCoupler::checkpoint(CspArchive& a)
 void ControllerProcessor::checkpoint(CspArchive& a)
 {
     a.section("controller processor");
+    core_->settle();   // the steps slept through are not in the record
     a.io(state_);
     cs_.checkpoint(a);
     a.io(msp_.scratch);
@@ -643,6 +652,7 @@ void MicrocodeControlProcessor::restoreCheckpoint(const std::vector<uint8_t>& re
 void MicrocodeControlProcessor::checkpoint(CspArchive& a)
 {
     a.section("microcode csp machine");
+    core_->settle();   // the steps slept through are not in the record
     std::string model = family_.model;
     a.io(model);
     if (model != family_.model) a.fail("the record is a " + model + "'s, this machine a " + family_.model);

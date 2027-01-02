@@ -164,6 +164,12 @@ struct CspState {
 // loop reads one tick too many.
 constexpr uint64_t kCspTenthNanosPerInstruction = 7499;
 
+// How many steps of one instruction's time end before `due`.
+constexpr uint64_t cspStepsBefore(uint64_t due, uint64_t now)
+{
+    return due <= now ? 0 : (due - now - 1) / kCspTenthNanosPerInstruction;
+}
+
 // The extra guest time of a CSP main storage load or store (LM, STM, LMH,
 // STMH): one more CSP cycle (section 18.4).
 constexpr uint64_t kCspMainStorageExtraTenthNanos = kCspTenthNanosPerInstruction;

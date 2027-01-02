@@ -1,5 +1,7 @@
 #include "Processors/Microcode/CspProcessorControl.h"
 
+#include <algorithm>
+
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/MspBridge.h"
 #include "Processors/Microcode/ServiceProcessor.h"
@@ -208,11 +210,17 @@ void CspProcessorControl::subCodeLoad(uint8_t m, uint8_t sub)
     case 0xD:
         switch (sub) {
         case 0x0: CspInterruptControls::disableIl5Interrupt(s_); return;
-        case 0x1: CspInterruptControls::enableIl5Interrupt(s_); return;
+        case 0x1:
+            CspInterruptControls::enableIl5Interrupt(s_);
+            if (channel_ != nullptr) channel_->askAll();
+            return;
         case 0x2: CspInterruptControls::resetIl5Request(s_); return;
         case 0x3: CspInterruptControls::setIl5Request(s_); return;
         case 0x4: CspInterruptControls::disableExternalIl5(s_); return;
-        case 0x5: CspInterruptControls::enableExternalIl5(s_); return;
+        case 0x5:
+            CspInterruptControls::enableExternalIl5(s_);
+            if (channel_ != nullptr) channel_->askAll();
+            return;
         case 0x6: CspInterruptControls::resetCspIl5Latch(s_); return;
         case 0x7: CspInterruptControls::setCspIl5Latch(s_); return;
         case 0x8: s_.bankAddress = false; return;
@@ -353,6 +361,21 @@ void CspProcessorControl::advance(uint64_t instructions)
     // P-24: the CSP IL5 latch, sampled while the IL5 interrupt is enabled.
     if (s_.cspIl5Latch && s_.il5InterruptEnabled) s_.request[5] = true;
     if (channel_ != nullptr) channel_->advance(instructions);
+}
+
+// What advance() looks at: the timer, the CSP IL5 latch and the channel.
+uint64_t CspProcessorControl::quietSteps() const
+{
+    if (s_.cspIl5Latch && s_.il5InterruptEnabled) return 0;
+    const uint64_t steps = s_.timerEnabled ? cspStepsBefore(s_.timerDueAt, s_.clockTime) : ~uint64_t{0};
+    return steps == 0 || channel_ == nullptr ? steps : std::min(steps, channel_->quietSteps());
+}
+
+void CspProcessorControl::passSteps(uint64_t steps)
+{
+    s_.clockTime += steps * kCspTenthNanosPerInstruction;
+    s_.ioClocks = CspInterruptControls::ioClocks(s_);
+    if (channel_ != nullptr) channel_->passSteps(steps);
 }
 
 }  // namespace sim36::processors::microcode

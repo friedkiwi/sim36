@@ -22,10 +22,11 @@ void Channel::attach(std::unique_ptr<CspAttachment> card)
     card->connect(*this);
     cards_.push_back(std::move(card));
     asked_.emplace_back();
+    asked_.back().steps = steps_;
     askAll();
 }
 
-void Channel::askCards(uint64_t instructions)
+void Channel::askCards()
 {
     const bool all = askAll_;
     askAll_ = false;
@@ -35,7 +36,9 @@ void Channel::askCards(uint64_t instructions)
         Asked& a = asked_[i];
         if (all || told_ >= a.due) {
             CspAttachment& c = *cards_[i];
-            c.advance(told_, instructions);
+            const uint64_t steps = steps_ - a.steps;
+            a.steps = steps_;
+            c.advance(told_, steps);
             a.lines = c.interruptLines();
             a.due = c.nextDue();
         }
@@ -50,6 +53,28 @@ void Channel::askCards(uint64_t instructions)
     nextDue_ = askAll_ ? 0 : next;
 }
 
+void Channel::bringUpCards()
+{
+    for (std::size_t i = 0; i < cards_.size(); ++i) bringUp(i);
+}
+
+void Channel::settleCore() const
+{
+    if (core_ != nullptr) core_->settle();
+}
+
+uint16_t Channel::lsr(uint8_t address) const
+{
+    settleCore();
+    return s_.lsr[address & 0x3F];
+}
+
+void Channel::setLsr(uint8_t address, uint16_t value)
+{
+    if (core_ != nullptr) core_->disturb();
+    s_.lsr[address & 0x3F] = value;
+}
+
 void Channel::resetInterruptRequest(int level)
 {
     if (level >= 1 && level <= 4) s_.request[level] = false;
@@ -58,6 +83,7 @@ void Channel::resetInterruptRequest(int level)
 bool Channel::cycleStealControl(uint16_t address, bool write, uint16_t& word)
 {
     if (controlStore_ == nullptr || !controlStore_->installed(address)) return false;
+    settleCore();
     if (write)
         controlStore_->setWord(address, word);
     else
@@ -72,6 +98,7 @@ bool Channel::cycleStealMain(uint16_t address, uint8_t atrGroup, bool write, uin
 
 void Channel::machineCheck(uint8_t pebBits)
 {
+    settleCore();   // a loop may sense the PEB
     s_.processorErrorByte |= pebBits;
     if (sink_)
         sink_(pebBits);
@@ -144,12 +171,18 @@ void Channel::channelLoad(uint8_t m, uint8_t value)
     case 0x1: CspInterruptControls::disableIl5Interrupt(s_); return;
     case 0x2: CspInterruptControls::resetIl5Request(s_); return;
     case 0x3: CspInterruptControls::resetTimerInterrupt(s_); return;
-    case 0x4: CspInterruptControls::enableIl5Interrupt(s_); return;
+    case 0x4:
+        CspInterruptControls::enableIl5Interrupt(s_);
+        askAll();
+        return;
     case 0x5: CspInterruptControls::disableTimer(s_); return;
     case 0x6: CspInterruptControls::loadTimerLevel(s_, value); return;
     case 0x7: CspInterruptControls::setIl5Request(s_); return;
     case 0x8: CspInterruptControls::disableExternalIl5(s_); return;
-    case 0x9: CspInterruptControls::enableExternalIl5(s_); return;
+    case 0x9:
+        CspInterruptControls::enableExternalIl5(s_);
+        askAll();
+        return;
     default: return;   // no other I/O load is defined at the channel
     }
 }
@@ -194,6 +227,13 @@ uint8_t Channel::ioSense(uint8_t device, uint8_t m) { return static_cast<uint8_t
 uint8_t Channel::ioControlSense(uint8_t device, uint8_t m)
 {
     return static_cast<uint8_t>(ioControlSenseDetail(device, m).value);
+}
+
+bool Channel::steadySense(uint8_t device, uint8_t m, uint8_t& value)
+{
+    for (const auto& c : cards_)
+        if (c->answers(device)) return c->steadySense(m, value);
+    return false;
 }
 
 CspSensed Channel::ioSenseDetail(uint8_t device, uint8_t m)

@@ -2,6 +2,7 @@
 
 #include "Processors/Microcode/CspTrace.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include <fmt/format.h>
@@ -30,19 +31,24 @@ std::string hex4(uint16_t v)
 CspCore::CspCore(CspState& state, ControlStore& cs, const CspFamily& family, CspMspPort& msp, CspIoPort& io,
                  CspProcessorPort& processor)
     : s_(state), cs_(cs), family_(family), decoder_(CspDecodeTable::instance()), msp_(msp), io_(io),
-      processor_(processor), regs_(state, family)
+      processor_(processor), regs_(state, family), loop_(state, cs, family, io)
 {
     // Only a watched store reaches the hook.  The CSP runs on: the store is
     // reported, as the MSP's watch reports a write.
     cs_.setWatchHook([this](uint16_t address, uint16_t before, uint16_t after) {
         if (onWatchStore) onWatchStore(address, before, after, executing_ ? executingAddress_ : regs_.marValue());
     });
+    cs_.setListener(this);
 }
+
+CspCore::~CspCore() { cs_.setListener(nullptr); }
 
 // ---- reset (02 §11) ----------------------------------------------------------
 
 void CspCore::reset()
 {
+    settle();
+    loop_.forget();
     s_.level = CspLevel::Main;
     s_.interruptedLevel = CspLevel::Main;
     s_.returnLevel.fill(CspLevel::Main);
@@ -86,10 +92,20 @@ void CspCore::reset()
 
 bool CspCore::step()
 {
+    if (asleep_) return stepAsleep();
     if (s_.stop != CspStop::None) return resumeStep();
+    if (skipping_ && s_.level == CspLevel::Main && loop_.ready()) {
+        asleep_ = true;
+        return stepAsleep();
+    }
     // Guest time first, so a timer request it raises is seen at this
     // sample: tick, sample, enter a level, execute.
     processor_.advance(1);
+    return stepTicked();
+}
+
+bool CspCore::stepTicked()
+{
     // A machine check raised from outside since the last instruction.
     if (s_.machineCheckPending || s_.machineCheckSetRequest) {
         takeMachineCheck(regs_.marValue());
@@ -97,6 +113,94 @@ bool CspCore::step()
     }
     sampleInterrupts();
     return executeNext(false);
+}
+
+// ---- waiting loops -------------------------------------------------------------
+
+// A step of the loop.  The tick can wake the core by itself: a card that falls
+// due uses the CSP's registers or storage, before this step's instruction.
+bool CspCore::stepAsleep()
+{
+    if (s_.stop != CspStop::None) {   // from outside, since the last step
+        catchUp();
+        return resumeStep();
+    }
+    processor_.advance(1);
+    if (asleep_) {
+        const bool interrupt = loop_.takesInterrupt() && s_.levelRequests() != 0;
+        if (!interrupt && !s_.machineCheckPending && !s_.machineCheckSetRequest && s_.stop == CspStop::None) {
+            s_.instructions += loop_.pass();
+            ++skippedSteps_;
+            return true;
+        }
+        catchUp();
+    }
+    return stepTicked();
+}
+
+// Run the steps since the registers were last right.  Their time has passed
+// and they are counted, and nothing outside sees them: each instruction was
+// noted as one that only reads and writes the level's own registers and
+// control storage.  Of the interrupt sampling between them only the late
+// enable leaves a mark.
+void CspCore::catchUp()
+{
+    asleep_ = false;
+    catchingUp_ = true;
+    const uint64_t count = s_.instructions;
+    for (std::size_t n = loop_.stepsSinceHome(); n > 0; --n) {
+        if (s_.interruptsEnabled) s_.enablePending = false;
+        uint16_t address = regs_.marValue();
+        const CspInstruction in = fetch(address);
+        regs_.setMarValue(static_cast<uint16_t>(address + in.length));
+        execute(in, address, address);
+    }
+    s_.instructions = count;
+    catchingUp_ = false;
+    loop_.settled();
+}
+
+void CspCore::startSkipping()
+{
+    skipping_ = skipWaiting_ && !traced_ && breakpoints_.empty() && cs_.watches().empty();
+}
+
+void CspCore::stopSkipping()
+{
+    settle();
+    if (skipping_ && s_.level == CspLevel::Main) loop_.interrupted();
+    skipping_ = false;
+}
+
+uint64_t CspCore::quietSteps(uint64_t instructions) const
+{
+    if (!asleep_ || s_.stop != CspStop::None || s_.machineCheckPending || s_.machineCheckSetRequest ||
+        s_.levelRequests() != 0)
+        return 0;
+    return std::min(loop_.stepsWithin(instructions), processor_.quietSteps());
+}
+
+void CspCore::passSteps(uint64_t steps)
+{
+    if (!asleep_) {   // nobody asks for it, and only the steps themselves are right
+        while (steps-- > 0) step();
+        return;
+    }
+    processor_.passSteps(steps);
+    s_.instructions += loop_.pass(steps);
+    skippedSteps_ += steps;
+}
+
+void CspCore::storing(uint16_t address, uint16_t value, bool badParity)
+{
+    if (catchingUp_) return;
+    if (loop_.storing(address, value, badParity, noted_)) settle();
+}
+
+void CspCore::replacing()
+{
+    settle();
+    loop_.forget();
 }
 
 // A stopped CSP runs nothing, unless the monitor resumes it from a
@@ -124,6 +228,7 @@ void CspCore::resume()
 
 void CspCore::stopForBreakpoint(const std::string& detail)
 {
+    settle();
     stopAt(CspStop::Breakpoint, regs_.marValue(), detail);
     stoppedBeforeInstruction_ = false;
     resumeRequested_ = false;
@@ -147,18 +252,11 @@ bool CspCore::executeNext(bool passBreakpoint)
                     return false;
         }
     }
-    const uint16_t word = cs_.word(address);
-    // An op 3 is a JIO after F,B (I-22): the word before it is BFAB, or
-    // processor control has latched F,B; the op 3 consumes the latch.
-    uint16_t previous = 0;
-    if ((word >> 12) == 0x3) {
-        previous = s_.baseDisplacementDisabled ? CspInstructionSet::kDisableBaseDisplacement
-                                               : cs_.word(static_cast<uint16_t>(address - 1));
-        s_.baseDisplacementDisabled = false;
-    }
-    const CspInstruction in =
-        decoder_.decode(word, cs_.word(static_cast<uint16_t>(address + 1)), family_.convention, previous, false);
+    const CspInstruction in = fetch(address);
+    const uint16_t word = in.word;
     beginRecord(level, address, in);
+
+    noted_ = loop_.watching() && skipping_ && level == CspLevel::Main && loop_.note(in, address);
 
     // BEA3, IBM's usual error report, and undefined encodings stop the CSP
     // with the address (I-05, 01 §9); the instruction does not run.
@@ -182,6 +280,7 @@ bool CspCore::executeNext(bool passBreakpoint)
     executingAddress_ = address;
     const bool executed = execute(in, address, runningAt);
     executing_ = false;
+    noted_ = false;
     if (!executed) {
         regs_.setMarValue(address);
         stopAt(CspStop::UndefinedOperation, runningAt,
@@ -216,6 +315,7 @@ CspDebug& CspCore::debug()
 
 void CspCore::debugChanged()
 {
+    stopSkipping();
     debugActive_ = debug_ && debug_->active();
     updateTraced();
     ioObserved_ = debugActive_ && (debug_->ioTrace() || debug_->hasIoConditions());
@@ -302,6 +402,7 @@ uint64_t CspCore::run(uint64_t limit)
 
 void CspCore::machineCheck(uint8_t pebBits)
 {
+    settle();   // a loop may sense the PEB
     // With checks disabled the error is recorded but no machine-check level
     // is entered (P-35).
     s_.processorErrorByte |= pebBits;
@@ -320,6 +421,7 @@ void CspCore::stopAt(CspStop why, uint16_t address, const std::string& detail)
 void CspCore::enterLevel(CspLevel to)
 {
     if (to == s_.level) return;
+    if (skipping_ && s_.level == CspLevel::Main) loop_.interrupted();
     // Each level has its own condition latches (P-09a): switching level
     // switches latches.  A level entered for the first time starts with the
     // latches of the level it interrupts (ASSUMED in the research model).
