@@ -1418,36 +1418,33 @@ bool CommLines::service()
 bool CommLines::workPending() const
 {
     if (rung_->load()) return true;
-    const long long t = now();
-    for (const auto& [number, l] : lines_) {
+    for (const auto& [number, l] : lines_)
         if (l->carwReturned || l->carwReleaseReturned) return true;
-        const long long m = mlcaNextDeadline(*l);
-        if (m >= 0 && m <= t) return true;
-        for (const MlcaHeld& h : l->mlcaQueue)
-            if (h.due >= 0 && h.due <= t) return true;
-        for (const Pending& p : l->pending)
-            if (!p.waitsForever && p.deadline >= 0 && p.deadline <= t) return true;
-        if (l->silentUntil >= 0 && l->silentUntil <= t) return true;
-        for (const Pending& p : l->pending)
-            if (p.retryAt >= 0 && p.retryAt <= t) return true;
+    // The clock is read only for a line that waits for a time.
+    const long long next = nextDeadline();
+    return next >= 0 && next <= now();
+}
+
+long long CommLines::nextDeadline() const
+{
+    long long next = -1;
+    const auto consider = [&next](long long due) {
+        if (due >= 0 && (next < 0 || due < next)) next = due;
+    };
+    for (const auto& [number, l] : lines_) {
+        for (const Pending& p : l->pending) {
+            if (!p.waitsForever) consider(p.deadline);
+            consider(p.retryAt);
+        }
+        consider(l->silentUntil);
+        consider(mlcaNextDeadline(*l));   // its queue included
     }
-    return false;
+    return next;
 }
 
 int CommLines::millisecondsUntilNextTimer() const
 {
-    long long next = -1;
-    for (const auto& [number, l] : lines_) {
-        for (const Pending& p : l->pending)
-            if (!p.waitsForever && p.deadline >= 0 && (next < 0 || p.deadline < next)) next = p.deadline;
-        if (l->silentUntil >= 0 && (next < 0 || l->silentUntil < next)) next = l->silentUntil;
-        for (const Pending& p : l->pending)
-            if (p.retryAt >= 0 && (next < 0 || p.retryAt < next)) next = p.retryAt;
-        const long long m = mlcaNextDeadline(*l);
-        if (m >= 0 && (next < 0 || m < next)) next = m;
-        for (const MlcaHeld& h : l->mlcaQueue)
-            if (h.due >= 0 && (next < 0 || h.due < next)) next = h.due;
-    }
+    const long long next = nextDeadline();
     if (next < 0) return -1;
     const long long t = now();
     if (next <= t) return 0;

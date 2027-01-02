@@ -19,6 +19,7 @@
 #include "Host/StationBackend.h"
 #include "Host/StationMultiplexer.h"
 #include "Host/TwinaxCable.h"
+#include "Machine/HostWorkFlag.h"
 #include "Machine/MachineState.h"
 #include "Machine/RealTimePacer.h"
 #include "Machine/Scheduler.h"
@@ -121,6 +122,11 @@ public:
     // True when the doorbell has rung and the driver loop has not yet woken
     // to consume it: a parked guest is about to run.
     bool nativeEventPending();
+    // The same doorbell as a running guest sees it: rung since the run loop
+    // last took it.  Taken before the loop looks for host events; the parked
+    // loop's wait does not take it.
+    bool hostWorkPending() const { return hostWork_.pending(); }
+    bool takeHostWork() { return hostWork_.take(); }
 
     // Power-on order, as IBM performs it: the control processor comes up
     // first (stage A), then performs the main storage IPL (stage B).  The
@@ -184,6 +190,7 @@ private:
     std::mutex nativeEventGate_;
     std::condition_variable nativeEvent_;
     bool nativeEventSet_ = false;
+    HostWorkFlag hostWork_;
 
     // Owns the volume and any machine-created station backends.  Declared
     // before devices_, which borrows from it, so it is destroyed after; the
