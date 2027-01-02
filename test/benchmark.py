@@ -628,8 +628,8 @@ STEPS = [
     ("copy", "copy a file of %d records" % COPY_RECORDS, step_copy, undo_copy),
     ("library", "list the system library's state and load members, condense a library", step_library, None),
     ("print", "print %d records" % PRINT_RECORDS, step_print, None),
-    # Last: each BASIC job leaves the as36 system queue space more fragmented,
-    # which slows every step after it.
+    # Last: up to 0.6.1 each BASIC job leaves the as36 system queue space more
+    # fragmented, which slows every step after it.
     ("basic-run", "run a BASIC program: arithmetic, write and read %d records" % BASIC_RECORDS, step_basic_run, None),
 ]
 ALWAYS = ("ipl", "sign-on")
