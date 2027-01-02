@@ -156,8 +156,9 @@ def main():
         if not os.environ.get("STARTREK_SKIP_INSTALL"):
             display.type_at(22, 3, "BLDLIBR %s,5000,,,DISCFILE,TC,,,,REWIND" %
                             install_library)
+            entered = display.generation
             display.press("Enter")
-            display.wait_for_text("BLDLIBR procedure is running", timeout=120)
+            display.wait_until_shown("BLDLIBR procedure is running", entered, timeout=120)
             display.wait_for_text("Main System/36 help menu", timeout=600)
             library_ready = True
 
@@ -225,8 +226,9 @@ def main():
             mark = len(transcript)
             dismissed_output_queue = False
             display.type_at(22, 3, statement)
+            entered = display.generation
             display.press("Enter")
-            display.wait_for_text(running, timeout=120)
+            display.wait_until_shown(running, entered, timeout=120)
             deadline = time.monotonic() + timeout
             next_report = time.monotonic() + 30
             while True:
@@ -397,8 +399,9 @@ def main():
             display = sessions[1]
             display.type_at(22, 3, "BLDLIBR %s,5000,,,TRKLIB,TC,,,,REWIND" %
                             restore_library)
+            entered = display.generation
             display.press("Enter")
-            display.wait_for_text("BLDLIBR procedure is running", timeout=120)
+            display.wait_until_shown("BLDLIBR procedure is running", entered, timeout=120)
             display.wait_for_text("Main System/36 help menu", timeout=600)
 
             active_library = restore_library
