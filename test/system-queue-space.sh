@@ -175,10 +175,11 @@ check "07  a double free is heap error 514        " 'FF70 is already free; heap 
 # enqueues 0xFFF0 bytes at old-limit+16 and advances the heap's limit.
 check "06  allocation miss invokes native extension" 'emulator heap extension committed 010000..01FFFF'
 check "06  extension reserves its first 16 bytes  " 'assign 32768 -> 32768 bytes at guest 10010 from class 32768'
-check "    extended heap ownership remains valid  " 'system queue 2000..20000: 66576/122752 used'
+# The free of 100 bytes in step 6 gave back the whole 128-byte area.
+check "    extended heap ownership remains valid  " 'system queue 2000..20000: 66560/122752 used'
 check "    extended heap audit remains clean       " 'invariants OK'
 check "    snapshot preserves the dynamic limit   " 'snapshot: restored constructed machine'
-restored_extended=$(echo "$out" | grep -cF 'system queue 2000..20000: 66576/122752 used' || true)
+restored_extended=$(echo "$out" | grep -cF 'system queue 2000..20000: 66560/122752 used' || true)
 if [ "$restored_extended" -eq 2 ]; then
   echo "      restored free lists match extended heap PASS"; pass=$((pass + 1))
 else
