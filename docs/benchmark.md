@@ -111,4 +111,7 @@ Things to know when you read them:
 - **On `as36` SSP's later jobs are slower than its first ones.** The JSON has
   every pass (`cpu_each_pass`). Compare results with the same `--passes` and
   the same steps only; `--compare` warns when they differ.
+- The shortest steps on `as36` (`ipl`, `sign-on`, `copy`) vary by about 10%
+  between runs. To judge one of them, give it more passes:
+  `--steps copy --passes 10`.
 - `total, no idle` leaves the `idle` step out.
