@@ -45,6 +45,8 @@ public:
     // that modify neither instructions nor data.  SSP mutates shared data
     // without locks and relies on this.
     bool atPreemptionPoint() const { return atPreemptionPoint_; }
+    // The last instruction was a backward jump to itself.
+    bool atSelfLoop() const { return instructionOp_ == InstructionSet::kJumpBackwardOpcode && m_.msp.iar == instructionIar_; }
 
     // Read-only monitor observation immediately before instruction fetch.
     std::function<void(uint16_t)> onBeforeInstruction;

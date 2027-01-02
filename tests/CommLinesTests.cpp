@@ -399,6 +399,7 @@ TEST_CASE("svc44: a primary with nothing connected gets 21 after the IOP's retri
     CHECK(r.issue(r.request(0x4300, CommLines::kOpXid, 3, 1, 0xC1, 0x5000, 1)) == CommLines::Outcome::Retained);
     CHECK(r.issue(r.request(0x4400, CommLines::kOpTest, 3)) == CommLines::Outcome::Retained);
     CHECK(r.lines.millisecondsUntilNextTimer() == 24000);
+    CHECK(r.lines.timerRunning());
     r.now += 23 * kSecond;
     CHECK_FALSE(r.lines.workPending());
     CHECK(r.lines.millisecondsUntilNextTimer() == 1000);
@@ -1358,4 +1359,18 @@ TEST_CASE("svc44 over a link: after a partner's DISC the secondary is inactive u
     r.service();
     REQUIRE(r.posts.size() == posted + 2);
     CHECK(r.m.readByte(r.posts.back().second + 39) == 0x16);
+}
+
+TEST_CASE("comm lines: the clock is read only for a line that waits for a time")
+{
+    Rig r;
+    int reads = 0;
+    r.lines.setClock([&reads] {
+        reads++;
+        return 0LL;
+    });
+    CHECK_FALSE(r.lines.workPending());
+    CHECK_FALSE(r.lines.timerRunning());
+    CHECK(r.lines.millisecondsUntilNextTimer() == -1);
+    CHECK(reads == 0);
 }

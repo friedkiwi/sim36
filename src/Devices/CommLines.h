@@ -249,6 +249,8 @@ public:
     bool workPending() const;
     // -1 when no timer runs.
     int millisecondsUntilNextTimer() const;
+    // A line waits for a time, so workPending() can change on its own.
+    bool timerRunning() const { return nextDeadline() >= 0; }
 
     // `show comm`.
     std::string describe() const;
@@ -368,6 +370,8 @@ private:
     Line* line(int number);
     const Line* line(int number) const;
     long long now() const;
+    // The earliest time any line waits for; -1 for none.
+    long long nextDeadline() const;
 
     Outcome lineOpen(int iob, const std::function<bool(int, int&)>& resolve);
     int lineOpenProtocol(int iob) const;
