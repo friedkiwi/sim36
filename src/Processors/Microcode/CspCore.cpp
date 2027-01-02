@@ -336,6 +336,18 @@ void CspCore::enterLevel(CspLevel to)
     s_.level = to;
 }
 
+// Whether `level` is on the way back from the running level.  Only a
+// checkpoint of 0.6.0, which had the levels in the reverse order, has a level
+// of higher priority there: entering it again would lose its way back.
+bool CspCore::interrupted(CspLevel level) const
+{
+    for (CspLevel l = s_.level; isInterruptLevel(l);) {
+        l = s_.returnLevel[levelIndex(l)];
+        if (l == level) return true;
+    }
+    return false;
+}
+
 void CspCore::sampleInterrupts()
 {
     // Between instructions only (a prefix and its instruction are one
@@ -347,10 +359,12 @@ void CspCore::sampleInterrupts()
         s_.enablePending = false;
         return;
     }
-    for (int k = 5; k >= 1; --k) {
+    // Level 1 has the highest priority and level 5, the MSP's, the lowest
+    // (P-08).  A level is interrupted only by one of higher priority.
+    for (int k = 1; k <= 5; ++k) {
         const auto level = static_cast<CspLevel>(k);
-        if (level <= s_.level) return;   // only a higher level preempts (P-08)
-        if (s_.levelRequest(k)) {
+        if (isInterruptLevel(s_.level) && level >= s_.level) return;
+        if (s_.levelRequest(k) && !interrupted(level)) {
             s_.returnLevel[k] = s_.level;
             enterLevel(level);
             return;
@@ -376,8 +390,8 @@ void CspCore::endLevels()
 {
     // A level ends right after the instruction that reset its own request
     // and the CPU returns to the level it interrupted; a level on the way
-    // back whose request is gone ends too (P-10).  A higher request still
-    // pending is taken at the next sampling.
+    // back whose request is gone ends too (P-10).  A request of higher
+    // priority still pending is taken at the next sampling.
     while (isInterruptLevel(s_.level) && !s_.levelRequest(levelIndex(s_.level)))
         enterLevel(s_.returnLevel[levelIndex(s_.level)]);
 }

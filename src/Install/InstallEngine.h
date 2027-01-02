@@ -145,6 +145,9 @@ public:
 
     // How long a screen must stay unchanged before a step acts on it.
     static constexpr int kSettleMilliseconds = 300;
+    // The same on the microcode CSP.  Longer: SSP can lose the message that
+    // STOP SYSTEM has completed when it comes as the console's 4 s timer ends.
+    static constexpr int kMicrocodeSettleMilliseconds = 1500;
     // How long an unexpected message must stay unchanged before it ends the
     // installation, and a reference code must stay up to count.  Longer: the
     // microcode CSP paints a message a row at a time and flips through codes.
@@ -214,7 +217,8 @@ private:
     void typeAtCursor(const std::string& text, bool invited = false);
     void selectPrograms(const Step& s);
     void noteInstalled(const std::string& text);
-    ScreenSnapshot settledScreen(int milliseconds = kSettleMilliseconds);
+    ScreenSnapshot settledScreen();
+    ScreenSnapshot settledScreen(int milliseconds);
     std::string expand(const std::string& value) const;
     std::string describe(const Step& s) const;
 

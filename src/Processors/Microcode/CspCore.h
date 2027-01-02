@@ -146,6 +146,7 @@ private:
 
     // ---- levels -----------------------------------------------------------
     void enterLevel(CspLevel to);
+    bool interrupted(CspLevel level) const;
     void sampleInterrupts();
     void takeMachineCheck(uint16_t address);
     void endLevels();
