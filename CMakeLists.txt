@@ -481,6 +481,7 @@ add_executable(sim36_tests
     tests/CspIsaTests.cpp
     tests/MspBridgeTests.cpp
     tests/CspControlTests.cpp
+    tests/ChannelDueTimesTests.cpp
     tests/MicrocodeDebugTests.cpp
     tests/Mcs51Tests.cpp
     tests/PanelCardTests.cpp

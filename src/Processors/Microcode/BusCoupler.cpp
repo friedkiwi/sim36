@@ -60,7 +60,7 @@ int pacerBlock(int pacer)
 class LinedCard : public CspAttachment {
 public:
     void connect(CspChannelHost& host) override { host_ = &host; }
-    bool interruptLine(int level) const override { return ((lines() >> level) & 1) != 0; }
+    uint8_t interruptLines() const override { return lines(); }
 
 protected:
     virtual uint8_t lines() const = 0;
@@ -119,6 +119,7 @@ public:
         }
         levelFive();
         followLines();
+        bc_.changed_ = true;
     }
 
     uint8_t ioSense(uint8_t, uint8_t m) override
@@ -178,6 +179,7 @@ public:
         }
         levelFive();
         followLines();
+        bc_.changed_ = true;
     }
 
     uint8_t ioControlSense(uint8_t, uint8_t) override { return 0x00; }
@@ -203,6 +205,9 @@ public:
         levelFive();
         followLines();
     }
+    // A request that is up goes on trying level 5, whose enables the CSP/I
+    // changes without an I/O to this card.
+    uint64_t nextDue() const override { return requestUp() ? 0 : kNever; }
 
     // The CSP/S's IOCL 6 80: the shared op end latch goes.
     void resetOpEnd()
@@ -279,12 +284,14 @@ public:
         sync();
         bc_.adapter_->ioLoad(bc_.cspiAsTwinax(), m, v);
         followLines();
+        bc_.changed_ = true;
     }
     uint8_t ioSense(uint8_t, uint8_t m) override
     {
         sync();
         const uint8_t v = bc_.adapter_->ioSense(m);
         followLines();
+        bc_.changed_ = true;
         return v;
     }
     void ioControlLoad(uint8_t, uint8_t m, uint8_t v) override
@@ -292,6 +299,7 @@ public:
         sync();
         bc_.adapter_->ioControlLoad(bc_.cspiAsTwinax(), m, v);
         followLines();
+        bc_.changed_ = true;
     }
     uint8_t ioControlSense(uint8_t, uint8_t) override { return 0x00; }
     bool ioCondition(uint8_t, uint8_t) override { return false; }
@@ -318,7 +326,9 @@ public:
     {
         sync();
         followLines();
+        bc_.changed_ = true;
     }
+    uint64_t nextDue() const override { return bc_.adapter_->nextDue(); }
 
 private:
     void sync() { bc_.adapter_->advanceTo(bc_.cspi_->state().clockTime); }
@@ -408,20 +418,37 @@ void BusCoupler::followLines()
 
 void BusCoupler::advance(uint64_t, uint64_t instructions)
 {
-    for (uint64_t i = 0; i < instructions; ++i) {
-        if (ahead_ > 0) {
-            --ahead_;
-            continue;
-        }
-        cspi_->step();
+    const uint64_t caughtUp = std::min(ahead_, instructions);
+    ahead_ -= caughtUp;
+    for (uint64_t i = caughtUp; i < instructions; ++i) cspi_->step();
+    const uint64_t now = adapterTime();
+    if (now >= adapter_->nextDue()) {
+        adapter_->advanceTo(now);
+        askAll();
+    } else {
+        adapter_->noteTime(now);
     }
-    adapter_->advanceTo(hostClock());
     if (opEndDue_ != 0 && hostClock() >= opEndDue_) {
         opEndDue_ = 0;
         conditions_ |= kOpEnd;
+        changed_ = true;
     }
+    if (!changed_) return;
+    changed_ = false;
     updateRequest();
     followLines();
+}
+
+uint64_t BusCoupler::nextDue() const
+{
+    if (ahead_ != 0 || cspi_->running() || cspi_->core().atDebugStop()) return 0;
+    const uint64_t due = adapter_->nextDue();
+    return opEndDue_ != 0 ? std::min(opEndDue_, due) : due;
+}
+
+void BusCoupler::noteTime(uint64_t clockTime)
+{
+    adapter_->noteTime(std::max(clockTime, cspi_->channel().told()));
 }
 
 // ---- cycle steal ---------------------------------------------------------------
@@ -557,10 +584,15 @@ void BusCoupler::startCspi()
 
 // ---- the CSP/S's commands ------------------------------------------------------
 
-// Every command ends with followLines(), whichever way it returns.
+// Every command ends with followLines(), whichever way it returns, and may
+// have changed what the CSP/I's cards show.
 struct BusCoupler::LinesAfter {
     explicit LinesAfter(BusCoupler& bc) : bc_(bc) {}
-    ~LinesAfter() { bc_.followLines(); }
+    ~LinesAfter()
+    {
+        bc_.followLines();
+        bc_.askAll();
+    }
     LinesAfter(const LinesAfter&) = delete;
     LinesAfter& operator=(const LinesAfter&) = delete;
     BusCoupler& bc_;
@@ -584,7 +616,7 @@ void BusCoupler::transparentCommand(int function, uint8_t m, uint8_t& value)
         value = 0;
         return;
     }
-    adapter_->advanceTo(hostClock());
+    adapter_->advanceTo(adapterTime());
     if (function == 0x0)
         adapter_->ioLoad(hostAsTwinax(), m, value);
     else if (function == 0x4)

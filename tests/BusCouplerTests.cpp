@@ -16,6 +16,7 @@
 #include "Processors/Microcode/BusCoupler.h"
 #include "Processors/Microcode/Channel.h"
 #include "Processors/Microcode/ControlStore.h"
+#include "Processors/Microcode/CspArchive.h"
 #include "Processors/Microcode/CspCore.h"
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspInstructionSet.h"
@@ -702,6 +703,134 @@ TEST_CASE("work station controller: IOCL 1 80 resets the adapter; a poll in flig
     CHECK(c.state().level == CspLevel::Main);
     CHECK_FALSE(c.state().request[3]);
     CHECK_FALSE(r.bc->adapter().level3Request());
+}
+
+namespace {
+
+// Two machines step together: one asks its cards when they are due, the
+// other, as `askAll` makes it, at every instruction.
+struct Pair {
+    Rig due, always;
+    FakeStation stations[2] = {FakeStation(0), FakeStation(0)};
+    Pair()
+    {
+        due.cabling.plug(0, 0, &stations[0]);
+        always.cabling.plug(0, 0, &stations[1]);
+        both([](Rig& r) { r.load(0, {branchTo(0x0000)}); });
+    }
+    template <typename Do>
+    void both(const Do& what)
+    {
+        what(due);
+        what(always);
+    }
+    void step()
+    {
+        always.bc->askAll();
+        always.channel.askAll();
+        both([](Rig& r) { r.core.step(); });
+    }
+    static std::vector<uint8_t> save(Rig& r)
+    {
+        CspArchive a;
+        r.channel.checkpoint(a);
+        return a.bytes();
+    }
+    bool same()
+    {
+        return due.s.request == always.s.request && due.s.clockTime == always.s.clockTime &&
+               due.cspi().state().request == always.cspi().state().request &&
+               due.bc->interruptLines() == always.bc->interruptLines() &&
+               due.bc->adapter().status1() == always.bc->adapter().status1() &&
+               due.bc->adapter().status2() == always.bc->adapter().status2() &&
+               due.bc->statusText() == always.bc->statusText();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("work station controller: cards asked when due show the CSP/S what cards asked every instruction do")
+{
+    // The CSP/I polls the station over and over: the adapter's op end, a few
+    // hundred instructions after each start, raises its level 4, and the
+    // CSP/I resets both.
+    Pair p;
+    p.both([](Rig& r) {
+        ControllerProcessor& c = r.cspi();
+        const CspRegisterFile regs(c.state(), c.family());
+        std::vector<uint16_t> blocks;
+        for (int i = 0; i < 500; ++i) blocks.insert(blocks.end(), {0x0080, 0x0110, 0xFFFF});
+        c.controlStore().load(0x1000, blocks);
+        c.state().lsr[regs.workRegister(CspLevel::L4, 6)] = 0x1000;
+        // Mask the 1-ms timer, enable level 4; then the loop.
+        std::vector<uint16_t> code = {li(0, false, 0xC0), li(1, false, 0x10), iol(0x6, 1), iocl(0x0, 1),
+                                      li(1, false, 0x02), iol(0x8, 1)};
+        code.insert(code.end(), 200, li(2, false, 0x00));
+        code.insert(code.end(), {iocl(0x1, 1), iocl(0x2, 1)});
+        code.insert(code.end(), 50, li(2, false, 0x00));
+        code.push_back(branchTo(0x0004));
+        c.controlStore().load(0, code);
+    });
+    SUBCASE("in transparent mode the adapter's requests are the coupler's line")
+    {
+        p.both([](Rig& r) {
+            r.l(0x1, 0xC8);
+            r.cl(0x5, 0x18);
+        });
+    }
+    SUBCASE("out of it they are not") {}
+    const bool transparent = p.due.bc->statusText().find("transparent") != std::string::npos;
+    // Released without a start, so it does not run ahead.
+    p.both([](Rig& r) { r.cspi().release(); });
+    int rises = 0;
+    bool up = false;
+    for (int i = 0; i < 20000; ++i) {
+        p.step();
+        if (i % 997 == 0) p.both([](Rig& r) { r.sense(0x3); });
+        CAPTURE(i);
+        REQUIRE(p.same());
+        const bool now = p.due.cspi().state().request[4];
+        if (now && !up) {
+            ++rises;
+            REQUIRE(Pair::save(p.due) == Pair::save(p.always));   // nothing in flight here
+        }
+        up = now;
+        // The CSP/I resets its request one instruction before the coupler's
+        // line has fallen or with it, never after.
+        if (transparent) CHECK(p.due.s.request[4] == (p.due.bc->interruptLines() != 0));
+    }
+    CHECK(rises > 50);
+}
+
+TEST_CASE("work station controller: a waiting CSP/I is not stepped; the adapter's timer and a paced op end still come")
+{
+    Pair p;
+    p.both([](Rig& r) {
+        r.cspi().controlStore().load(0, {kWait});
+        r.cl(0x1, 0x20);
+        r.l(0x6, 0x03);      // op end asks for an interrupt
+    });
+    for (int i = 0; i < 300; ++i) p.step();
+    CHECK(p.due.channel.nextDue() != 0);
+    // A paced block of 64 bytes: the op end comes later.
+    p.both([](Rig& r) {
+        r.l(0x0, 0x08);
+        r.l(0x4, 0x08);
+        r.l(0x5, 0x80);
+        r.cl(0x2, 0x40);
+    });
+    REQUIRE_FALSE(p.due.s.request[4]);
+    int opEnd = 0;
+    for (int i = 1; i <= 3000; ++i) {
+        p.step();
+        CAPTURE(i);
+        REQUIRE(p.same());
+        if (opEnd == 0 && p.due.s.request[4]) opEnd = i;
+    }
+    // 31 pauses of 6 us between 32 blocks of two bytes.
+    CHECK(opEnd == 31 * 6 * 10000 / static_cast<int>(kCspTenthNanosPerInstruction) + 1);
+    CHECK((p.due.bc->adapter().status2() & 0x10) == 0x10);   // the 1-ms timer
+    CHECK(Pair::save(p.due) == Pair::save(p.always));
 }
 
 TEST_CASE("work station controller: an answer is stored as its frames' data bytes; a short one is a length check with a time-out")

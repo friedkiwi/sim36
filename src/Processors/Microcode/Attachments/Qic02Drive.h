@@ -60,6 +60,8 @@ public:
 
     // Run the events due by `now`.
     void step(uint64_t now);
+    // When the first of them is due, or never.
+    uint64_t nextDue() const;
 
     // Drive to host.
     bool ready() const { return ready_; }

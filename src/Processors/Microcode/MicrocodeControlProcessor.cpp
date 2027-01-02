@@ -566,15 +566,6 @@ void MicrocodeControlProcessor::checkMspConditions(MspStopCause cause)
 
 // ---- the run loop ----------------------------------------------------------------
 
-// The request each level 1-5 sees, the 8-ms timer's latch included: a change
-// is a point where the CSP and the MSP synchronise.
-std::array<bool, 6> MicrocodeControlProcessor::pendingRequests() const
-{
-    std::array<bool, 6> r{};
-    for (int k = 1; k <= 5; ++k) r[k] = state_.levelRequest(k);
-    return r;
-}
-
 namespace {
 
 const char* stopName(CspStop stop)
@@ -692,6 +683,12 @@ bool MicrocodeControlProcessor::controllerDebugStop()
     return false;
 }
 
+void MicrocodeControlProcessor::askCards()
+{
+    channel_->askAll();
+    for (BusCoupler* c : couplers_) c->askAll();
+}
+
 uint64_t MicrocodeControlProcessor::run(uint64_t cspInstructions)
 {
     // `trace csp`: one line per CSP instruction (CspTrace.h has the format).
@@ -779,6 +776,7 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
     const uint64_t start = state_.instructions;
     uint64_t ran = 0;
     mspLastRun_ = 0;
+    askCards();
     while (ran < limit) {
         if (mspStepFirst_) {
             // Resuming from an MSP breakpoint: the MSP's instruction there.
@@ -796,7 +794,9 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
         bool quantumEnds = false;
         while (ran < limit) {
             bridge_->sampleLevelFive();
-            const std::array<bool, 6> requests = pendingRequests();
+            // A change of a level's request, the 8-ms timer's included, is a
+            // point where the CSP and the MSP synchronise.
+            const unsigned requests = state_.levelRequests();
             const bool stepped = core_->step();
             ran = state_.instructions - start;
             if (!stepped) {
@@ -805,11 +805,13 @@ uint64_t MicrocodeControlProcessor::runLoop(uint64_t limit, bool untilMspStarts)
             }
             traceReferenceCode(false);
             ++quantumRan_;
-            if (!couplers_.empty() && controllerDebugStop()) {
+            bool controllerStopped = false;
+            for (BusCoupler* c : couplers_) controllerStopped |= c->controller().state().stop != CspStop::None;
+            if (controllerStopped && controllerDebugStop()) {
                 cspStopped = true;
                 break;
             }
-            quantumEnds = bridge_->takeSynchronisation() || pendingRequests() != requests ||
+            quantumEnds = bridge_->takeSynchronisation() || state_.levelRequests() != requests ||
                           (mspRuns ? quantumRan_ >= kCspPerMspInstruction : bridge_->mspRunning());
             if (quantumEnds) break;
         }

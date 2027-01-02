@@ -11,6 +11,7 @@
 // core passed it.
 #pragma once
 
+#include <bitset>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -73,21 +74,28 @@ public:
     // Guest time moved on to `clockTime` (tenths of a nanosecond), the CSP
     // having run `cspInstructions` more instructions: run what has fallen
     // due (a device completing, a controller processor's instructions).
-    // Called before each interrupt sample, so with no attachment there is
-    // no cost.
+    // Called before an interrupt sample, but only when the card is due
+    // (nextDue) or the channel asks every card (Channel::askAll).  The count
+    // leaves out the samples in between, so a card that works by it has to
+    // be due at each one.
     virtual void advance(uint64_t clockTime, uint64_t cspInstructions)
     {
         (void)clockTime;
         (void)cspInstructions;
     }
-    // Whether the card's interrupt line to level k (1-4) is up.  A line is
-    // a level computed from the card's state each time it is sampled; it
-    // sets the level's request latch (TM-10).
-    virtual bool interruptLine(int level) const
-    {
-        (void)level;
-        return false;
-    }
+    // The guest time from which the card needs advance() again if there is
+    // no I/O before then: until that time neither its state nor its lines
+    // change by themselves.  0 is always, kNever not without I/O.
+    static constexpr uint64_t kNever = ~uint64_t{0};
+    virtual uint64_t nextDue() const { return 0; }
+    // The guest time the card was not told of while it was not due.  Called
+    // before it is saved; nothing falls due here.
+    virtual void noteTime(uint64_t clockTime) { (void)clockTime; }
+    // The card's interrupt lines that are up, bit k for level k (1-4).  A
+    // line is a level computed from the card's state; it sets the level's
+    // request latch at each sample while it is up (TM-10).
+    virtual uint8_t interruptLines() const { return 0; }
+    bool interruptLine(int level) const { return ((interruptLines() >> level) & 1) != 0; }
     // Lines for `show devices`: the card's address, latches and devices.
     virtual std::vector<std::string> describe() const { return {}; }
     // Whether this card answers the device address.
@@ -122,7 +130,13 @@ public:
     void attach(std::unique_ptr<CspAttachment> card);
     const std::vector<std::unique_ptr<CspAttachment>>& attachments() const { return cards_; }
     // Every card off the channel (a power-on builds them again).
-    void detachAll() { cards_.clear(); }
+    void detachAll()
+    {
+        cards_.clear();
+        asked_.clear();
+        told_ = 0;
+        askAll();
+    }
     // The storages a cycle steal reaches.  Without them a cycle steal moves
     // nothing (a test of the channel alone).
     void connectStorage(ControlStore& controlStore, CspCycleStealPort& mainStorage)
@@ -131,10 +145,31 @@ public:
         mainStorage_ = &mainStorage;
     }
     // Guest time moved on by `instructions` CSP instructions (processor
-    // control's advance): each attachment runs what is due, then every line
-    // that is up sets its level's request latch.  Nothing to do on an empty
-    // channel.
-    void advance(uint64_t instructions);
+    // control's advance): each attachment that is due runs, then every line
+    // that is up sets its level's request latch.
+    void advance(uint64_t instructions)
+    {
+        told_ = s_.clockTime;
+        if (told_ >= nextDue_)
+            askCards(instructions);
+        else
+            s_.request |= lines_;
+    }
+    // Ask every card at the next advance, due or not.  The channel does it
+    // itself around each I/O; anything else that changes a card from outside
+    // (the host's media, the other side of a bus coupler) has to call it.
+    void askAll()
+    {
+        askAll_ = true;
+        nextDue_ = 0;
+    }
+    // The earliest time a card is due: before it, and with no I/O, advance()
+    // does no more than set the latches of the lines in interruptLines().
+    uint64_t nextDue() const { return nextDue_; }
+    uint8_t interruptLines() const { return static_cast<uint8_t>(lines_.to_ulong()); }
+    // The guest time at the last advance.  CspState::clockTime can be later:
+    // an instruction's main storage access moves it on.
+    uint64_t told() const { return told_; }
     bool empty() const { return cards_.empty(); }
     // Where an absent-device machine check goes.
     void setCore(CspCore* core) { core_ = core; }
@@ -142,7 +177,22 @@ public:
     void setMachineCheckSink(std::function<void(uint8_t pebBits)> sink) { sink_ = std::move(sink); }
 
 private:
-    CspAttachment* find(uint8_t device);
+    void askCards(uint64_t instructions);
+    // Run `io` on the card at `device`; false when none answers.
+    template <typename Io>
+    bool withCard(uint8_t device, const Io& io)
+    {
+        for (auto& c : cards_) {
+            if (!c->answers(device)) continue;
+            // Before it too: a start of a controller processor advances the
+            // channel inside the I/O.
+            askAll();
+            io(*c);
+            askAll();
+            return true;
+        }
+        return false;
+    }
     void absent(uint8_t device);
     CspSensed absentSense(uint8_t device);
     void machineCheck(uint8_t pebBits);
@@ -161,6 +211,16 @@ private:
     CspState& s_;
     const CspFamily& family_;
     std::vector<std::unique_ptr<CspAttachment>> cards_;
+    // What each card answered when it was last asked, by its place in cards_.
+    struct Asked {
+        uint64_t due = 0;
+        std::bitset<6> lines;
+    };
+    std::vector<Asked> asked_;
+    uint64_t nextDue_ = 0;      // the earliest due; 0 with askAll_
+    std::bitset<6> lines_;      // every card's lines
+    bool askAll_ = true;
+    uint64_t told_ = 0;
     CspCore* core_ = nullptr;
     std::function<void(uint8_t)> sink_;
     ControlStore* controlStore_ = nullptr;

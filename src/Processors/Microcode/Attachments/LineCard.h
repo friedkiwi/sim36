@@ -71,7 +71,9 @@ public:
 
     void connect(CspChannelHost& host) override { host_ = &host; }
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
-    bool interruptLine(int level) const override { return level == 2 && requesting(); }
+    uint64_t nextDue() const override { return due_; }
+    void noteTime(uint64_t clockTime) override { clock_ = std::max(clock_, clockTime); }
+    uint8_t interruptLines() const override { return requesting() ? 0x04 : 0x00; }
     uint8_t interruptStatus(uint8_t interruptAddress) const override
     {
         return interruptAddress == 0x20 && requesting() ? 0x80 : 0x00;
@@ -97,8 +99,6 @@ public:
     void damageChecks(bool on) { damageChecks_ = on; }
 
 private:
-    static constexpr uint64_t kNever = ~uint64_t{0};
-
     // ---- the registers (IOCL m) -------------------------------------------
     uint8_t control(uint8_t m) const { return control_[m]; }
     bool wrapped() const { return (control_[0xF] & 0x03) != 0; }

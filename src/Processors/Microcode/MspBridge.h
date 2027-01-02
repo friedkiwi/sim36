@@ -19,11 +19,12 @@
 #include "Processors/Microcode/CspFamily.h"
 #include "Processors/Microcode/CspPorts.h"
 #include "Processors/Microcode/CspState.h"
+#include "Processors/MspHardwareControl.h"
 #include "Processors/MspServiceHost.h"
 #include "Processors/Microcode/CspArchive.h"
 
 namespace sim36::machine { class MachineState; }
-namespace sim36::processors { class MainStorageProcessor; class MspHardwareControl; }
+namespace sim36::processors { class MainStorageProcessor; }
 
 namespace sim36::processors::microcode {
 
@@ -83,12 +84,22 @@ public:
     // stays until the level's own reset clears it.  Called between CSP
     // instructions, so a gate opened while the MSP still requests lets the
     // request in at once.
-    void sampleLevelFive();
+    void sampleLevelFive()
+    {
+        if (s_.externalIl5Enabled && s_.il5InterruptEnabled && hw_.levelFiveRequest() &&
+            s_.instructions >= levelFiveDue_)
+            s_.request[5] = true;
+    }
     // True once since the last call if the CSP touched the MSP (a register,
     // a run control, a main storage byte) or the MSP raised level 5: the
     // points where the two processors synchronise and the run loop ends a
     // CSP quantum early.
-    bool takeSynchronisation();
+    bool takeSynchronisation()
+    {
+        const bool was = sync_;
+        sync_ = false;
+        return was;
+    }
 
 private:
     // The real address of a CSP main storage access (M-01, M-02), or false
