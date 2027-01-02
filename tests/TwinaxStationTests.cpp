@@ -664,10 +664,10 @@ TEST_CASE("twinax station: keyboard tables")
         {'<', {0x0E}}, {'>', {0x57, 0x0E, 0xD7}}, {'[', {0x2B}}, {']', {0x57, 0x2B, 0xD7}},
         {'\\', {0x2C}}, {'{', {0x1C}}, {'}', {0x57, 0x1C, 0xD7}},
     };
-    for (const auto& [ch, expected] : others) {
-        CAPTURE(ch);
-        REQUIRE(Station::scanCodesForChar(ch, codes));
-        CHECK(codes == expected);
+    for (const auto& key : others) {
+        CAPTURE(key.first);
+        REQUIRE(Station::scanCodesForChar(key.first, codes));
+        CHECK(codes == key.second);
     }
     CHECK_FALSE(Station::scanCodesForChar('^', codes));
     CHECK_FALSE(Station::scanCodesForChar('\x01', codes));
