@@ -14,6 +14,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -723,6 +724,37 @@ TEST_CASE("csp: decode vectors (01 §10.2)")
     for (const DecodeCase& c : cases) checkSequence(c);
 }
 
+TEST_CASE("csp: the decode table and the decoder agree on every instruction word")
+{
+    const CspDecodeTable& table = CspDecodeTable::instance();
+    // The word after: nothing, a two-word form, two that can follow a
+    // prefix, one that cannot.  The word before: nothing, or F,B (I-22).
+    const std::vector<uint16_t> nextWords = {0x0000, 0x2F80, 0x4123, 0xE4EB, 0xBFAB};
+    const std::vector<uint16_t> previousWords = {0x0000, CspInstructionSet::kDisableBaseDisplacement};
+    std::vector<std::string> differ;
+    for (uint32_t w = 0; w < 0x10000; ++w)
+        for (const uint16_t next : nextWords)
+            for (const uint16_t previous : previousWords)
+                for (const bool prefixed : {false, true}) {
+                    const auto word = static_cast<uint16_t>(w);
+                    const CspInstruction a = CspInstructionSet::decode(word, next, CspConvention::P3, previous, prefixed);
+                    const CspInstruction b = table.decode(word, next, CspConvention::P3, previous, prefixed);
+                    if (a.word != b.word || a.secondWord != b.secondWord || a.op != b.op || a.length != b.length ||
+                        a.defined != b.defined || a.operation != b.operation || a.prefixed != b.prefixed)
+                        differ.push_back(hx(w) + " before " + hx(next) + " after " + hx(previous) +
+                                         (prefixed ? " prefixed" : ""));
+                }
+    CHECK(differ == std::vector<std::string>{});
+}
+
+TEST_CASE("csp: the register file of a family that is not written yet is refused")
+{
+    CspState state;
+    CspFamily family = CspFamily::forModel("5362");
+    family.convention = CspConvention::S3;
+    CHECK_THROWS_AS(CspRegisterFile(state, family), std::logic_error);
+}
+
 TEST_CASE("csp: disassembly operands")
 {
     const auto dis = [](uint16_t w, uint16_t second = 0, uint16_t previous = 0, bool prefixed = false) {
@@ -926,6 +958,35 @@ TEST_CASE("csp: instructions are counted and traced, a prefix pair as two record
     CHECK(rec.records[3].address == 0x0103);
     CHECK(rec.records[3].secondWord == 0x0200);
     CHECK(rec.records[5].src == 0x000B);
+}
+
+TEST_CASE("csp: a trace turned on between instructions has whole records from there on")
+{
+    Rig rig;
+    Recorder rec;
+    rig.load(0x0100, {0x3A05, 0xE6EA, 0x3A05, 0xE6EA, 0xA155, 0x3A05, 0xB000});
+    rig.regs().setMarValue(0x0100);
+    CHECK(rig.core.run(1) == 1);
+    rig.core.setTraceSink(&rec);
+    CHECK(rig.core.run(1) == 1);
+    rig.core.setTraceSink(nullptr);
+    CHECK(rig.core.run(1) == 1);
+    REQUIRE(rec.records.size() == 2);
+    CHECK(rec.records[0].instruction == 2);
+    CHECK(rec.records[0].address == 0x0102);
+    CHECK(rec.records[0].word == 0x3A05);
+    CHECK(rec.records[1].instruction == 3);
+    CHECK(rec.records[1].address == 0x0103);
+    CHECK(rec.records[1].word == 0xE6EA);
+    // An instruction that stops the CSP is the last record.
+    rec.records.clear();
+    rig.core.setTraceSink(&rec);
+    CHECK(rig.core.run(5) == 0);
+    CHECK(rig.state.stop == CspStop::UndefinedOperation);
+    CHECK(rig.state.stopAddress == 0x0105);
+    REQUIRE(rec.records.size() == 1);
+    CHECK(rec.records[0].instruction == 5);
+    CHECK(rec.records[0].word == 0x3A05);
 }
 
 TEST_CASE("csp: the trace record's reference code follows a level entry it caused")

@@ -7,6 +7,8 @@
 // Rule ids (I-nn) are those of the research notes' instruction set chapter.
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -124,6 +126,42 @@ public:
     static std::string disassemble(const CspInstruction& insn, CspConvention convention);
     // The mnemonic alone.
     static std::string mnemonic(const CspInstruction& insn);
+};
+
+// What decode() makes of every instruction word, for the core's fetch.  The
+// operation depends on the word alone, not on where it is stored, so a store
+// into control storage leaves the table valid.  Only an op 3 depends on its
+// neighbours; it goes through decode().
+class CspDecodeTable {
+public:
+    // The one table, 64K bytes, made when a CSP core first asks for it.
+    static const CspDecodeTable& instance();
+
+    // The same answer as CspInstructionSet::decode().
+    CspInstruction decode(uint16_t word, uint16_t secondWord, CspConvention convention, uint16_t previousWord,
+                          bool prefixed) const
+    {
+        const auto op = static_cast<uint8_t>(word >> 12);
+        if (op == 0x3 || (prefixed && !CspInstructionSet::prefixable(word)))
+            return CspInstructionSet::decode(word, secondWord, convention, previousWord, prefixed);
+        CspInstruction in;
+        in.word = word;
+        in.op = op;
+        in.prefixed = prefixed;
+        in.operation = operations_[word];
+        if (in.operation == CspOperation::BranchExtended || in.operation == CspOperation::BranchAndLinkExtended ||
+            in.operation == CspOperation::IoBranch) {
+            in.length = 2;
+            in.secondWord = secondWord;
+        }
+        in.defined = in.operation != CspOperation::Undefined;
+        return in;
+    }
+
+private:
+    CspDecodeTable();
+
+    std::array<CspOperation, 0x10000> operations_{};
 };
 
 }  // namespace sim36::processors::microcode

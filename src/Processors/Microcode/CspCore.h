@@ -180,6 +180,7 @@ public:
     {
         stopSkipping();
         trace_ = sink;
+        updateTraced();
     }
     CspTraceSink* traceSink() const { return trace_; }
 
@@ -205,7 +206,20 @@ private:
     // the breakpoint that stopped the CSP.
     bool executeNext(bool passBreakpoint);
     // The instruction at `address` of the running level.
-    CspInstruction fetch(uint16_t address);
+    CspInstruction fetch(uint16_t address)
+    {
+        const uint16_t word = cs_.word(address);
+        // An op 3 is a JIO after F,B (I-22): the word before it is BFAB, or
+        // processor control has latched F,B; the op 3 consumes the latch.
+        uint16_t previous = 0;
+        if ((word >> 12) == 0x3) {
+            previous = s_.baseDisplacementDisabled ? CspInstructionSet::kDisableBaseDisplacement
+                                                   : cs_.word(static_cast<uint16_t>(address - 1));
+            s_.baseDisplacementDisabled = false;
+        }
+        return decoder_.decode(word, cs_.word(static_cast<uint16_t>(address + 1)), family_.convention, previous,
+                               false);
+    }
     bool resumeStep();
     // step() from the clock tick on.
     bool stepTicked();
@@ -216,13 +230,27 @@ private:
     void replacing() override;
 
     // ---- execution ---------------------------------------------------------
-    // False: the instruction (or the one a prefix modifies) is undefined;
-    // `undefinedAt` is its address.  `record` is the running instruction's
-    // trace record; a prefix emits its own and hands over the next.
-    bool execute(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record);
-    bool executePrefix(const CspInstruction& in, uint16_t address, uint16_t& undefinedAt, CspTraceRecord& record);
-    // Fill in the record's reference code and hand it to the trace sink.
-    void emit(CspTraceRecord& record);
+    // False: the instruction (or the one a prefix modifies) is undefined.
+    // `runningAt` is the running instruction's address; a prefix moves it on
+    // to the instruction it modifies.
+    bool execute(const CspInstruction& in, uint16_t address, uint16_t& runningAt);
+    bool executePrefix(const CspInstruction& in, uint16_t address, uint16_t& runningAt);
+    // One trace record per instruction, the one that stops the CSP too, and
+    // only while something takes them (traced_).  beginRecord() notes what
+    // the instruction may change; emitRecord() adds the reference code and
+    // hands the record on.
+    void beginRecord(CspLevel level, uint16_t address, const CspInstruction& in)
+    {
+        if (!traced_) return;
+        record_ = CspTraceRecord{s_.instructions, level, address, in.word,
+                                 static_cast<uint16_t>(in.length == 2 ? in.secondWord : 0), 0};
+    }
+    void emitRecord()
+    {
+        if (traced_) handOnRecord();
+    }
+    void handOnRecord();
+    void updateTraced() { traced_ = trace_ != nullptr || debugActive_; }
     void debugAfterInstruction(const CspTraceRecord& record);
     // An I/O operation of the running instruction, for `trace io` and
     // `break csp io`; called only while ioObserved_.
@@ -270,11 +298,15 @@ private:
     CspState& s_;
     ControlStore& cs_;
     const CspFamily& family_;
+    const CspDecodeTable& decoder_;
     CspMspPort& msp_;
     CspIoPort& io_;
     CspProcessorPort& processor_;
     CspRegisterFile regs_;
     CspTraceSink* trace_ = nullptr;
+    // A trace sink or the debug state takes the records.
+    bool traced_ = false;
+    CspTraceRecord record_;
     PrefixState prefix_;
 
     // ---- waiting loops ------------------------------------------------------
