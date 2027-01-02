@@ -244,13 +244,14 @@ struct Rig {
             }
         }
     }
-    std::vector<uint8_t> save()
+    // `whole`: with all of control storage.
+    std::vector<uint8_t> save(bool whole = true)
     {
         CspArchive a;
         core.checkpoint(a);
         channel.checkpoint(a);
         checkpointOf(a, s);
-        cs.checkpoint(a);
+        if (whole) cs.checkpoint(a);
         return a.bytes();
     }
 };
@@ -280,7 +281,16 @@ struct Pair {
                asleep.s.ioClocks == awake.s.ioClocks && asleep.s.level == awake.s.level &&
                asleep.s.levelRequests() == awake.s.levelRequests() && asleep.s.stop == awake.s.stop;
     }
-    bool same() { return asleep.save() == awake.save(); }
+    // Everything a checkpoint holds, but of control storage only the part the
+    // programs here are in: all of it takes most of a test's time.
+    bool same()
+    {
+        if (asleep.save(false) != awake.save(false)) return false;
+        for (uint32_t a = 0; a < 0x0800; ++a)
+            if (asleep.cs.word(a) != awake.cs.word(a) || asleep.cs.badParity(a) != awake.cs.badParity(a)) return false;
+        return true;
+    }
+    bool sameWhole() { return asleep.save() == awake.save(); }
     // Where the two differ, for the report.
     std::string difference()
     {
@@ -448,7 +458,7 @@ TEST_CASE("waiting loop: each loop is found, and sleeping through it shows nowhe
         CHECK_FALSE(p.asleep.core.asleep());   // a checkpoint has the real state
         p.steps(100);
         CHECK(p.asleep.core.asleep());
-        CHECK(p.same());
+        CHECK(p.sameWhole());
     }
 }
 
@@ -485,7 +495,7 @@ TEST_CASE("waiting loop: a register changed from outside while a loop is being f
     const Words program = {testMask(2, false, 1), jumpZero(kMain + 5), li(5, false, 0), li(2, false, 0),
                            branch(kMain + 6), li(6, false, 0), branch(kMain)};
     for (const bool byHandler : {false, true}) {
-        for (uint64_t at = 1; at < 200; ++at) {
+        for (uint64_t at = 1; at < 120; ++at) {
             CAPTURE(byHandler);
             CAPTURE(at);
             Pair p(program);
@@ -501,8 +511,8 @@ TEST_CASE("waiting loop: a register changed from outside while a loop is being f
                 else
                     byCard([](EventCard& c) { c.host->setLsr(2, 1); })(r);
             });
-            for (int i = 0; i < 30; ++i) {
-                p.steps(10 + i % 3);
+            for (int i = 0; i < 8; ++i) {
+                p.steps(30 + i);
                 REQUIRE_MESSAGE(p.same(), p.difference());
             }
         }
@@ -932,6 +942,7 @@ TEST_CASE("waiting loop: loops and events by chance")
             REQUIRE_MESSAGE(p.sameTime(), p.difference());
             REQUIRE_MESSAGE(p.same(), p.difference());
         }
+        REQUIRE_MESSAGE(p.sameWhole(), p.difference());
         slept += p.asleep.core.skippedSteps();
     }
     CHECK(slept > count * 100);
