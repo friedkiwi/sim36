@@ -571,6 +571,7 @@ void SimulatorSession::constructMachine(bool detectModel)
         signalTarget_ = machine_.get();
     }
     monitor_ = std::make_unique<MonitorCli>(*machine_);
+    monitor_->setRestsWhenIdle(installing_ == 0);
     if (panelService_) monitor_->turnPanelSwitch(*panelService_);
     bindStatusMonitor(monitor_.get());
     publishView();
@@ -590,6 +591,12 @@ uint32_t SimulatorSession::startingTrace() const
 {
     if (traceChosen_) return pendingTrace_;
     return definition_.cspKind() == configuration::CspKind::Virtual ? TraceNone : TraceSrc;
+}
+
+void SimulatorSession::installing(int change)
+{
+    installing_ += change;
+    if (monitor_) monitor_->setRestsWhenIdle(installing_ == 0);
 }
 
 void SimulatorSession::constructMachineFrom(const std::string& iplSource)

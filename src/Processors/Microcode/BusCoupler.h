@@ -99,6 +99,8 @@ public:
     // waiting loop, the next event: the CSP/I's, the adapter's or the paced
     // op end.
     uint64_t nextDue() const override;
+    // Not for the adapter's timer and the polls, which never stop.
+    bool working() const override { return ahead_ != 0 || opEndDue_ != 0; }
     void passSteps(uint64_t steps) override;
     void noteTime(uint64_t clockTime) override;
     uint8_t interruptLines() const override;

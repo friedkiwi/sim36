@@ -83,6 +83,9 @@ public:
     // at its next safe boundary, and the caller blocks meanwhile.  A command
     // that failed on the guest thread is rethrown to the caller.
     void runOnGuestThread(const std::function<void()>& work);
+    // An idle microcode machine runs in real time, so the host can rest.
+    // Off: always at full speed, as an installation runs.
+    void setRestsWhenIdle(bool on) { restsWhenIdle_.store(on); }
     // Stop a guest execution thread if there is one.  Used by `quit` and by
     // session teardown, where leaving it running would race the destructor.
     void stopExecutionForTeardown();
@@ -189,7 +192,8 @@ private:
     // machine's native-event doorbell.
     long long driveNativeMachine(processors::controlstorage::As36ControlStorageProcessor* csp, long long cap,
                                  int pollSeconds);
-    // The microcode control processor's loop: a placeholder until one exists.
+    // The microcode control processor's loop: the CSP runs, a slice at a
+    // time, in real time once the guest is idle.
     long long driveMicrocodeMachine(long long cap, int pollSeconds);
     void breakCommand(const std::vector<std::string>& a);
     void watch(const std::vector<std::string>& a);
@@ -316,7 +320,8 @@ private:
     // The panel holds what the operator keyed or asked for since the machine
     // last started.
     bool panelAsked_ = false;
-    std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait
+    std::atomic<bool> liveIdle_{false};      // guest thread is parked in its event wait, or its guest is idle
+    std::atomic<bool> restsWhenIdle_{true};
     // The MSP's instruction count, published by the guest thread just before
     // it parks, for `wait idle` on the monitor thread.
     std::atomic<long long> liveIdleInstructions_{0};

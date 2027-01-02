@@ -88,6 +88,9 @@ public:
     // change by themselves.  0 is always, kNever not without I/O.
     static constexpr uint64_t kNever = ~uint64_t{0};
     virtual uint64_t nextDue() const { return 0; }
+    // Whether an operation the guest started is under way.  A machine with
+    // one is not idle.
+    virtual bool working() const { return nextDue() != kNever; }
     // The guest time the card was not told of while it was not due.  Called
     // before it is saved; nothing falls due here.
     virtual void noteTime(uint64_t clockTime) { (void)clockTime; }

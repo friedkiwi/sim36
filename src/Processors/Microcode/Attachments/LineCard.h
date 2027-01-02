@@ -72,6 +72,9 @@ public:
     void connect(CspChannelHost& host) override { host_ = &host; }
     void advance(uint64_t clockTime, uint64_t cspInstructions) override;
     uint64_t nextDue() const override { return due_; }
+    // The line's own clock never stops.  With a partner on the line the
+    // whole machine runs in real time.
+    bool working() const override { return false; }
     void noteTime(uint64_t clockTime) override { clock_ = std::max(clock_, clockTime); }
     uint8_t interruptLines() const override { return requesting() ? 0x04 : 0x00; }
     uint8_t interruptStatus(uint8_t interruptAddress) const override

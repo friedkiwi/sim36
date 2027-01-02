@@ -24,6 +24,7 @@
 
 #include <fmt/format.h>
 
+#include "Machine/IdleWatch.h"
 #include "Monitor/CommandRegistry.h"
 #include "Monitor/SimulatorSession.h"
 #include "Processors/ControlStorage/GuestLowStorage.h"
@@ -305,7 +306,10 @@ void MonitorCli::waitCommand(const std::vector<std::string>& a)
             // that has taken a key (or any other host event) has rung it, and
             // the guest is about to wake and run.  Answering then would let a
             // command file read the screen from before the key.
-            if (liveIdle_.load() && livePending_.load() == 0 && !m_.nativeEventPending()) {
+            // The microcode loop says that it is not idle before it takes
+            // the event, so the event is looked at first here.
+            const bool event = m_.nativeEventPending() || (microcodeCsp() != nullptr && m_.hostWorkPending());
+            if (!event && livePending_.load() == 0 && liveIdle_.load()) {
                 host::print("wait: guest is idle after {} instructions\n", liveIdleInstructions_.load());
                 return;
             }
@@ -389,8 +393,13 @@ long long MonitorCli::driveMachine(long long cap, int pollSeconds)
 // does what the native loop does at its preemption points: pump queued live
 // work and honour a stop request.  `cap` counts CSP instructions.  A stopped
 // CSP ends the loop with its stop report, a breakpoint (the CSP's or the
-// MSP's) and a watchpoint included; there is no idle park yet (the CSP's
-// own idle loop runs as instructions).
+// MSP's) and a watchpoint included.
+//
+// There is no idle park: the microcode goes on looking for work.  But once
+// the guest has only waited for a while (IdleWatch) it is held to real time,
+// and the loop waits on the machine's doorbell in between.  Anything from
+// outside rings that and is taken at once.  Only `start` and `ipl` rest: a
+// `step` of any length runs at full speed.
 long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
 {
     using clock = std::chrono::steady_clock;
@@ -414,7 +423,15 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
     } pace{m_};
     m_.paceTwinaxLines(&liveStopRequested_);
     machine::RealTimePacer linkPacer;
+    const bool live = pollSeconds < 0;
+    machine::RealTimePacer idlePacer;
+    machine::IdleWatch watch(cp->state().clockTime);
     while (total < cap) {
+        if (live && m_.hostWorkPending()) {
+            liveIdle_.store(false);
+            m_.takeHostWork();
+            watch.event(cp->state().clockTime);
+        }
         if (livePending_.load() != 0) pumpLiveWork();
         if (stopAsked()) break;
         if (hasDeadline && clock::now() >= deadline) break;
@@ -434,6 +451,23 @@ long long MonitorCli::driveMicrocodeMachine(long long cap, int pollSeconds)
             host::print("{}\n", cp->statusText());
             break;
         }
+        if (!live) continue;
+        const uint64_t now = cp->state().clockTime;
+        watch.ran(cp->lastRunWaited(), now);
+        if (!watch.idle(now)) {
+            liveIdle_.store(false);
+            idlePacer.reset();
+            continue;
+        }
+        liveIdleInstructions_.store(total);
+        liveIdle_.store(true);
+        // Terminals and partners that run in real time hold the guest already.
+        if (!restsWhenIdle_.load() || m_.runsInRealTime() || m_.twinaxClientConnected()) {
+            idlePacer.reset();
+            continue;
+        }
+        const auto lead = std::chrono::duration_cast<std::chrono::milliseconds>(idlePacer.lead(now, clock::now()));
+        if (lead.count() > 0) m_.waitForNativeEvent(static_cast<int>(lead.count()));
     }
     return total;
 }

@@ -151,6 +151,10 @@ public:
     // (CspCore::startSkipping).  The guest cannot tell; off is for comparing
     // the two.
     void setSkipWaiting(bool on);
+    // Whether the last run() only waited: the MSP stood still, the CSP slept
+    // but for its timer, and no card had work.  Never while every instruction
+    // runs (setSkipWaiting, a trace, a breakpoint).
+    bool lastRunWaited() const { return lastRunWaited_; }
     // How many MSP instructions the last run() executed.
     uint64_t mspInstructionsLastRun() const { return mspLastRun_; }
 
@@ -278,6 +282,7 @@ private:
     void askCards();
     bool skipWaiting_ = true;
     uint64_t mspLastRun_ = 0;
+    bool lastRunWaited_ = false;
     std::vector<MspCondition> mspConditions_;
     void checkMspConditions(MspStopCause cause);
     // Resuming from an MSP breakpoint: the MSP's instruction comes before
